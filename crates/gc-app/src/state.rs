@@ -233,6 +233,20 @@ impl DocTab {
         self.push(Box::new(ReplaceLayer::new(layer, label)))
     }
 
+    /// Палітра вибраного шару-ефекту (один крок історії).
+    pub fn set_effect_palette(&mut self, p: &gc_palette::Palette) -> bool {
+        let is_effect = self
+            .selected
+            .and_then(|id| self.doc.find(id))
+            .is_some_and(|l| matches!(l.kind, LayerKind::Effect(_)));
+        is_effect
+            && self.replace_selected("Palette", |l, _| {
+                if let LayerKind::Effect(e) = &mut l.kind {
+                    e.palette = p.clone();
+                }
+            })
+    }
+
     /// Маска вибраного шару з поточного виділення.
     pub fn mask_from_selection(&mut self) {
         let Some(sel) = self.selection.clone() else {

@@ -91,6 +91,9 @@ pub fn menu(ui: &mut egui::Ui, s: &mut Shell) {
             }
         });
         ui.menu_button(s.tr("menu-window"), |ui| {
+            if ui.button(s.tr("menu-palettes")).clicked() {
+                s.palette_editor.open = true;
+            }
             if ui.button(s.tr("window-reset")).clicked() {
                 s.reset_layout = true;
             }

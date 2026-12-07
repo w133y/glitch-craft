@@ -3,6 +3,7 @@ pub mod canvas;
 pub mod export;
 pub mod i18n;
 pub mod mask_paint;
+pub mod palettes;
 pub mod presets;
 pub mod preview;
 pub mod selection;
@@ -66,6 +67,8 @@ pub struct TabRender {
     requested: Option<(u64, bool)>,
     /// Результати з меншими квитками — від скасованих запитів, їх не показуємо.
     min_ticket: u64,
+    /// Показане зображення (для піпетки).
+    pub image: Option<Arc<Image>>,
 }
 
 impl TabRender {
@@ -133,6 +136,8 @@ pub struct Shell {
     pub try_on: Option<TryOn>,
     /// Панель, яку зробити активною після кадру (напр. посилання «Постобробка →»).
     pub focus_panel: Option<ui::Panel>,
+    pub palettes: palettes::Library,
+    pub palette_editor: palettes::Editor,
 }
 
 impl Shell {
@@ -168,6 +173,8 @@ impl Shell {
             export: export::ExportState::default(),
             try_on: None,
             focus_panel: None,
+            palettes: palettes::Library::load(palettes::Library::default_dir()),
+            palette_editor: palettes::Editor::default(),
             accel,
             tickets: VecDeque::new(),
             next_ticket: 0,
@@ -405,6 +412,48 @@ impl Shell {
         }
     }
 
+    /// Колір показаного результату в точці документа (піпетка).
+    pub fn color_at(&self, doc_pos: [f32; 2]) -> Option<gc_palette::Rgb> {
+        let t = self.tab()?;
+        let img = self.renders.get(&t.uid)?.image.as_ref()?;
+        let (x, y) = (
+            doc_pos[0] / t.doc.width as f32 * img.width() as f32,
+            doc_pos[1] / t.doc.height as f32 * img.height() as f32,
+        );
+        if x < 0.0 || y < 0.0 || x >= img.width() as f32 || y >= img.height() as f32 {
+            return None;
+        }
+        let p = img.get_pixel(x as u32, y as u32).0;
+        Some(gc_palette::Rgb(p[0], p[1], p[2]))
+    }
+
+    /// Додати колір у відкриту власну палітру (піпетка), вимкнути піпетку.
+    pub fn eyedrop(&mut self, doc_pos: [f32; 2]) {
+        self.palette_editor.eyedropper = false;
+        let (Some(c), palettes::Sel::Custom(i)) = (self.color_at(doc_pos), self.palette_editor.sel)
+        else {
+            return;
+        };
+        if let Some(p) = self.palettes.custom.get_mut(i) {
+            p.palette.colors.push(c);
+            self.palette_editor.unsaved = true;
+        }
+    }
+
+    /// Записати змінену власну палітру, коли кнопку миші відпущено.
+    fn save_palettes(&mut self, ctx: &egui::Context) {
+        if !self.palette_editor.unsaved || ctx.input(|i| i.pointer.any_down()) {
+            return;
+        }
+        self.palette_editor.unsaved = false;
+        if let palettes::Sel::Custom(i) = self.palette_editor.sel
+            && let Err(e) = self.palettes.save(i)
+        {
+            let t = self.tr1("msg-palette-failed", "err", e);
+            self.notify(t, true);
+        }
+    }
+
     /// Вікно «Експорт відео» (лише для вкладки з відео).
     pub fn open_export(&mut self) {
         if self.tab().is_some_and(|t| t.video.is_some()) {
@@ -601,6 +650,7 @@ impl Shell {
             }
         }
         r.shown_generation = generation;
+        r.image = Some(res.image.clone());
         r.preview = preview;
         r.elapsed = res.elapsed;
         r.errors = res.errors;
@@ -954,6 +1004,7 @@ impl Shell {
     /// Логіка кадру після малювання: закриття серій змін, запит рендеру.
     pub fn after_ui(&mut self, ctx: &egui::Context) {
         self.finish_edits(ctx);
+        self.save_palettes(ctx);
         self.schedule(ctx);
         if self
             .message

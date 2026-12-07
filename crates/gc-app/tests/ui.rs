@@ -595,3 +595,42 @@ fn every_translation_glyph_exists() {
         }
     }
 }
+
+#[test]
+fn palette_editor() {
+    use egui_kittest::kittest::Queryable;
+    use gc_app::palettes::{Library, Sel};
+    let mut h = harness();
+    h.state_mut().shell.palettes = Library::in_memory();
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    h.state_mut().shell.palette_editor.open = true;
+    h.run_steps(2);
+    // Кольори з зображення → нова власна палітра, відкрита в редакторі.
+    h.state_mut().shell.palette_editor.extract_n = 6;
+    h.get_by_label("Кольори з зображення").click();
+    h.run_steps(2);
+    let s = &h.state().shell;
+    assert_eq!(s.palette_editor.sel, Sel::Custom(0));
+    let p = s.palettes.custom[0].palette.clone();
+    assert_eq!(p.colors.len(), 6);
+    assert_eq!(p.name, "З «sample»");
+    // Піпетка додає колір результату.
+    h.get_by_label("Піпетка").click();
+    h.run_steps(1);
+    assert!(h.state().shell.palette_editor.eyedropper);
+    h.state_mut().shell.eyedrop([10.0, 10.0]);
+    assert_eq!(h.state().shell.palettes.custom[0].palette.colors.len(), 7);
+    assert!(!h.state().shell.palette_editor.eyedropper);
+    // Застосувати до вибраного ефекту — один крок історії.
+    h.get_by_label("Застосувати до вибраного ефекту").click();
+    h.run_steps(2);
+    let t = h.state().shell.tab().unwrap();
+    let gc_core::LayerKind::Effect(e) = &t.doc.find(t.selected.unwrap()).unwrap().kind else {
+        panic!()
+    };
+    assert_eq!(e.palette.name, "З «sample»");
+    assert_eq!(e.palette.colors.len(), 7);
+    settle(&mut h);
+    snap(&mut h, "13-palettes");
+}
