@@ -93,11 +93,11 @@ fn buttons(ui: &mut egui::Ui, s: &mut Shell) {
         }
         if b(ui, sel, "📁", s.tr("layer-new-group")) {
             let n = s.tr("layer-name-group");
-            s.with_tab(|t| t.group_selected(&n));
+            s.with_tab(|t| t.group_targets(&n));
         }
         if b(ui, sel, "⎘", s.tr("layer-duplicate")) {
             let n = s.tr("layer-name-copy");
-            s.with_tab(|t| t.duplicate_selected(&n));
+            s.with_tab(|t| t.duplicate_targets(&n));
         }
         if b(ui, sel, "⏶", s.tr("layer-up")) {
             s.with_tab(|t| t.move_selected(true));
@@ -106,7 +106,7 @@ fn buttons(ui: &mut egui::Ui, s: &mut Shell) {
             s.with_tab(|t| t.move_selected(false));
         }
         if b(ui, sel, "🗑", s.tr("layer-delete")) {
-            s.with_tab(DocTab::delete_selected);
+            s.with_tab(DocTab::delete_targets);
         }
         ui.separator();
         let has_sel = s.tab().is_some_and(|t| t.selection.is_some());
@@ -214,16 +214,12 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
             );
         });
     if let Some(id) = select {
-        s.with_tab(|t| {
-            t.commit_edit();
-            t.selected = Some(id);
-        });
+        s.with_tab(|t| t.select_only(id));
     }
     if let Some(id) = toggle {
         s.with_tab(|t| {
-            t.begin_edit(id);
-            let l = t.doc.find_mut(id).expect("listed");
-            l.visible = !l.visible;
+            let v = t.doc.find(id).is_some_and(|l| l.visible);
+            t.set_visible(id, !v);
         });
     }
 }

@@ -2,6 +2,7 @@
 pub mod canvas;
 pub mod export;
 pub mod i18n;
+pub mod layer_ops;
 pub mod mask_paint;
 pub mod palettes;
 pub mod presets;
@@ -805,10 +806,10 @@ impl Shell {
             }
             if pressed(sc(cmd, Key::J)) {
                 let suffix = self.tr("layer-name-copy");
-                self.with_tab(|t| t.duplicate_selected(&suffix));
+                self.with_tab(|t| t.duplicate_targets(&suffix));
             }
             if pressed(sc(Modifiers::NONE, Key::Delete)) {
-                self.with_tab(DocTab::delete_selected);
+                self.with_tab(DocTab::delete_targets);
             }
         }
         if !typing && self.try_on.is_some() {
@@ -1021,6 +1022,10 @@ impl Shell {
     /// Логіка кадру після малювання: закриття серій змін, запит рендеру.
     pub fn after_ui(&mut self, ctx: &egui::Context) {
         self.finish_edits(ctx);
+        if let Some(key) = self.tab_mut().and_then(|t| t.notice.take()) {
+            let text = self.i18n.tr(key);
+            self.notify(text, false);
+        }
         self.save_palettes(ctx);
         self.schedule(ctx);
         if self

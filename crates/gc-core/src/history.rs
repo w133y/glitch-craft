@@ -150,6 +150,41 @@ impl Command for ReplaceLayer {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Flag {
+    Visible,
+    Locked,
+}
+
+/// Встановити прапорець кільком шарам (без зачіпання вкладених). Обмін — симетричний.
+pub struct SetFlag {
+    pub flag: Flag,
+    pub items: Vec<(LayerId, bool)>,
+}
+
+impl Command for SetFlag {
+    fn apply(&mut self, doc: &mut Document) -> Result<(), DocError> {
+        for (id, v) in &mut self.items {
+            let l = doc.find_mut(*id).ok_or(DocError::NoLayer(*id))?;
+            let slot = match self.flag {
+                Flag::Visible => &mut l.visible,
+                Flag::Locked => &mut l.locked,
+            };
+            std::mem::swap(slot, v);
+        }
+        Ok(())
+    }
+    fn revert(&mut self, doc: &mut Document) -> Result<(), DocError> {
+        self.apply(doc)
+    }
+    fn label(&self) -> String {
+        match self.flag {
+            Flag::Visible => "Visibility".into(),
+            Flag::Locked => "Lock".into(),
+        }
+    }
+}
+
 pub const TILE: u32 = 64;
 
 #[derive(Clone, Debug, PartialEq)]

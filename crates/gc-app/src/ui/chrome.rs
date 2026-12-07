@@ -140,15 +140,15 @@ fn layer_menu(ui: &mut egui::Ui, s: &mut Shell, has_doc: bool, sel: bool) {
     }
     if item(ui, s.tr("layer-new-group"), "", sel) {
         let name = s.tr("layer-name-group");
-        s.with_tab(|t| t.group_selected(&name));
+        s.with_tab(|t| t.group_targets(&name));
     }
     ui.separator();
     if item(ui, s.tr("layer-duplicate"), "Ctrl+J", sel) {
         let suffix = s.tr("layer-name-copy");
-        s.with_tab(|t| t.duplicate_selected(&suffix));
+        s.with_tab(|t| t.duplicate_targets(&suffix));
     }
     if item(ui, s.tr("layer-delete"), "Delete", sel) {
-        s.with_tab(DocTab::delete_selected);
+        s.with_tab(DocTab::delete_targets);
     }
     ui.separator();
     if item(ui, s.tr("layer-up"), "", sel) {

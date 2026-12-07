@@ -463,3 +463,11 @@ menu-palettes = Palettes…
 panel-canvas = Canvas
 panel-timeline = Timeline
 tl-no-video = The timeline works with video: open an MP4, MOV, WebM, GIF…
+
+hist-visibility = Visibility
+hist-lock = Lock layers
+hist-ungroup = Ungroup
+hist-rename = Rename layer
+hist-place-image = Place image
+hist-move-image = Move image
+msg-layer-locked = The layer is locked — unlock it (🔒) to change it.
