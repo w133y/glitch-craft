@@ -516,3 +516,4 @@ hist-rotate = Rotate
 hist-flip = Flip
 hist-crop = Crop
 hist-image-size = Image size
+opt-compare-tip = Before / after: drag the divider. Hold \ to see the original.

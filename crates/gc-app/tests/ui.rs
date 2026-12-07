@@ -940,3 +940,34 @@ fn paste_image_makes_document_or_layer() {
     assert_eq!(h.state().shell.tabs.len(), 1);
     assert_eq!(t.doc.layers.last().unwrap().name, "logo");
 }
+
+#[test]
+fn compare_curtain_and_hold() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    h.get_by_label_contains("Compare").click();
+    h.run_steps(2);
+    assert_eq!(h.state().shell.compare, Some(0.5));
+    // Ручка шторки тягнеться мишею.
+    let rect = h
+        .ctx
+        .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("canvas-rect")))
+        .expect("canvas");
+    let t = h.state().shell.tab().unwrap();
+    let img = t
+        .view
+        .image_rect(rect, egui::vec2(t.doc.width as f32, t.doc.height as f32));
+    let from = egui::pos2(img.center().x, rect.center().y);
+    drag(&mut h, from, from + egui::vec2(-img.width() * 0.25, 0.0));
+    let split = h.state().shell.compare.unwrap();
+    assert!((split - 0.25).abs() < 0.03, "{split}");
+    settle(&mut h);
+    snap(&mut h, "18-compare");
+    // Повторний клік вимикає.
+    h.get_by_label_contains("Compare").click();
+    h.run_steps(2);
+    assert_eq!(h.state().shell.compare, None);
+}

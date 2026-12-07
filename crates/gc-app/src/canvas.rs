@@ -121,8 +121,12 @@ pub fn mip_level(screen_per_texel: f32, levels: usize) -> usize {
         .min((levels - 1) as f32) as usize
 }
 
-pub struct CanvasInput {
+pub struct CanvasInput<'a> {
     pub pan_mode: bool,
+    /// «Порівняти»: частка ширини зліва, де показано оригінал (0–1; тягнеться ручкою),
+    /// і текстура оригіналу. `force_full` — показати оригінал повністю (утримання `\`).
+    pub compare: Option<(&'a mut f32, &'a TextureHandle)>,
+    pub force_full: Option<&'a TextureHandle>,
 }
 
 /// Намалювати полотно й обробити навігацію. Повертає відповідь області полотна.
@@ -132,7 +136,7 @@ pub fn show(
     img_size: Vec2,
     textures: &[TextureHandle],
     checker: &TextureHandle,
-    input: CanvasInput,
+    input: CanvasInput<'_>,
 ) -> egui::Response {
     let (canvas, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
     let painter = ui.painter_at(canvas);
@@ -173,6 +177,50 @@ pub fn show(
             Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
             Color32::WHITE,
         );
+    }
+    let full = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    if let Some(orig) = input.force_full {
+        painter.image(orig.id(), r, full, Color32::WHITE);
+    } else if let Some((split, orig)) = input.compare {
+        // Шторка: ліворуч оригінал, праворуч результат; ручка тягнеться мишею.
+        let x = r.left() + r.width() * *split;
+        let left = Rect::from_min_max(r.min, pos2(x, r.max.y));
+        painter.image(
+            orig.id(),
+            left,
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(*split, 1.0)),
+            Color32::WHITE,
+        );
+        let line_y = r.y_range().intersection(canvas.y_range());
+        painter.vline(x, line_y, egui::Stroke::new(2.0, Color32::WHITE));
+        let knob = pos2(
+            x,
+            canvas.center().y.clamp(r.top() + 14.0, r.bottom() - 14.0),
+        );
+        painter.circle(
+            knob,
+            12.0,
+            theme::ACCENT,
+            egui::Stroke::new(2.0, Color32::WHITE),
+        );
+        painter.text(
+            knob,
+            egui::Align2::CENTER_CENTER,
+            "⏴⏵",
+            egui::FontId::proportional(11.0),
+            Color32::WHITE,
+        );
+        let handle = ui.interact(
+            Rect::from_center_size(pos2(x, canvas.center().y), vec2(24.0, canvas.height())),
+            ui.scope_id().with("compare-handle"),
+            Sense::drag(),
+        );
+        if let Some(p) = handle.interact_pointer_pos()
+            && handle.dragged()
+        {
+            *split = ((p.x - r.left()) / r.width().max(1.0)).clamp(0.0, 1.0);
+        }
+        handle.on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
     }
     painter.rect_stroke(
         r,

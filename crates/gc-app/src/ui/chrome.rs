@@ -197,11 +197,17 @@ pub fn options(ui: &mut egui::Ui, s: &mut Shell) {
             egui::Button::new(format!("🎲 {}", s.tr("opt-random"))),
         )
         .on_disabled_hover_text(&soon);
-        ui.add_enabled(
-            false,
-            egui::Button::new(format!("🔲 {}", s.tr("opt-compare"))),
-        )
-        .on_disabled_hover_text(&soon);
+        let on = s.compare.is_some();
+        if ui
+            .add_enabled(
+                s.tab().is_some(),
+                egui::Button::new(format!("🔲 {}", s.tr("opt-compare"))).selected(on),
+            )
+            .on_hover_text(s.tr("opt-compare-tip"))
+            .clicked()
+        {
+            s.compare = if on { None } else { Some(0.5) };
+        }
     });
 }
 
@@ -481,12 +487,21 @@ pub fn documents(ui: &mut egui::Ui, s: &mut Shell) {
         return;
     }
     let checker = s.checker(ui.ctx());
+    // «Порівняти»: шторка або утримання \ — оригінал повністю.
+    let hold =
+        !ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_down(egui::Key::Backslash));
+    let original = if hold || s.compare.is_some() {
+        s.source_texture(ui.ctx())
+    } else {
+        None
+    };
     let pan_mode = s.tool == Tool::Hand || s.space_down;
     let tool = s.tool;
     let Shell {
         tabs,
         active,
         renders,
+        compare,
         ..
     } = s;
     let tab = &mut tabs[*active];
@@ -498,7 +513,11 @@ pub fn documents(ui: &mut egui::Ui, s: &mut Shell) {
         img,
         tex,
         &checker,
-        CanvasInput { pan_mode },
+        CanvasInput {
+            pan_mode,
+            compare: compare.as_mut().zip(original.as_ref()),
+            force_full: original.as_ref().filter(|_| hold),
+        },
     );
     let rect = resp.rect;
     ui.ctx()
