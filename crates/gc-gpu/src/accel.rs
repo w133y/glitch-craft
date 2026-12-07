@@ -1,7 +1,7 @@
 //! Реалізація `gc_algos::Accel` на GPU.
 use crate::{Gpu, Uniforms, groups};
 use gc_algos::Accel;
-use gc_core::{BlendMode, Image, Mask};
+use gc_core::{Adjustments, BlendMode, Image, Mask};
 use gc_palette::Palette;
 use std::sync::Arc;
 
@@ -25,7 +25,134 @@ fn palette_buf(pal: &Palette) -> Vec<[f32; 4]> {
         .collect()
 }
 
+const ADJUST: &str = include_str!("shaders/adjust.wgsl");
+
+/// Uniform-параметри ядра корекцій; похідні величини рахуються тут, як у CPU-коді.
+fn adjust_uniforms(w: u32, h: u32, op: u32, r: u32, amount: f32, a: &Adjustments) -> Uniforms {
+    let hue = a.hue.rem_euclid(360.0) != 0.0;
+    let m = gc_algos::adjust::hue_matrix(a.hue);
+    Uniforms::new()
+        .u(w)
+        .u(h)
+        .u(op)
+        .u(r)
+        .f(amount)
+        .f(a.brightness / 100.0)
+        .f(a.contrast / 100.0)
+        .f(100.0 / a.gamma.max(1.0))
+        .f(a.shadows / 50.0 - 1.0)
+        .f(a.highlights / 50.0 - 1.0)
+        .f(2f32.powf((50.0 - a.midtones) / 50.0))
+        .f(a.saturation / 100.0)
+        .u(hue as u32)
+        .f(m[0][0])
+        .f(m[0][1])
+        .f(m[0][2])
+        .f(m[1][0])
+        .f(m[1][1])
+        .f(m[1][2])
+        .f(m[2][0])
+        .f(m[2][1])
+        .f(m[2][2])
+        .u(a.grayscale as u32)
+        .u(a.threshold as u32)
+        .f(a.threshold_level / 100.0)
+        .f(a.threshold_smoothing / 100.0)
+        .u(a.invert as u32)
+        .u((a.saturation != 100.0) as u32)
+}
+
+/// Виконавець проходів ядра корекцій над трьома f32-буферами.
+struct AdjustRun<'a> {
+    pl: Arc<wgpu::ComputePipeline>,
+    src: &'a wgpu::Buffer,
+    bufs: &'a [wgpu::Buffer; 3],
+    out: &'a wgpu::Buffer,
+    a: &'a Adjustments,
+    w: u32,
+    h: u32,
+}
+
+impl AdjustRun<'_> {
+    /// Прохід `op`: читає буфер `x` (binding a), пише `y` (binding b) або `out`.
+    fn pass(&self, job: &mut crate::Job, op: u32, r: u32, amount: f32, x: usize, y: usize) {
+        let u = adjust_uniforms(self.w, self.h, op, r, amount, self.a);
+        job.dispatch(
+            &self.pl,
+            &u,
+            &[self.src, &self.bufs[x], &self.bufs[y], self.out],
+            groups(self.w, self.h),
+        );
+    }
+
+    /// Гаусс (3 box-проходи по рядках і стовпцях) з буфера `from` через два інші; індекс результату.
+    fn blur(&self, job: &mut crate::Job, from: usize, sigma: f32) -> usize {
+        let radii = gc_algos::util::gauss_box_radii(sigma);
+        let others: Vec<usize> = (0..3).filter(|&i| i != from).collect();
+        let (mut cur, mut next) = (from, others[0]);
+        for op in [2u32, 3] {
+            for &r in &radii {
+                self.pass(job, op, r as u32, 0.0, cur, next);
+                let after = if next == others[0] {
+                    others[1]
+                } else {
+                    others[0]
+                };
+                cur = next;
+                next = after;
+            }
+        }
+        cur
+    }
+}
+
 impl Accel for GpuAccel {
+    fn adjust(&self, img: &Image, a: &Adjustments) -> Option<Image> {
+        if a.is_identity() {
+            return Some(img.clone());
+        }
+        let (w, h) = img.dimensions();
+        if w == 0 || h == 0 {
+            return None;
+        }
+        let g = &self.gpu;
+        let px = w as u64 * h as u64;
+        let src = g.image(img)?;
+        let bufs = [
+            g.scratch(px * 16)?,
+            g.scratch(px * 16)?,
+            g.scratch(px * 16)?,
+        ];
+        let out = g.scratch(px * 4)?;
+        let r = AdjustRun {
+            pl: g.pipeline("adjust", ADJUST)?,
+            src: &src,
+            bufs: &bufs,
+            out: &out,
+            a,
+            w,
+            h,
+        };
+        let mut job = g.job();
+        r.pass(&mut job, 0, 0, 0.0, 0, 1);
+        // cur — індекс буфера з поточним результатом.
+        let mut cur = 0usize;
+        if a.denoise > 0.0 {
+            let to = (cur + 1) % 3;
+            r.pass(&mut job, 1, 0, (a.denoise / 100.0).min(1.0), cur, to);
+            cur = to;
+        }
+        if a.blur > 0.0 {
+            cur = r.blur(&mut job, cur, a.blur / 10.0);
+        }
+        if a.sharpen > 0.0 {
+            let soft = r.blur(&mut job, cur, 1.0);
+            r.pass(&mut job, 4, 0, a.sharpen / 50.0, cur, soft);
+        }
+        r.pass(&mut job, 5, 0, 0.0, cur, (cur + 1) % 3);
+        job.read_image(&out, w, h)
+    }
+
     fn mix(
         &self,
         acc: &Image,
@@ -56,7 +183,7 @@ impl Accel for GpuAccel {
             .u(mode_ix)
             .f(opacity)
             .u(mask.is_some() as u32);
-        let pl = g.pipeline("blend", include_str!("shaders/blend.wgsl"));
+        let pl = g.pipeline("blend", include_str!("shaders/blend.wgsl"))?;
         let mut job = g.job();
         job.dispatch(&pl, &u, &[&a, &o, &m, &dst], groups(w, h));
         job.read_image(&dst, w, h)
@@ -72,7 +199,7 @@ impl Accel for GpuAccel {
         let palb = g.data(&palette_buf(pal))?;
         let thr = g.data(t)?;
         let dst = g.scratch(w as u64 * h as u64 * 4)?;
-        let pl = g.pipeline("dither", include_str!("shaders/dither.wgsl"));
+        let pl = g.pipeline("dither", include_str!("shaders/dither.wgsl"))?;
         let mut job = g.job();
         let u = Uniforms::new().u(w).u(h).u(pal.colors.len() as u32);
         job.dispatch(&pl, &u, &[&src, &palb, &thr, &dst], groups(w, h));

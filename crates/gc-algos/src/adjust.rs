@@ -52,7 +52,7 @@ fn denoise(buf: &[[f32; 3]], w: u32, h: u32, amount: f32) -> Buf {
 }
 
 /// Матриця обертання відтінку зі збереженням яскравості (як CSS `hue-rotate`).
-fn hue_matrix(deg: f32) -> [[f32; 3]; 3] {
+pub fn hue_matrix(deg: f32) -> [[f32; 3]; 3] {
     let (b, a) = deg.to_radians().sin_cos();
     [
         [

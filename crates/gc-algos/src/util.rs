@@ -228,7 +228,7 @@ pub fn box_blur(l: &[f32], w: u32, h: u32, r: u32) -> Vec<f32> {
 }
 
 /// Радіуси трьох box-фільтрів, що разом наближають гаусс із σ (Kutskir).
-fn gauss_box_radii(sigma: f32) -> [usize; 3] {
+pub fn gauss_box_radii(sigma: f32) -> [usize; 3] {
     let n = 3.0;
     let w_ideal = (12.0 * sigma * sigma / n + 1.0).sqrt();
     let mut wl = w_ideal.floor() as i64;
