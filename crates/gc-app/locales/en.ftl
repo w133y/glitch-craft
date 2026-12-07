@@ -380,8 +380,8 @@ dlg-video = Video
 msg-no-ffmpeg = Video needs FFmpeg: put ffmpeg.exe and ffprobe.exe next to the program (or into an ffmpeg\bin folder) or add them to PATH.
 tl-play = Play (Space)
 tl-pause = Pause (Space)
-tl-prev = Previous frame (←, Shift+← — 10 frames)
-tl-next = Next frame (→, Shift+→ — 10 frames)
+tl-prev = Previous frame (Left arrow key, with Shift — 10 frames)
+tl-next = Next frame (Right arrow key, with Shift — 10 frames)
 tl-to-in = Go to trim start (Home)
 tl-to-out = Go to trim end (End)
 tl-loop = Loop
@@ -419,3 +419,16 @@ msg-export-same-file = cannot overwrite the source video — choose another file
 tryon-label = Trying on: { $name }
 tryon-apply = Apply (Enter)
 tryon-cancel = Cancel (Esc)
+panel-postfx = Post-processing
+props-post-link = { $n ->
+    [0] Post-processing: off
+   *[other] Post-processing: { $n } on
+}
+post-no-effect = Select an effect layer to set up its post-processing.
+post-for = Post-processing of “{ $name }”
+post-hint = Effects after the main algorithm: switch a card on to show its settings.
+fx-adjust-desc = Brightness, contrast, saturation, gamma of the result.
+fx-tint-desc = A color fill over the result with a blend mode.
+fx-chromatic-desc = R/G/B channel shift — color fringes like cheap optics.
+fx-jpeg-desc = Digital glitches: shifted and scrambled blocks, channel swaps, interlacing.
+fx-glow-desc = Glow of bright areas — like CRT phosphor or overexposed film.

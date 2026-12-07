@@ -131,6 +131,8 @@ pub struct Shell {
     space_tap: bool,
     pub export: export::ExportState,
     pub try_on: Option<TryOn>,
+    /// Панель, яку зробити активною після кадру (напр. посилання «Постобробка →»).
+    pub focus_panel: Option<ui::Panel>,
 }
 
 impl Shell {
@@ -165,6 +167,7 @@ impl Shell {
             space_tap: false,
             export: export::ExportState::default(),
             try_on: None,
+            focus_panel: None,
             accel,
             tickets: VecDeque::new(),
             next_ticket: 0,
@@ -1003,6 +1006,9 @@ impl GlitchApp {
         ui::show(ui, &mut self.shell, &mut self.dock);
         if std::mem::take(&mut self.shell.reset_layout) {
             self.dock = ui::default_dock();
+        }
+        if let Some(p) = self.shell.focus_panel.take() {
+            ui::focus_panel(&mut self.dock, p);
         }
         self.shell.after_ui(&ctx);
     }
