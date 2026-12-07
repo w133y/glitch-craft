@@ -1,4 +1,7 @@
-use crate::{Effect, basic, diffusion, glitch, halftone, ordered, patterned, polygon, shapes};
+use crate::{
+    Effect, basic, diffusion, glitch, halftone, orbs, ordered, patterned, polygon, shapes,
+    structure, waves,
+};
 
 static ALL: &[&dyn Effect] = &[
     &basic::ColorSeparation,
@@ -58,6 +61,23 @@ static ALL: &[&dyn Effect] = &[
     &glitch::WaveModulationY,
     &glitch::Waveform,
     &glitch::WaveformAlt,
+    &structure::Beehive,
+    &structure::Diagonal,
+    &structure::DisplaceContour,
+    &waves::DottedLines,
+    &waves::Noise,
+    &orbs::OrbDiffuseX,
+    &orbs::OrbDiffuseY,
+    &orbs::OrbDiffuse,
+    &orbs::OrbMatrix,
+    &waves::RadialBurst,
+    &waves::RadialPeaks,
+    &waves::SineDistort,
+    &waves::SineWaveModulation,
+    &waves::Thresholder,
+    &structure::Topography,
+    &waves::Vortex,
+    &waves::Wave,
 ];
 
 pub fn all() -> &'static [&'static dyn Effect] {

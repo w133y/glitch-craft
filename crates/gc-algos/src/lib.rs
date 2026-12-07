@@ -4,13 +4,16 @@ pub mod effect;
 pub mod glitch;
 pub mod halftone;
 pub mod line;
+pub mod orbs;
 pub mod ordered;
 pub mod patterned;
 pub mod pipeline;
 pub mod polygon;
 pub mod registry;
 pub mod shapes;
+pub mod structure;
 pub mod util;
+pub mod waves;
 
 pub use effect::{Category, Effect, EffectCtx, EffectMeta, Features};
 pub use pipeline::{EffectSettings, run};

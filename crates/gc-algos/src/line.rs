@@ -62,7 +62,8 @@ pub fn line_diffuse(
             let src = buf[(y * w + x) as usize];
             let k = carry(pos, a, util::luma(src).clamp(0.0, 1.0));
             let b = bleed_in[pos as usize];
-            let c: [f32; 3] = std::array::from_fn(|ch| (src[ch] + err[ch] * k + b[ch]).clamp(-1.0, 2.0));
+            let c: [f32; 3] =
+                std::array::from_fn(|ch| (src[ch] + err[ch] * k + b[ch]).clamp(-1.0, 2.0));
             let t = bias(x, y);
             let q = pal.nearest([c[0] + t, c[1] + t, c[2] + t]);
             out.put_pixel(x, y, Rgba([q.0, q.1, q.2, img.get_pixel(x, y)[3]]));
@@ -99,9 +100,20 @@ mod tests {
 
     #[test]
     fn vertical_is_transposed_horizontal() {
-        let img = Image::from_fn(20, 30, |x, y| Rgba([(x * 12) as u8, (y * 8) as u8, 90, 255]));
+        let img = Image::from_fn(20, 30, |x, y| {
+            Rgba([(x * 12) as u8, (y * 8) as u8, 90, 255])
+        });
         let t = Image::from_fn(30, 20, |x, y| *img.get_pixel(y, x));
-        let v = line_diffuse(&img, &bw(), &LineOpts { vertical: true, ..Default::default() }, |_, _, _| 1.0, |_, _| 0.0);
+        let v = line_diffuse(
+            &img,
+            &bw(),
+            &LineOpts {
+                vertical: true,
+                ..Default::default()
+            },
+            |_, _, _| 1.0,
+            |_, _| 0.0,
+        );
         let hz = line_diffuse(&t, &bw(), &LineOpts::default(), |_, _, _| 1.0, |_, _| 0.0);
         for (x, y, p) in v.enumerate_pixels() {
             assert_eq!(p, hz.get_pixel(y, x));
