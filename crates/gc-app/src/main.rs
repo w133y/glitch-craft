@@ -2,7 +2,37 @@
 //! Glitch Craft — запуск.
 use eframe::egui;
 
+/// Без консолі паніка тихо закривала б вікно: пишемо журнал і показуємо повідомлення.
+fn install_crash_handler() {
+    std::panic::set_hook(Box::new(|info| {
+        let bt = std::backtrace::Backtrace::force_capture();
+        let text = format!(
+            "{info}
+
+{bt}"
+        );
+        let dir = std::env::var_os("LOCALAPPDATA")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join("GlitchCraft");
+        let _ = std::fs::create_dir_all(&dir);
+        let log = dir.join("crash.log");
+        let _ = std::fs::write(&log, &text);
+        let _ = rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Error)
+            .set_title("Glitch Craft")
+            .set_description(format!(
+                "{info}
+
+{}",
+                log.display()
+            ))
+            .show();
+    }));
+}
+
 fn main() -> eframe::Result {
+    install_crash_handler();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Glitch Craft")

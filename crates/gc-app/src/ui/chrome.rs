@@ -334,6 +334,11 @@ pub fn documents(ui: &mut egui::Ui, s: &mut Shell) {
         return;
     }
     doc_tabs(ui, s);
+    // Вкладку могли щойно закрити.
+    if s.tabs.is_empty() {
+        start_screen(ui, s);
+        return;
+    }
     let checker = s.checker(ui.ctx());
     let pan_mode = s.tool == Tool::Hand || s.space_down;
     let tool = s.tool;
