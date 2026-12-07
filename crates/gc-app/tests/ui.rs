@@ -1009,3 +1009,57 @@ fn random_style_and_random_params() {
     settle(&mut h);
     snap(&mut h, "19-random-style");
 }
+
+#[test]
+fn start_screen_samples_recent_and_shortcuts() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    let dir = out_dir().join("recent-test");
+    std::fs::create_dir_all(&dir).unwrap();
+    let real = dir.join("real.png");
+    Image::from_fn(40, 30, |x, y| {
+        image::Rgba([(x * 6) as u8, (y * 8) as u8, 100, 255])
+    })
+    .save(&real)
+    .unwrap();
+    let gone = dir.join("gone.png");
+    let _ = std::fs::remove_file(&gone);
+    h.state_mut().shell.recent.push(&gone);
+    h.state_mut().shell.recent.push(&real);
+    h.run_steps(2);
+    snap(&mut h, "20-start");
+    // Зниклий файл — прибирається зі списку з повідомленням про помилку.
+    h.get_by_label_contains("gone.png").click();
+    h.run_steps(2);
+    assert_eq!(h.state().shell.recent.items().len(), 1);
+    assert!(h.state().shell.message.as_ref().unwrap().error);
+    assert!(h.state().shell.tabs.is_empty());
+    h.get_by_label_contains("real.png").click();
+    h.run_steps(2);
+    assert_eq!(h.state().shell.tabs.len(), 1);
+    h.state_mut().shell.close_tab(0);
+    h.run_steps(2);
+    // Зразок: новий документ і відкриті «Пресети».
+    h.get_by_role_and_label(egui::Role::Button, "Sunset")
+        .click();
+    h.run_steps(3);
+    let t = h.state().shell.tab().unwrap();
+    assert_eq!(t.title, "Sunset.png");
+    assert_eq!((t.doc.width, t.doc.height), (1200, 800));
+    assert!(
+        h.state()
+            .shell
+            .open_panels
+            .contains(&gc_app::ui::Panel::Presets)
+    );
+    // F1 — вікно гарячих клавіш; ще раз — закрити.
+    h.key_press(egui::Key::F1);
+    h.run_steps(2);
+    assert!(h.state().shell.show_shortcuts);
+    settle(&mut h);
+    snap(&mut h, "21-shortcuts");
+    h.key_press(egui::Key::F1);
+    h.run_steps(2);
+    assert!(!h.state().shell.show_shortcuts);
+}

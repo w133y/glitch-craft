@@ -11,6 +11,8 @@ pub mod palettes;
 pub mod presets;
 pub mod preview;
 pub mod random;
+pub mod recent;
+pub mod samples;
 pub mod selection;
 pub mod state;
 pub mod theme;
@@ -122,6 +124,12 @@ pub struct Shell {
     pub effects_filter: String,
     pub space_down: bool,
     pub show_about: bool,
+    /// Вікно «Гарячі клавіші» (F1).
+    pub show_shortcuts: bool,
+    /// Недавні файли (стартовий екран).
+    pub recent: recent::Recent,
+    /// Мініатюри зразків для стартового екрана (ліниво).
+    sample_tex: Vec<TextureHandle>,
     /// «Порівняти»: позиція шторки (частка ширини з оригіналом), `None` — вимкнено.
     pub compare: Option<f32>,
     /// Текстура оригіналу для «Порівняти»: (uid вкладки, покоління джерела).
@@ -190,6 +198,9 @@ impl Shell {
             effects_filter: String::new(),
             space_down: false,
             show_about: false,
+            show_shortcuts: false,
+            recent: recent::Recent::in_memory(),
+            sample_tex: Vec::new(),
             resize_dialog: None,
             compare: None,
             source_tex: None,
@@ -309,6 +320,7 @@ impl Shell {
                     match video::open_video(tools, &path, self.repaint.clone()) {
                         Ok(tab) => {
                             self.add_tab(tab);
+                            self.recent.push(&path);
                             self.focus_panel = Some(ui::Panel::Timeline);
                         }
                         Err(e) => {
@@ -333,6 +345,7 @@ impl Shell {
         match state::open_path(&path) {
             Ok((tab, warnings)) => {
                 self.add_tab(tab);
+                self.recent.push(&path);
                 if !warnings.is_empty() {
                     let text = self.tr1("msg-warnings", "n", warnings.len());
                     self.notify(format!("{text}: {}", warnings.join("; ")), true);
@@ -346,6 +359,42 @@ impl Shell {
                 self.notify(text, true);
             }
         }
+    }
+
+    /// Відкрити недавній файл; зниклий — прибрати зі списку з повідомленням.
+    pub fn open_recent(&mut self, path: PathBuf) {
+        if path.exists() {
+            self.open(path);
+        } else {
+            self.recent.remove(&path);
+            let file = path
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().to_string());
+            let t = self.tr1("msg-recent-missing", "file", file);
+            self.notify(t, true);
+        }
+    }
+
+    /// Новий документ зі зразка; одразу показуємо «Пресети», щоб було що приміряти.
+    pub fn open_sample(&mut self, sample: samples::Sample) {
+        let img = sample.image(1200, 800);
+        let title = format!("{}.png", self.tr(sample.key()));
+        self.add_tab(DocTab::new(gc_core::Document::new(img), &title));
+        self.focus_panel = Some(ui::Panel::Presets);
+    }
+
+    /// Мініатюра зразка для стартового екрана.
+    pub fn sample_texture(&mut self, ctx: &egui::Context, i: usize) -> Option<TextureHandle> {
+        if self.sample_tex.is_empty() {
+            self.sample_tex = samples::Sample::ALL
+                .iter()
+                .map(|s| {
+                    let img = color_image(&s.image(240, 160));
+                    ctx.load_texture(format!("sample/{s:?}"), img, egui::TextureOptions::LINEAR)
+                })
+                .collect();
+        }
+        self.sample_tex.get(i).cloned()
     }
 
     pub fn open_dialog(&mut self) {
@@ -388,6 +437,7 @@ impl Shell {
         let tab = &mut self.tabs[self.active];
         match state::save_project(tab, &path) {
             Ok(()) => {
+                self.recent.push(&path);
                 let t = self.tr1("msg-saved", "file", file);
                 self.notify(t, false);
             }
@@ -935,6 +985,9 @@ impl Shell {
         if pressed(sc(cmd, Key::O)) {
             self.open_dialog();
         }
+        if pressed(sc(Modifiers::NONE, Key::F1)) {
+            self.show_shortcuts = !self.show_shortcuts;
+        }
         if pressed(sc(Modifiers::COMMAND | Modifiers::ALT, Key::E)) {
             self.open_export();
         }
@@ -1357,6 +1410,7 @@ impl GlitchApp {
             ))
         });
         let mut app = Self::with_gpu(gpu, Some(cc.egui_ctx.clone()));
+        app.shell.recent = recent::Recent::load(recent::Recent::default_file());
         app.layout_file = palettes::config_dir().map(|d| d.join("layout.json"));
         if let Some(d) = app
             .layout_file

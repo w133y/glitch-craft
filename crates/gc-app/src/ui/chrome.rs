@@ -21,6 +21,23 @@ pub fn menu(ui: &mut egui::Ui, s: &mut Shell) {
             if item(ui, s.tr("file-open"), "Ctrl+O", true) {
                 s.open_dialog();
             }
+            let recent: Vec<std::path::PathBuf> = s.recent.items().to_vec();
+            ui.add_enabled_ui(!recent.is_empty(), |ui| {
+                ui.menu_button(s.tr("start-recent"), |ui| {
+                    for p in recent {
+                        let name = p
+                            .file_name()
+                            .map_or_else(String::new, |n| n.to_string_lossy().to_string());
+                        if ui
+                            .button(name)
+                            .on_hover_text(p.display().to_string())
+                            .clicked()
+                        {
+                            s.open_recent(p);
+                        }
+                    }
+                });
+            });
             if item(ui, s.tr("file-save"), "Ctrl+S", has_doc) {
                 s.save(false);
             }
@@ -104,6 +121,9 @@ pub fn menu(ui: &mut egui::Ui, s: &mut Shell) {
             }
         });
         ui.menu_button(s.tr("menu-help"), |ui| {
+            if item(ui, s.tr("help-shortcuts"), "F1", true) {
+                s.show_shortcuts = true;
+            }
             if ui.button(s.tr("help-about")).clicked() {
                 s.show_about = true;
             }
@@ -377,18 +397,115 @@ pub fn status(ui: &mut egui::Ui, s: &mut Shell) {
 }
 
 fn start_screen(ui: &mut egui::Ui, s: &mut Shell) {
-    ui.centered_and_justified(|ui| {
+    const W: f32 = 600.0;
+    let recent: Vec<std::path::PathBuf> = s.recent.items().to_vec();
+    // Приблизна висота вмісту — щоб розмістити його по центру.
+    let h = 330.0
+        + if recent.is_empty() {
+            0.0
+        } else {
+            34.0 + 22.0 * recent.len() as f32
+        };
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        ui.add_space(((ui.available_height() - h) / 2.0).max(16.0));
         ui.vertical_centered(|ui| {
-            ui.add_space((ui.available_height() / 2.0 - 60.0).max(0.0));
-            ui.label(RichText::new(s.tr("start-title")).size(22.0));
-            ui.add_space(6.0);
+            ui.set_max_width(W);
+            ui.label(RichText::new(s.tr("start-title")).size(24.0).strong());
+            ui.add_space(4.0);
             ui.label(RichText::new(s.tr("start-hint")).color(theme::TEXT_DIM));
             ui.add_space(14.0);
-            if ui.button(s.tr("file-open")).clicked() {
-                s.open_dialog();
+            ui.horizontal(|ui| {
+                // Дві кнопки по центру.
+                let bw = 200.0;
+                ui.add_space(((ui.available_width() - bw * 2.0 - 8.0) / 2.0).max(0.0));
+                let open = egui::Button::new(format!("🗁 {}", s.tr("file-open")))
+                    .shortcut_text("Ctrl+O")
+                    .min_size(egui::vec2(bw, 30.0));
+                if ui.add(open).clicked() {
+                    s.open_dialog();
+                }
+                let paste = egui::Button::new(format!("📋 {}", s.tr("start-paste")))
+                    .shortcut_text("Ctrl+V")
+                    .min_size(egui::vec2(bw, 30.0));
+                if ui.add(paste).clicked() {
+                    s.paste();
+                }
+            });
+            ui.add_space(22.0);
+            ui.label(RichText::new(s.tr("start-samples")).strong());
+            ui.label(
+                RichText::new(s.tr("start-samples-hint"))
+                    .small()
+                    .color(theme::TEXT_DIM),
+            );
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let tw = 180.0;
+                let n = crate::samples::Sample::ALL.len() as f32;
+                ui.add_space(((ui.available_width() - tw * n - 8.0 * (n - 1.0)) / 2.0).max(0.0));
+                for (i, sample) in crate::samples::Sample::ALL.into_iter().enumerate() {
+                    let Some(tex) = s.sample_texture(ui.ctx(), i) else {
+                        continue;
+                    };
+                    let name = s.tr(sample.key());
+                    ui.vertical(|ui| {
+                        ui.set_width(tw);
+                        let img =
+                            egui::Image::new(&tex).fit_to_exact_size(egui::vec2(tw, tw / 1.5));
+                        let resp = ui
+                            .add(egui::Button::image(img).frame(true))
+                            .on_hover_text(s.tr("start-sample-tip"));
+                        resp.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::Role::Button, true, &name)
+                        });
+                        if resp.clicked() {
+                            s.open_sample(sample);
+                        }
+                        ui.vertical_centered(|ui| {
+                            ui.label(&name);
+                        });
+                    });
+                }
+            });
+            if !recent.is_empty() {
+                ui.add_space(22.0);
+                ui.label(RichText::new(s.tr("start-recent")).strong());
+                ui.add_space(4.0);
+                for p in recent {
+                    recent_row(ui, s, p);
+                }
             }
         });
     });
+}
+
+/// Рядок недавнього файлу: назва й тека (тьмяно); клік — відкрити.
+fn recent_row(ui: &mut egui::Ui, s: &mut Shell, p: std::path::PathBuf) {
+    let name = p.file_name().map_or_else(
+        || p.display().to_string(),
+        |n| n.to_string_lossy().to_string(),
+    );
+    let dir = p
+        .parent()
+        .map(|d| d.display().to_string())
+        .unwrap_or_default();
+    let mut job = egui::text::LayoutJob::default();
+    job.append(
+        &name,
+        0.0,
+        egui::TextFormat::simple(egui::FontId::proportional(14.0), theme::TEXT),
+    );
+    job.append(
+        &dir,
+        10.0,
+        egui::TextFormat::simple(egui::FontId::proportional(12.0), theme::TEXT_DIM),
+    );
+    let resp = ui
+        .add(egui::Button::new(job).frame(false).truncate())
+        .on_hover_text(p.display().to_string());
+    if resp.clicked() {
+        s.open_recent(p);
+    }
 }
 
 fn doc_tabs(ui: &mut egui::Ui, s: &mut Shell) {
