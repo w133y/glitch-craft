@@ -75,6 +75,17 @@ impl TabRender {
     }
 }
 
+/// Примірка: полотно показує документ з добавкою, документ та історія не змінюються.
+pub struct TryOn {
+    /// Вкладка й покоління, для яких зроблено примірку (інша зміна її скасовує).
+    pub uid: u64,
+    pub generation: u64,
+    /// Ключ плитки (для підсвітки) і назва для смужки над полотном.
+    pub key: String,
+    pub label: String,
+    pub addition: state::Addition,
+}
+
 pub struct Message {
     pub text: String,
     pub error: bool,
@@ -119,6 +130,7 @@ pub struct Shell {
     /// Пробіл натиснуто без руху миші (короткий натиск — відтворення).
     space_tap: bool,
     pub export: export::ExportState,
+    pub try_on: Option<TryOn>,
 }
 
 impl Shell {
@@ -152,6 +164,7 @@ impl Shell {
             video_tools: None,
             space_tap: false,
             export: export::ExportState::default(),
+            try_on: None,
             accel,
             tickets: VecDeque::new(),
             next_ticket: 0,
@@ -330,6 +343,65 @@ impl Shell {
         }
     }
 
+    /// Почати / змінити примірку на активній вкладці.
+    pub fn set_try_on(&mut self, key: &str, label: String, addition: state::Addition) {
+        if self.try_on.as_ref().is_some_and(|t| t.key == key) {
+            return;
+        }
+        self.cancel_try_on();
+        let Some(t) = self.tabs.get_mut(self.active) else {
+            return;
+        };
+        // Нове покоління без позначки «змінено»: полотно перерендериться з примірки.
+        t.generation += 1;
+        self.try_on = Some(TryOn {
+            uid: t.uid,
+            generation: t.generation,
+            key: key.into(),
+            label,
+            addition,
+        });
+    }
+
+    /// Додати примірюване в документ.
+    pub fn apply_try_on(&mut self) {
+        let Some(tr) = self.try_on.take() else { return };
+        if let Some(t) = self.tabs.iter_mut().find(|t| t.uid == tr.uid) {
+            t.apply_addition(&tr.addition);
+        }
+    }
+
+    pub fn cancel_try_on(&mut self) {
+        let Some(tr) = self.try_on.take() else { return };
+        if let Some(t) = self.tabs.iter_mut().find(|t| t.uid == tr.uid)
+            && t.generation == tr.generation
+        {
+            t.generation += 1;
+        }
+    }
+
+    /// Документ змінився або вкладку перемкнули — примірка більше не відповідає показаному.
+    fn drop_stale_try_on(&mut self) {
+        let stale = self.try_on.as_ref().is_some_and(|tr| {
+            self.tabs
+                .get(self.active)
+                .is_none_or(|t| t.uid != tr.uid || t.generation != tr.generation)
+        });
+        if stale {
+            self.cancel_try_on();
+        }
+    }
+
+    /// Документ для рендеру активної вкладки (з примірюваним, якщо є).
+    fn render_doc(&self, tab: &DocTab) -> gc_core::Document {
+        match &self.try_on {
+            Some(tr) if tr.uid == tab.uid && tr.generation == tab.generation => {
+                tab.preview_addition(&tr.addition)
+            }
+            _ => tab.doc.clone(),
+        }
+    }
+
     /// Вікно «Експорт відео» (лише для вкладки з відео).
     pub fn open_export(&mut self) {
         if self.tab().is_some_and(|t| t.video.is_some()) {
@@ -470,8 +542,8 @@ impl Shell {
         if !interactive {
             r.min_ticket = self.next_ticket;
         }
-        self.worker
-            .request(Arc::new(tab.doc.clone()), self.next_ticket, mode);
+        let doc = self.render_doc(tab);
+        self.worker.request(Arc::new(doc), self.next_ticket, mode);
         self.tickets
             .push_back((self.next_ticket, tab.uid, tab.generation, interactive));
         while self.tickets.len() > 32 {
@@ -669,6 +741,13 @@ impl Shell {
                 self.with_tab(DocTab::delete_selected);
             }
         }
+        if !typing && self.try_on.is_some() {
+            if pressed(sc(Modifiers::NONE, Key::Enter)) {
+                self.apply_try_on();
+            } else if pressed(sc(Modifiers::NONE, Key::Escape)) {
+                self.cancel_try_on();
+            }
+        }
         let canvas_rect = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("canvas-rect")));
         if let (Some(rect), Some(tab)) = (canvas_rect, self.tabs.get_mut(self.active)) {
             let img = egui::vec2(tab.doc.width as f32, tab.doc.height as f32);
@@ -726,7 +805,7 @@ impl Shell {
                     if i.key_pressed(Key::CloseBracket) {
                         size = 1.25;
                     }
-                    if i.key_pressed(Key::Escape) {
+                    if i.key_pressed(Key::Escape) && self.try_on.is_none() {
                         size = 0.0;
                     }
                 }
@@ -861,6 +940,7 @@ impl Shell {
     /// Логіка кадру до малювання: файли, клавіші, результати рендеру.
     pub fn update(&mut self, ctx: &egui::Context) {
         self.dropped_files(ctx);
+        self.drop_stale_try_on();
         self.hotkeys(ctx);
         self.receive_video(ctx);
         self.receive_export();

@@ -188,42 +188,38 @@ impl DocTab {
         self.add_layer_masked(LayerKind::Effect(Box::new(inst)), name, mask)
     }
 
-    /// Клік по ефекту в панелі: з виділенням — новий шар з маскою області (виділення знімається);
-    /// інакше замінити алгоритм вибраного шару-ефекту або (`new_layer` / немає такого) додати шар.
-    pub fn apply_effect(&mut self, algo_id: &str, new_layer: bool) {
-        if let Some(sel) = self.selection.take() {
-            let mask = sel.mask(self.doc.width, self.doc.height);
-            self.add_effect_masked(algo_id, Some(mask));
-            return;
-        }
-        let selected_is_effect = self
-            .selected
-            .and_then(|id| self.doc.find(id))
-            .is_some_and(|l| matches!(l.kind, LayerKind::Effect(_)));
-        if !new_layer && selected_is_effect {
-            self.replace_algorithm(algo_id);
-        } else {
-            self.add_effect(algo_id);
-        }
+    /// Додати ефект новим шаром над вибраним (з виділенням — лише в цій області).
+    /// Наявні шари ніколи не замінюються; алгоритм міняється лише явно (`replace_algorithm`).
+    pub fn apply_effect(&mut self, algo_id: &str) -> LayerId {
+        self.apply_addition(&Addition::Effect(algo_id.into()))
     }
 
     /// Додати готові шари (пресет) групою над вибраним; з виділенням — група отримує маску.
-    pub fn add_group(&mut self, name: &str, mut layers: Vec<Layer>) -> LayerId {
-        let mut next = self.doc.next_id;
-        reassign_ids(&mut layers, &mut || {
-            next += 1;
-            next - 1
-        });
-        self.doc.next_id = next;
-        let id = self.doc.alloc_id();
+    pub fn add_group(&mut self, name: &str, layers: Vec<Layer>) -> LayerId {
+        self.apply_addition(&Addition::Group {
+            name: name.into(),
+            layers,
+        })
+    }
+
+    /// Застосувати добавку: один крок історії; виділення стає маскою й знімається.
+    pub fn apply_addition(&mut self, a: &Addition) -> LayerId {
+        let layer = make_addition(a, self.selection.as_ref(), &mut self.doc);
+        let id = layer.id;
         let (parent, index) = self.insert_point();
-        let mut group = Layer::new(id, name, LayerKind::Group { children: layers });
-        if let Some(sel) = self.selection.take() {
-            group.mask = Some(sel.mask(self.doc.width, self.doc.height));
-        }
-        self.push(Box::new(AddLayer::new(parent, index, group)));
+        self.push(Box::new(AddLayer::new(parent, index, layer)));
         self.selected = Some(id);
+        self.selection = None;
         id
+    }
+
+    /// Копія документа з добавкою — для примірки (історія й документ не змінюються).
+    pub fn preview_addition(&self, a: &Addition) -> Document {
+        let mut doc = self.doc.clone();
+        let layer = make_addition(a, self.selection.as_ref(), &mut doc);
+        let (parent, index) = self.insert_point();
+        let _ = AddLayer::new(parent, index, layer).apply(&mut doc);
+        doc
     }
 
     fn replace_selected(&mut self, label: &str, f: impl FnOnce(&mut Layer, &Document)) -> bool {
@@ -445,6 +441,39 @@ pub fn default_params(algo_id: &str) -> gc_core::params::ParamMap {
 pub struct OpenError(pub String);
 
 /// Відкрити зображення або проєкт `.gcraft`. Повертає вкладку й попередження.
+/// Що додає галерея ефектів / пресетів.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Addition {
+    Effect(String),
+    Group { name: String, layers: Vec<Layer> },
+}
+
+/// Шар добавки з новими id у `doc` і маскою з виділення.
+fn make_addition(a: &Addition, selection: Option<&Selection>, doc: &mut Document) -> Layer {
+    let mut layer = match a {
+        Addition::Effect(algo) => {
+            let id = doc.alloc_id();
+            let name = gc_algos::get(algo).map_or(algo.as_str(), |e| e.meta().name);
+            let mut inst = EffectInstance::new(algo);
+            inst.params = default_params(algo);
+            Layer::new(id, name, LayerKind::Effect(Box::new(inst)))
+        }
+        Addition::Group { name, layers } => {
+            let mut layers = layers.clone();
+            let mut next = doc.next_id;
+            reassign_ids(&mut layers, &mut || {
+                next += 1;
+                next - 1
+            });
+            doc.next_id = next;
+            let id = doc.alloc_id();
+            Layer::new(id, name, LayerKind::Group { children: layers })
+        }
+    };
+    layer.mask = selection.map(|s| s.mask(doc.width, doc.height));
+    layer
+}
+
 pub fn open_path(path: &Path) -> Result<(DocTab, Vec<String>), OpenError> {
     let title = path
         .file_name()
@@ -592,7 +621,7 @@ mod tests {
             },
             0.0,
         ));
-        t.apply_effect("atkinson", false);
+        t.apply_effect("atkinson");
         assert!(t.selection.is_none());
         let id = t.selected.unwrap();
         // Маска переживає undo/redo додавання шару.
@@ -601,10 +630,12 @@ mod tests {
         assert!(t.doc.find(id).unwrap().mask.is_some());
         let m = t.doc.find(id).unwrap().mask.clone().unwrap();
         assert_eq!((m.get(5, 5), m.get(30, 5)), (255, 0));
-        // Наступний клік без виділення замінює алгоритм того ж шару, маска лишається.
-        t.apply_effect("bayer-matrix", false);
-        assert_eq!(t.doc.layers.len(), 1);
+        // Наступний ефект без виділення — новий шар без маски; перший не змінюється.
+        let second = t.apply_effect("bayer-matrix");
+        assert_eq!(t.doc.layers.len(), 2);
+        assert!(t.doc.find(second).unwrap().mask.is_none());
         assert!(t.doc.find(id).unwrap().mask.is_some());
+        t.selected = Some(id);
         t.invert_mask();
         assert_eq!(t.doc.find(id).unwrap().mask.as_ref().unwrap().get(5, 5), 0);
         t.undo();

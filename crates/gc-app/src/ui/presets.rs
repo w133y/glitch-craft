@@ -1,5 +1,6 @@
 //! Панель «Пресети»: вбудовані стилі з мініатюрами на поточному зображенні;
-//! клік — додати стиль групою шарів (з виділенням — лише в області). Збереження / завантаження.
+//! клік — примірити, «Застосувати» / подвійний клік — додати стиль групою шарів
+//! (з виділенням — лише в області). Збереження / завантаження.
 use super::effects::{TILE_SIZE, paint_thumb, tile};
 use crate::presets::BUILTIN;
 use crate::{Shell, theme};
@@ -120,7 +121,8 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         ui.label(RichText::new(s.tr("effects-no-doc")).color(theme::TEXT_DIM));
         return;
     }
-    let mut apply = None;
+    let trying = s.try_on.as_ref().map(|t| t.key.clone());
+    let mut action = None;
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
@@ -129,9 +131,10 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                 for (i, p) in BUILTIN.iter().enumerate() {
                     let name = s.tr(&format!("preset-{}", p.key));
                     let tex = thumb(ui, s, p.key, p.layers, TILE_SIZE);
-                    let r = tile(ui, tex.as_ref(), &name, false);
-                    if r.clicked() {
-                        apply = Some(i);
+                    let on = trying.as_deref() == Some(&preset_key(p.key));
+                    let r = tile(ui, tex.as_ref(), &name, on);
+                    if r.clicked() || r.double_clicked() {
+                        action = Some((i, r.double_clicked()));
                     }
                     r.on_hover_ui(|ui| {
                         let big = thumb(ui, s, p.key, p.layers, BIG);
@@ -144,11 +147,20 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                 }
             });
         });
-    if let Some(i) = apply {
+    if let Some((i, now)) = action {
         let p = &BUILTIN[i];
         let name = s.tr(&format!("preset-{}", p.key));
-        s.with_tab(|t| {
-            t.add_group(&name, (p.layers)());
-        });
+        let addition = crate::state::Addition::Group {
+            name: name.clone(),
+            layers: (p.layers)(),
+        };
+        s.set_try_on(&preset_key(p.key), name, addition);
+        if now {
+            s.apply_try_on();
+        }
     }
+}
+
+fn preset_key(key: &str) -> String {
+    format!("preset/{key}")
 }

@@ -156,36 +156,19 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         ui.label(RichText::new(s.tr("effects-no-doc")).color(theme::TEXT_DIM));
         return;
     }
-    // Вибраний шар-ефект: його алгоритм підсвічується, його палітра — у мініатюрах.
-    let (current, look) = s
-        .tab()
-        .and_then(|t| {
-            let l = t.doc.find(t.selected?)?;
-            match &l.kind {
-                LayerKind::Effect(e) => Some((
-                    Some(e.algo_id.clone()),
-                    Look {
-                        palette: e.palette.clone(),
-                        depth: e.color_depth,
-                    },
-                )),
-                _ => None,
-            }
-        })
-        .unwrap_or_else(|| {
-            let d = EffectInstance::default();
-            (
-                None,
-                Look {
-                    palette: d.palette,
-                    depth: d.color_depth,
-                },
-            )
-        });
+    // Мініатюри показують те, що додасть «Застосувати»: ефект із типовими налаштуваннями.
+    let look = {
+        let d = EffectInstance::default();
+        Look {
+            palette: d.palette,
+            depth: d.color_depth,
+        }
+    };
+    let trying = s.try_on.as_ref().map(|t| t.key.clone());
     let filter = s.effects_filter.to_lowercase();
-    let add_tip = s.tr("effects-add");
     let grid = s.effects_grid;
-    let mut apply: Option<(&'static str, bool)> = None;
+    // (id, назва, застосувати одразу — подвійний клік)
+    let mut action: Option<(&'static str, &'static str, bool)> = None;
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
@@ -212,11 +195,11 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                             ui.horizontal_wrapped(|ui| {
                                 ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
                                 for m in items {
-                                    let on = current.as_deref() == Some(m.id);
+                                    let on = trying.as_deref() == Some(&fx_key(m.id));
                                     let tex = effect_thumb(ui, s, m, &look, TILE);
                                     let r = tile(ui, tex.as_ref(), m.name, on);
-                                    if r.clicked() {
-                                        apply = Some((m.id, ui.input(|i| i.modifiers.command)));
+                                    if r.clicked() || r.double_clicked() {
+                                        action = Some((m.id, m.name, r.double_clicked()));
                                     }
                                     r.on_hover_ui(|ui| tooltip(ui, s, m, &look, &hint));
                                 }
@@ -224,8 +207,8 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                         } else {
                             for m in items {
                                 ui.horizontal(|ui| {
-                                    let on = current.as_deref() == Some(m.id);
-                                    let w = ui.available_width() - 26.0;
+                                    let on = trying.as_deref() == Some(&fx_key(m.id));
+                                    let w = ui.available_width();
                                     let r = ui.add_sized(
                                         [w, 18.0],
                                         egui::Button::new(m.name)
@@ -233,20 +216,28 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                                             .selected(on)
                                             .frame(false),
                                     );
-                                    if r.clicked() {
-                                        apply = Some((m.id, ui.input(|i| i.modifiers.command)));
+                                    if r.clicked() || r.double_clicked() {
+                                        action = Some((m.id, m.name, r.double_clicked()));
                                     }
                                     r.on_hover_ui(|ui| tooltip(ui, s, m, &look, &hint));
-                                    if ui.small_button("+").on_hover_text(&add_tip).clicked() {
-                                        apply = Some((m.id, true));
-                                    }
                                 });
                             }
                         }
                     });
             }
         });
-    if let Some((id, new_layer)) = apply {
-        s.with_tab(|t| t.apply_effect(id, new_layer));
+    if let Some((id, name, now)) = action {
+        s.set_try_on(
+            &fx_key(id),
+            name.into(),
+            crate::state::Addition::Effect(id.into()),
+        );
+        if now {
+            s.apply_try_on();
+        }
     }
+}
+
+fn fx_key(id: &str) -> String {
+    format!("fx/{id}")
 }
