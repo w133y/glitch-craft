@@ -17,12 +17,24 @@ pub fn fixture(w: u32, h: u32) -> Image {
         };
         let (dx, dy) = (x as f32 - w as f32 * 0.6, y as f32 - h as f32 * 0.4);
         let inside = dx * dx + dy * dy < (w.min(h) as f32 * 0.2).powi(2);
-        let rgb = if inside { [0.95, 0.9, 0.3] } else { [ch(5.0), ch(3.0), ch(1.0)] };
+        let rgb = if inside {
+            [0.95, 0.9, 0.3]
+        } else {
+            [ch(5.0), ch(3.0), ch(1.0)]
+        };
         let a = if x < 4 && y < 4 { 128 } else { 255 };
-        Rgba([(rgb[0] * 255.0) as u8, (rgb[1] * 255.0) as u8, (rgb[2] * 255.0) as u8, a])
+        Rgba([
+            (rgb[0] * 255.0) as u8,
+            (rgb[1] * 255.0) as u8,
+            (rgb[2] * 255.0) as u8,
+            a,
+        ])
     })
 }
 
 pub fn settings() -> EffectSettings {
-    EffectSettings { palette: find_builtin("8 Primaries").unwrap().clone(), ..Default::default() }
+    EffectSettings {
+        palette: find_builtin("8 Primaries").unwrap().clone(),
+        ..Default::default()
+    }
 }

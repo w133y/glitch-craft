@@ -1,5 +1,5 @@
 use gc_core::Image;
-use gc_palette::Palette;
+use gc_palette::{Palette, Rgb};
 use image::Rgba;
 use rayon::prelude::*;
 
@@ -8,7 +8,11 @@ pub fn luma(c: [f32; 3]) -> f32 {
 }
 
 pub fn px_f32(p: &Rgba<u8>) -> [f32; 3] {
-    [p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0]
+    [
+        p[0] as f32 / 255.0,
+        p[1] as f32 / 255.0,
+        p[2] as f32 / 255.0,
+    ]
 }
 
 pub fn to_f32_buf(img: &Image) -> Vec<[f32; 3]> {
@@ -81,20 +85,35 @@ pub fn shift_luma(img: &mut Image, t: f32) {
     }
 }
 
-/// Попіксельне відображення: `f(x, y, rgb) -> [f32;3]`, потім найближчий колір палітри.
-/// Альфа зберігається.
-pub fn map_palette(img: &Image, pal: &Palette, f: impl Fn(u32, u32, [f32; 3]) -> [f32; 3] + Sync) -> Image {
+/// Паралельне попіксельне відображення `f(x, y, rgb) -> Rgb`. Альфа зберігається.
+pub fn map_pixels(img: &Image, f: impl Fn(u32, u32, [f32; 3]) -> Rgb + Sync) -> Image {
     let w = img.width() as usize;
     let mut out = img.clone();
     out.par_chunks_mut(w * 4).enumerate().for_each(|(y, row)| {
         for x in 0..w {
             let px = &mut row[x * 4..x * 4 + 4];
-            let c = [px[0] as f32 / 255.0, px[1] as f32 / 255.0, px[2] as f32 / 255.0];
-            let n = pal.nearest(f(x as u32, y as u32, c));
+            let n = f(
+                x as u32,
+                y as u32,
+                [
+                    px[0] as f32 / 255.0,
+                    px[1] as f32 / 255.0,
+                    px[2] as f32 / 255.0,
+                ],
+            );
             px[0] = n.0;
             px[1] = n.1;
             px[2] = n.2;
         }
     });
     out
+}
+
+/// Попіксельне відображення `f(x, y, rgb) -> [f32;3]`, потім найближчий колір палітри.
+pub fn map_palette(
+    img: &Image,
+    pal: &Palette,
+    f: impl Fn(u32, u32, [f32; 3]) -> [f32; 3] + Sync,
+) -> Image {
+    map_pixels(img, |x, y, c| pal.nearest(f(x, y, c)))
 }

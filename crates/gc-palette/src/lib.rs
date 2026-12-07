@@ -19,7 +19,11 @@ impl Rgb {
         format!("#{:02x}{:02x}{:02x}", self.0, self.1, self.2)
     }
     pub fn to_f32(self) -> [f32; 3] {
-        [self.0 as f32 / 255.0, self.1 as f32 / 255.0, self.2 as f32 / 255.0]
+        [
+            self.0 as f32 / 255.0,
+            self.1 as f32 / 255.0,
+            self.2 as f32 / 255.0,
+        ]
     }
     pub fn luma(self) -> f32 {
         let [r, g, b] = self.to_f32();
@@ -54,7 +58,11 @@ pub enum PaletteError {
 
 impl Palette {
     pub fn new(name: &str, category: &str, colors: Vec<Rgb>) -> Self {
-        Self { name: name.into(), category: category.into(), colors }
+        Self {
+            name: name.into(),
+            category: category.into(),
+            colors,
+        }
     }
 
     /// Для вбудованих палітр: панікує на невалідному hex (перевіряється тестом).
@@ -76,7 +84,11 @@ impl Palette {
         if colors.is_empty() {
             return Err(PaletteError::Empty);
         }
-        Ok(Self { name: f.name, category: f.category, colors })
+        Ok(Self {
+            name: f.name,
+            category: f.category,
+            colors,
+        })
     }
 
     pub fn to_json(&self) -> String {
@@ -88,14 +100,18 @@ impl Palette {
         serde_json::to_string_pretty(&f).expect("palette serializes")
     }
 
-    /// Найближчий колір за «redmean»-метрикою (наближення перцептивної відстані).
+    /// Квадрат «redmean»-відстані (наближення перцептивної відстані), кольори в 0..1.
+    pub fn distance(c: [f32; 3], q: [f32; 3]) -> f32 {
+        let rm = (c[0] + q[0]) * 0.5;
+        let (dr, dg, db) = (c[0] - q[0], c[1] - q[1], c[2] - q[2]);
+        (2.0 + rm) * dr * dr + 4.0 * dg * dg + (3.0 - rm) * db * db
+    }
+
+    /// Найближчий колір за «redmean»-метрикою.
     pub fn nearest_index(&self, c: [f32; 3]) -> usize {
         let mut best = (f32::MAX, 0);
         for (i, p) in self.colors.iter().enumerate() {
-            let q = p.to_f32();
-            let rm = (c[0] + q[0]) * 0.5;
-            let (dr, dg, db) = (c[0] - q[0], c[1] - q[1], c[2] - q[2]);
-            let d = (2.0 + rm) * dr * dr + 4.0 * dg * dg + (3.0 - rm) * db * db;
+            let d = Self::distance(c, p.to_f32());
             if d < best.0 {
                 best = (d, i);
             }
@@ -117,8 +133,14 @@ impl Palette {
         let mut sorted = self.colors.clone();
         sorted.sort_by(|a, b| a.luma().total_cmp(&b.luma()));
         let last = sorted.len() - 1;
-        let colors = (0..n).map(|i| sorted[(i * last + (n - 1) / 2) / (n - 1)]).collect();
-        Palette { name: self.name.clone(), category: self.category.clone(), colors }
+        let colors = (0..n)
+            .map(|i| sorted[(i * last + (n - 1) / 2) / (n - 1)])
+            .collect();
+        Palette {
+            name: self.name.clone(),
+            category: self.category.clone(),
+            colors,
+        }
     }
 }
 
@@ -169,8 +191,14 @@ mod tests {
             Palette::from_json(r##"{"name":"x","colors":["#zzzzzz"]}"##),
             Err(PaletteError::Color(_))
         ));
-        assert!(matches!(Palette::from_json(r#"{"name":"x","colors":[]}"#), Err(PaletteError::Empty)));
-        assert!(matches!(Palette::from_json("nope"), Err(PaletteError::Json(_))));
+        assert!(matches!(
+            Palette::from_json(r#"{"name":"x","colors":[]}"#),
+            Err(PaletteError::Empty)
+        ));
+        assert!(matches!(
+            Palette::from_json("nope"),
+            Err(PaletteError::Json(_))
+        ));
     }
 
     #[test]

@@ -1,0 +1,329 @@
+use crate::{Category, Effect, EffectCtx, EffectMeta, Features, util};
+use gc_core::params::{dropdown, slider};
+use gc_core::{ControlDef, Image, ParamMap};
+use gc_palette::{Palette, Rgb};
+use std::sync::OnceLock;
+
+/// Матриця Байєра n×n (n — степінь двійки), значення (rank + 0.5) / n².
+pub fn bayer(n: usize) -> Vec<f32> {
+    let mut m = vec![0u32];
+    let mut size = 1;
+    while size < n {
+        let next = size * 2;
+        let mut nm = vec![0u32; next * next];
+        for y in 0..next {
+            for x in 0..next {
+                let q = [0, 2, 3, 1][(y / size) * 2 + x / size];
+                nm[y * next + x] = 4 * m[(y % size) * size + x % size] + q;
+            }
+        }
+        m = nm;
+        size = next;
+    }
+    let total = (n * n) as f32;
+    m.into_iter().map(|r| (r as f32 + 0.5) / total).collect()
+}
+
+/// Blue-noise 32×32 («void»-частина алгоритму void-and-cluster, тороїдальна гаусова енергія).
+pub fn blue_noise_32() -> &'static [f32] {
+    static M: OnceLock<Vec<f32>> = OnceLock::new();
+    M.get_or_init(|| {
+        const N: usize = 32;
+        let two_sigma2 = 2.0 * 1.9f32 * 1.9;
+        let mut lut = vec![0f32; N * N];
+        for dy in 0..N {
+            for dx in 0..N {
+                let (fx, fy) = (dx.min(N - dx) as f32, dy.min(N - dy) as f32);
+                lut[dy * N + dx] = (-(fx * fx + fy * fy) / two_sigma2).exp();
+            }
+        }
+        // Крихітний детермінований шум розриває «нічиї», інакше виходить регулярна решітка.
+        let mut energy: Vec<f32> = (0..N * N)
+            .map(|i| util::hash2(i as u32, 0, 0x5EED) * 1e-3)
+            .collect();
+        let mut rank = vec![usize::MAX; N * N];
+        for r in 0..N * N {
+            let mut best = (f32::MAX, 0);
+            for i in 0..N * N {
+                if rank[i] == usize::MAX && energy[i] < best.0 {
+                    best = (energy[i], i);
+                }
+            }
+            let i = best.1;
+            rank[i] = r;
+            let (px, py) = (i % N, i / N);
+            for (j, e) in energy.iter_mut().enumerate() {
+                let (dx, dy) = ((j % N + N - px) % N, (j / N + N - py) % N);
+                *e += lut[dy * N + dx];
+            }
+        }
+        rank.iter()
+            .map(|&r| (r as f32 + 0.5) / (N * N) as f32)
+            .collect()
+    })
+}
+
+/// Кількість кандидатів pattern dithering (рівнів змішування на піксель).
+pub const PATTERN_N: usize = 16;
+
+/// Pattern dithering (T. Knoll): будуємо `PATTERN_N` кандидатів, накопичуючи помилку,
+/// сортуємо за яскравістю, поріг `t` (0..1) обирає кандидата. Для ч/б палітри це
+/// класичний ordered dithering; для кольорових — коректне змішування кількох кольорів.
+pub fn ordered_pick(pal: &Palette, c: [f32; 3], t: f32) -> Rgb {
+    let mut cand = [Rgb(0, 0, 0); PATTERN_N];
+    let mut err = [0f32; 3];
+    for slot in cand.iter_mut() {
+        let attempt = [c[0] + err[0], c[1] + err[1], c[2] + err[2]];
+        let pick = pal.nearest(attempt);
+        let q = pick.to_f32();
+        for k in 0..3 {
+            err[k] += c[k] - q[k];
+        }
+        *slot = pick;
+    }
+    cand.sort_by(|a, b| a.luma().total_cmp(&b.luma()));
+    cand[((t * PATTERN_N as f32) as usize).min(PATTERN_N - 1)]
+}
+
+pub(crate) fn threshold(img: &Image, ctx: &EffectCtx, t: impl Fn(u32, u32) -> f32 + Sync) -> Image {
+    util::map_pixels(img, |x, y, c| ordered_pick(ctx.palette, c, t(x, y)))
+}
+
+const fn meta(
+    id: &'static str,
+    name: &'static str,
+    description: &'static str,
+    controls: &'static [ControlDef],
+) -> EffectMeta {
+    EffectMeta {
+        id,
+        name,
+        category: Category::Ordered,
+        description,
+        features: Features::ALL,
+        controls,
+    }
+}
+
+pub struct BayerMatrix;
+static BAYER_META: EffectMeta = meta(
+    "bayer-matrix",
+    "Bayer Matrix",
+    "Ordered dithering with a recursive Bayer threshold matrix.",
+    &[dropdown(
+        "matrixSize",
+        "Matrix Size",
+        &["2x2", "4x4", "8x8", "16x16"],
+        "4x4",
+    )],
+);
+impl Effect for BayerMatrix {
+    fn meta(&self) -> &EffectMeta {
+        &BAYER_META
+    }
+    fn apply(&self, img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image {
+        let n = match p.text("matrixSize") {
+            "2x2" => 2,
+            "8x8" => 8,
+            "16x16" => 16,
+            _ => 4,
+        };
+        let m = bayer(n);
+        threshold(img, ctx, |x, y| m[(y as usize % n) * n + x as usize % n])
+    }
+}
+
+pub struct BayerVoid;
+static BAYER_VOID_META: EffectMeta = meta(
+    "bayer-void",
+    "Bayer-Void",
+    "Blue-noise threshold map with a CRT-style horizontal warp.",
+    &[slider(
+        "warpIntensity",
+        "Warp Intensity",
+        1.0,
+        200.0,
+        1.0,
+        10.0,
+    )],
+);
+impl Effect for BayerVoid {
+    fn meta(&self) -> &EffectMeta {
+        &BAYER_VOID_META
+    }
+    fn apply(&self, img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image {
+        let m = blue_noise_32();
+        let warp = p.num("warpIntensity") as f32 * 0.05;
+        threshold(img, ctx, |x, y| {
+            let wx = (x as f32 + warp * (y as f32 * 0.1).sin()).round() as i64;
+            m[(y as usize % 32) * 32 + wx.rem_euclid(32) as usize]
+        })
+    }
+}
+
+pub struct BitTone;
+static BIT_TONE_META: EffectMeta = meta(
+    "bit-tone",
+    "Bit Tone",
+    "Clustered round dots that grow with tone.",
+    &[slider("dotSize", "Dot Size", 1.0, 20.0, 1.0, 1.0)],
+);
+impl Effect for BitTone {
+    fn meta(&self) -> &EffectMeta {
+        &BIT_TONE_META
+    }
+    fn apply(&self, img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image {
+        let cell = 2 * p.num("dotSize") as u32 + 2;
+        let half = cell as f32 / 2.0;
+        let max_d = half * std::f32::consts::SQRT_2;
+        threshold(img, ctx, |x, y| {
+            let (dx, dy) = (
+                (x % cell) as f32 + 0.5 - half,
+                (y % cell) as f32 + 0.5 - half,
+            );
+            ((dx * dx + dy * dy).sqrt() / max_d).clamp(0.0, 0.999)
+        })
+    }
+}
+
+pub struct Mosaic;
+static MOSAIC_META: EffectMeta = meta(
+    "mosaic",
+    "Mosaic",
+    "Block-averaged tiles dithered with a Bayer pattern per tile.",
+    &[slider("blockSize", "Block Size", 1.0, 50.0, 1.0, 10.0)],
+);
+impl Effect for Mosaic {
+    fn meta(&self) -> &EffectMeta {
+        &MOSAIC_META
+    }
+    fn apply(&self, img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image {
+        let bs = p.num("blockSize") as u32;
+        let blocks =
+            util::upscale_nearest(&util::downscale_box(img, bs), img.width(), img.height(), bs);
+        let blocks = Image::from_fn(img.width(), img.height(), |x, y| {
+            let mut px = *blocks.get_pixel(x, y);
+            px[3] = img.get_pixel(x, y)[3];
+            px
+        });
+        let m = bayer(4);
+        threshold(&blocks, ctx, |x, y| {
+            m[((y / bs) % 4 * 4 + (x / bs) % 4) as usize]
+        })
+    }
+}
+
+pub struct RandomOrdered;
+static RANDOM_META: EffectMeta = meta(
+    "random-ordered",
+    "Random Ordered",
+    "White-noise threshold per pixel.",
+    &[],
+);
+impl Effect for RandomOrdered {
+    fn meta(&self) -> &EffectMeta {
+        &RANDOM_META
+    }
+    fn apply(&self, img: &Image, ctx: &EffectCtx, _p: &ParamMap) -> Image {
+        let seed = ctx.seed;
+        threshold(img, ctx, |x, y| util::hash2(x, y, seed))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bayer_2_and_4_match_reference() {
+        let r2: Vec<u32> = bayer(2)
+            .iter()
+            .map(|v| (v * 4.0 - 0.5).round() as u32)
+            .collect();
+        assert_eq!(r2, vec![0, 2, 3, 1]);
+        let r4: Vec<u32> = bayer(4)
+            .iter()
+            .map(|v| (v * 16.0 - 0.5).round() as u32)
+            .collect();
+        assert_eq!(
+            r4,
+            vec![0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+        );
+    }
+
+    #[test]
+    fn bayer_16_is_a_permutation() {
+        let mut r: Vec<u32> = bayer(16)
+            .iter()
+            .map(|v| (v * 256.0 - 0.5).round() as u32)
+            .collect();
+        r.sort();
+        assert_eq!(r, (0..256).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn blue_noise_is_a_permutation_without_clumps() {
+        let m = blue_noise_32();
+        let mut r: Vec<u32> = m
+            .iter()
+            .map(|v| (v * 1024.0 - 0.5).round() as u32)
+            .collect();
+        r.sort();
+        assert_eq!(r, (0..1024).collect::<Vec<_>>());
+        // перші 64 точки не стоять поруч (мінімальна відстань > 1 на торі)
+        let first: Vec<(i32, i32)> = (0..1024)
+            .filter(|&i| m[i] < 64.0 / 1024.0)
+            .map(|i| ((i % 32) as i32, (i / 32) as i32))
+            .collect();
+        for a in &first {
+            for b in &first {
+                if a == b {
+                    continue;
+                }
+                let dx = (a.0 - b.0).abs().min(32 - (a.0 - b.0).abs());
+                let dy = (a.1 - b.1).abs().min(32 - (a.1 - b.1).abs());
+                assert!(dx * dx + dy * dy > 2, "{a:?} {b:?} too close");
+            }
+        }
+    }
+
+    #[test]
+    fn bayer_reproduces_gray_level() {
+        let bw = Palette::from_hex_list("BW", "T", "#000000 #ffffff");
+        let m = bayer(8);
+        for v in [0.25f32, 0.5, 0.8] {
+            let mut white = 0;
+            for y in 0..8 {
+                for x in 0..8 {
+                    if ordered_pick(&bw, [v, v, v], m[y * 8 + x]) == Rgb(255, 255, 255) {
+                        white += 1;
+                    }
+                }
+            }
+            assert!(
+                ((white as f32 / 64.0) - v).abs() <= 1.0 / PATTERN_N as f32 + 1e-6,
+                "v={v} white={white}"
+            );
+        }
+    }
+
+    #[test]
+    fn color_mix_uses_both_neighbours() {
+        let pal = Palette::from_hex_list("RB", "T", "#ff0000 #0000ff");
+        let m = bayer(4);
+        let picks: std::collections::HashSet<Rgb> = (0..16)
+            .map(|i| ordered_pick(&pal, [0.5, 0.0, 0.5], m[i]))
+            .collect();
+        assert_eq!(picks.len(), 2);
+        // колір усередині куба змішує більше двох кольорів «8 Primaries»
+        let prim = Palette::from_hex_list(
+            "P",
+            "T",
+            "#000000 #ff0000 #00ff00 #0000ff #ffff00 #00ffff #ff00ff #ffffff",
+        );
+        let picks: std::collections::HashSet<Rgb> = (0..16)
+            .map(|i| ordered_pick(&prim, [0.4, 0.1, 0.8], m[i]))
+            .collect();
+        assert!(picks.len() >= 3, "{picks:?}");
+    }
+}

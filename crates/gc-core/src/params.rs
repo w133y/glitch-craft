@@ -62,11 +62,23 @@ impl ParamMap {
 
 #[derive(Clone, Copy, Debug)]
 pub enum Control {
-    Slider { min: f64, max: f64, step: f64, default: f64 },
-    Toggle { default: bool },
-    Dropdown { options: &'static [&'static str], default: &'static str },
+    Slider {
+        min: f64,
+        max: f64,
+        step: f64,
+        default: f64,
+    },
+    Toggle {
+        default: bool,
+    },
+    Dropdown {
+        options: &'static [&'static str],
+        default: &'static str,
+    },
     /// Кут у градусах, 0..360, загортається.
-    Dial { default: f64 },
+    Dial {
+        default: f64,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -76,11 +88,31 @@ pub struct ControlDef {
     pub control: Control,
 }
 
-pub const fn slider(id: &'static str, label: &'static str, min: f64, max: f64, step: f64, default: f64) -> ControlDef {
-    ControlDef { id, label, control: Control::Slider { min, max, step, default } }
+pub const fn slider(
+    id: &'static str,
+    label: &'static str,
+    min: f64,
+    max: f64,
+    step: f64,
+    default: f64,
+) -> ControlDef {
+    ControlDef {
+        id,
+        label,
+        control: Control::Slider {
+            min,
+            max,
+            step,
+            default,
+        },
+    }
 }
 pub const fn toggle(id: &'static str, label: &'static str, default: bool) -> ControlDef {
-    ControlDef { id, label, control: Control::Toggle { default } }
+    ControlDef {
+        id,
+        label,
+        control: Control::Toggle { default },
+    }
 }
 pub const fn dropdown(
     id: &'static str,
@@ -88,10 +120,18 @@ pub const fn dropdown(
     options: &'static [&'static str],
     default: &'static str,
 ) -> ControlDef {
-    ControlDef { id, label, control: Control::Dropdown { options, default } }
+    ControlDef {
+        id,
+        label,
+        control: Control::Dropdown { options, default },
+    }
 }
 pub const fn dial(id: &'static str, label: &'static str, default: f64) -> ControlDef {
-    ControlDef { id, label, control: Control::Dial { default } }
+    ControlDef {
+        id,
+        label,
+        control: Control::Dial { default },
+    }
 }
 
 impl ControlDef {
@@ -106,14 +146,20 @@ impl ControlDef {
     pub fn sanitize(&self, v: Option<&ParamValue>) -> ParamValue {
         match (self.control, v) {
             (Control::Slider { min, max, step, .. }, Some(ParamValue::Num(x))) if x.is_finite() => {
-                let snapped = if step > 0.0 { min + ((x - min) / step).round() * step } else { *x };
+                let snapped = if step > 0.0 {
+                    min + ((x - min) / step).round() * step
+                } else {
+                    *x
+                };
                 ParamValue::Num(((snapped * 1e9).round() / 1e9).clamp(min, max))
             }
             (Control::Dial { .. }, Some(ParamValue::Num(x))) if x.is_finite() => {
                 ParamValue::Num(x.rem_euclid(360.0))
             }
             (Control::Toggle { .. }, Some(ParamValue::Bool(b))) => ParamValue::Bool(*b),
-            (Control::Dropdown { options, .. }, Some(ParamValue::Text(t))) if options.contains(&t.as_str()) => {
+            (Control::Dropdown { options, .. }, Some(ParamValue::Text(t)))
+                if options.contains(&t.as_str()) =>
+            {
                 ParamValue::Text(t.clone())
             }
             _ => self.default_value(),
@@ -122,11 +168,19 @@ impl ControlDef {
 }
 
 pub fn defaults(defs: &[ControlDef]) -> ParamMap {
-    ParamMap(defs.iter().map(|d| (d.id.to_string(), d.default_value())).collect())
+    ParamMap(
+        defs.iter()
+            .map(|d| (d.id.to_string(), d.default_value()))
+            .collect(),
+    )
 }
 
 pub fn sanitize(defs: &[ControlDef], p: &ParamMap) -> ParamMap {
-    ParamMap(defs.iter().map(|d| (d.id.to_string(), d.sanitize(p.0.get(d.id)))).collect())
+    ParamMap(
+        defs.iter()
+            .map(|d| (d.id.to_string(), d.sanitize(p.0.get(d.id))))
+            .collect(),
+    )
 }
 
 #[cfg(test)]
@@ -173,7 +227,12 @@ mod tests {
 
     #[test]
     fn wrong_type_falls_back_to_default() {
-        let p = sanitize(DEFS, &ParamMap::new().with("strength", "abc").with("serpentine", 3.0));
+        let p = sanitize(
+            DEFS,
+            &ParamMap::new()
+                .with("strength", "abc")
+                .with("serpentine", 3.0),
+        );
         assert_eq!(p.num("strength"), 1.0);
         assert!(p.flag("serpentine"));
     }
@@ -182,7 +241,10 @@ mod tests {
     fn json_round_trip() {
         let p = defaults(DEFS);
         let s = serde_json::to_string(&p).unwrap();
-        assert_eq!(s, r#"{"angle":45.0,"serpentine":true,"size":"4x4","strength":1.0}"#);
+        assert_eq!(
+            s,
+            r#"{"angle":45.0,"serpentine":true,"size":"4x4","strength":1.0}"#
+        );
         let back: ParamMap = serde_json::from_str(&s).unwrap();
         assert_eq!(back, p);
     }

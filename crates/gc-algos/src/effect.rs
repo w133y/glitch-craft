@@ -22,8 +22,18 @@ pub struct Features {
 }
 
 impl Features {
-    pub const ALL: Self = Self { palette: true, depth: true, dpi: true, lum: true };
-    pub const NONE: Self = Self { palette: false, depth: false, dpi: false, lum: false };
+    pub const ALL: Self = Self {
+        palette: true,
+        depth: true,
+        dpi: true,
+        lum: true,
+    };
+    pub const NONE: Self = Self {
+        palette: false,
+        depth: false,
+        dpi: false,
+        lum: false,
+    };
 }
 
 pub struct EffectMeta {
