@@ -485,3 +485,6 @@ layer-merge-down = Merge down
 layer-flatten = Flatten image
 mask-menu-short = Mask
 props-locked = 🔒 The layer is locked — its properties can't be changed.
+layer-place-image = Place image…
+dlg-images = Images
+msg-move-image-only = The Move tool drags image layers — select one (Layer ⏵ Place image…, or Alt+drop a file).
