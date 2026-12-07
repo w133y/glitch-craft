@@ -102,6 +102,18 @@ pub fn checker_texture(ctx: &egui::Context) -> TextureHandle {
     )
 }
 
+/// Рівень піраміди для показу: найдетальніший, у якого на екранний піксель припадає ≤ 1 тексель
+/// (інакше дрібні регулярні візерунки дизерингу дають муар).
+pub fn mip_level(screen_per_texel: f32, levels: usize) -> usize {
+    if screen_per_texel >= 1.0 || levels == 0 {
+        return 0;
+    }
+    ((1.0 / screen_per_texel).log2() - 1e-4)
+        .ceil()
+        .max(0.0)
+        .min((levels - 1) as f32) as usize
+}
+
 pub struct CanvasInput {
     pub pan_mode: bool,
 }
@@ -111,7 +123,7 @@ pub fn show(
     ui: &mut egui::Ui,
     view: &mut View,
     img_size: Vec2,
-    texture: Option<&TextureHandle>,
+    textures: &[TextureHandle],
     checker: &TextureHandle,
     input: CanvasInput,
 ) -> egui::Response {
@@ -139,7 +151,9 @@ pub fn show(
     // Шахівниця: клітинка 8 екранних пікселів.
     let uv = Rect::from_min_size(Pos2::ZERO, r.size() / 16.0);
     painter.image(checker.id(), r, uv, Color32::WHITE);
-    if let Some(t) = texture {
+    if let Some(t0) = textures.first() {
+        let k = mip_level(r.width() / t0.resolution()[0] as f32, textures.len());
+        let t = &textures[k];
         painter.image(
             t.id(),
             r,
@@ -185,6 +199,17 @@ mod tests {
         assert!((before - after).length() < 1e-3);
         v.zoom_at(1e9, at, canvas());
         assert_eq!(v.zoom, ZOOM_MAX);
+    }
+
+    #[test]
+    fn mip_levels() {
+        assert_eq!(mip_level(2.0, 5), 0);
+        assert_eq!(mip_level(1.0, 5), 0);
+        assert_eq!(mip_level(0.6, 5), 1);
+        assert_eq!(mip_level(0.5, 5), 1);
+        assert_eq!(mip_level(0.26, 5), 2);
+        assert_eq!(mip_level(0.25, 5), 2);
+        assert_eq!(mip_level(0.001, 5), 4);
     }
 
     #[test]

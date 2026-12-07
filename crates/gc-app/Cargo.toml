@@ -15,6 +15,7 @@ gc-gpu.workspace = true
 image.workspace = true
 blake3.workspace = true
 eframe.workspace = true
+egui.workspace = true
 egui_dock.workspace = true
 fluent-bundle.workspace = true
 unic-langid.workspace = true

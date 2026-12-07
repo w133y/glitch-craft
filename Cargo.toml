@@ -20,6 +20,7 @@ thiserror = "2"
 blake3 = { version = "1.8", features = ["rayon"] }
 wgpu = "30"
 eframe = "0.38"
+egui = { version = "0.38", features = ["monochrome_emoji_fonts"] }
 egui_dock = "0.23"
 egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }
 fluent-bundle = "0.16"

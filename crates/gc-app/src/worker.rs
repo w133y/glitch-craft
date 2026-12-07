@@ -15,9 +15,48 @@ pub const PREVIEW_PX: u64 = 2_000_000;
 const FULL_CACHE: usize = 1 << 30;
 const PREVIEW_CACHE: usize = 256 << 20;
 
+const MIP_MIN_SIDE: u32 = 64;
+
+/// Зменшення вдвічі усередненням 2×2 (непарний край — з повторенням останнього пікселя).
+pub fn half(img: &Image) -> Image {
+    let (w, h) = img.dimensions();
+    let (nw, nh) = (w.div_ceil(2).max(1), h.div_ceil(2).max(1));
+    let src = img.as_raw();
+    let mut out = vec![0u8; (nw * nh * 4) as usize];
+    for y in 0..nh {
+        let y0 = (2 * y).min(h - 1) as usize;
+        let y1 = (2 * y + 1).min(h - 1) as usize;
+        for x in 0..nw {
+            let x0 = (2 * x).min(w - 1) as usize;
+            let x1 = (2 * x + 1).min(w - 1) as usize;
+            let o = ((y * nw + x) * 4) as usize;
+            for c in 0..4 {
+                let at = |yy: usize, xx: usize| src[(yy * w as usize + xx) * 4 + c] as u32;
+                out[o + c] = ((at(y0, x0) + at(y0, x1) + at(y1, x0) + at(y1, x1) + 2) / 4) as u8;
+            }
+        }
+    }
+    Image::from_raw(nw, nh, out).expect("size")
+}
+
+/// Рівні ½, ¼, … поки більша сторона не стане ≤ `min_side`.
+pub fn mip_chain(img: &Image, min_side: u32) -> Vec<Image> {
+    let mut out: Vec<Image> = Vec::new();
+    loop {
+        let last = out.last().unwrap_or(img);
+        if last.width().max(last.height()) <= min_side {
+            return out;
+        }
+        let next = half(last);
+        out.push(next);
+    }
+}
+
 pub struct RenderResult {
     pub generation: u64,
     pub image: Arc<Image>,
+    /// Зменшені копії (½, ¼, …) для показу при масштабі < 100 % без муару.
+    pub mips: Vec<Image>,
     pub errors: Vec<(LayerId, String)>,
     pub elapsed: Duration,
     pub preview: bool,
@@ -103,8 +142,10 @@ impl Thread {
                 }
             }
         };
+        let mips = mip_chain(&rendered.image, MIP_MIN_SIDE);
         Some(RenderResult {
             generation: job.generation,
+            mips,
             image: rendered.image,
             errors: rendered.errors,
             elapsed: t0.elapsed(),
@@ -222,6 +263,19 @@ mod tests {
             LayerKind::Effect(Box::new(EffectInstance::new(algo))),
         ));
         d
+    }
+
+    #[test]
+    fn mips_average_and_shrink() {
+        // Шахівниця 1 px → рівень ½ сірий.
+        let img = Image::from_fn(9, 5, |x, y| {
+            let v = if (x + y) % 2 == 0 { 0 } else { 255 };
+            image::Rgba([v, v, v, 255])
+        });
+        let m = mip_chain(&img, 2);
+        assert_eq!(m[0].dimensions(), (5, 3));
+        assert!((126..=129).contains(&m[0].get_pixel(1, 1).0[0]));
+        assert!(m.last().unwrap().width().max(m.last().unwrap().height()) <= 2);
     }
 
     #[test]

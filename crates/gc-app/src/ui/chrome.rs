@@ -1,0 +1,394 @@
+//! «Хром» вікна: меню, options bar, тулбар, статус-бар, вкладки документів і полотно.
+use super::widgets::{CATEGORIES, category_key};
+use crate::canvas::{self, CanvasInput};
+use crate::i18n::Lang;
+use crate::state::DocTab;
+use crate::{Shell, Tool, theme};
+use eframe::egui::{self, RichText};
+
+fn item(ui: &mut egui::Ui, text: String, shortcut: &str, enabled: bool) -> bool {
+    let b = egui::Button::new(text).shortcut_text(shortcut);
+    ui.add_enabled(enabled, b).clicked()
+}
+
+pub fn menu(ui: &mut egui::Ui, s: &mut Shell) {
+    let has_doc = s.tab().is_some();
+    let sel = s.tab().and_then(|t| t.selected).is_some();
+    let (can_undo, can_redo) = s.tab().map_or((false, false), |t| {
+        (t.history.can_undo(), t.history.can_redo())
+    });
+    egui::MenuBar::new().ui(ui, |ui| {
+        ui.menu_button(s.tr("menu-file"), |ui| {
+            if item(ui, s.tr("file-open"), "Ctrl+O", true) {
+                s.open_dialog();
+            }
+            if item(ui, s.tr("file-save"), "Ctrl+S", has_doc) {
+                s.save(false);
+            }
+            if item(ui, s.tr("file-save-as"), "Ctrl+Shift+S", has_doc) {
+                s.save(true);
+            }
+            if item(ui, s.tr("file-close"), "Ctrl+W", has_doc) {
+                s.close_tab(s.active);
+            }
+            ui.separator();
+            if item(ui, s.tr("file-quit"), "", true) {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        });
+        ui.menu_button(s.tr("menu-edit"), |ui| {
+            if item(ui, s.tr("edit-undo"), "Ctrl+Z", can_undo) {
+                s.with_tab(DocTab::undo);
+            }
+            if item(ui, s.tr("edit-redo"), "Ctrl+Y", can_redo) {
+                s.with_tab(DocTab::redo);
+            }
+        });
+        ui.menu_button(s.tr("menu-image"), |ui| {
+            let text = s.tab().map_or_else(String::new, |t| {
+                s.i18n.tr_args(
+                    "image-size",
+                    &[("w", t.doc.width.into()), ("h", t.doc.height.into())],
+                )
+            });
+            ui.add_enabled(false, egui::Button::new(text));
+        });
+        ui.menu_button(s.tr("menu-layer"), |ui| layer_menu(ui, s, has_doc, sel));
+        ui.menu_button(s.tr("menu-effects"), |ui| {
+            for cat in CATEGORIES {
+                ui.add_enabled_ui(has_doc, |ui| {
+                    ui.menu_button(s.tr(category_key(cat)), |ui| {
+                        for e in gc_algos::all().iter().filter(|e| e.meta().category == cat) {
+                            if ui.button(e.meta().name).clicked() {
+                                s.with_tab(|t| {
+                                    t.add_effect(e.meta().id);
+                                });
+                            }
+                        }
+                    });
+                });
+            }
+        });
+        ui.menu_button(s.tr("menu-view"), |ui| {
+            if item(ui, s.tr("view-fit"), "Ctrl+0", has_doc) {
+                s.with_tab(|t| t.view.fit_pending = true);
+            }
+            if item(ui, s.tr("view-100"), "Ctrl+1", has_doc) {
+                s.with_tab(|t| t.view.actual_pixels());
+            }
+            ui.separator();
+            let mut gpu = s.use_gpu;
+            let has_gpu = s.has_gpu();
+            if ui
+                .add_enabled(has_gpu, egui::Checkbox::new(&mut gpu, s.tr("view-gpu")))
+                .changed()
+            {
+                s.set_use_gpu(gpu, ui.ctx());
+            }
+        });
+        ui.menu_button(s.tr("menu-window"), |ui| {
+            if ui.button(s.tr("window-reset")).clicked() {
+                s.reset_layout = true;
+            }
+        });
+        ui.menu_button(s.tr("menu-help"), |ui| {
+            if ui.button(s.tr("help-about")).clicked() {
+                s.show_about = true;
+            }
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            for (lang, label) in [(Lang::En, "EN"), (Lang::Uk, "UA")] {
+                let on = s.i18n.lang() == lang;
+                if ui
+                    .add(egui::Button::new(label).selected(on).small())
+                    .on_hover_text(s.tr("menu-language"))
+                    .clicked()
+                {
+                    s.set_lang(lang);
+                }
+            }
+        });
+    });
+}
+
+fn layer_menu(ui: &mut egui::Ui, s: &mut Shell, has_doc: bool, sel: bool) {
+    if item(ui, s.tr("layer-new-effect"), "", has_doc) {
+        s.with_tab(|t| {
+            t.add_effect("floyd-steinberg");
+        });
+    }
+    if item(ui, s.tr("layer-new-adjust"), "", has_doc) {
+        let name = s.tr("layer-name-adjust");
+        s.with_tab(|t| {
+            t.add_adjustment(&name);
+        });
+    }
+    if item(ui, s.tr("layer-new-group"), "", sel) {
+        let name = s.tr("layer-name-group");
+        s.with_tab(|t| t.group_selected(&name));
+    }
+    ui.separator();
+    if item(ui, s.tr("layer-duplicate"), "Ctrl+J", sel) {
+        let suffix = s.tr("layer-name-copy");
+        s.with_tab(|t| t.duplicate_selected(&suffix));
+    }
+    if item(ui, s.tr("layer-delete"), "Delete", sel) {
+        s.with_tab(DocTab::delete_selected);
+    }
+    ui.separator();
+    if item(ui, s.tr("layer-up"), "", sel) {
+        s.with_tab(|t| t.move_selected(true));
+    }
+    if item(ui, s.tr("layer-down"), "", sel) {
+        s.with_tab(|t| t.move_selected(false));
+    }
+}
+
+fn tool_key(t: Tool) -> &'static str {
+    match t {
+        Tool::Move => "tool-move",
+        Tool::Hand => "tool-hand",
+        Tool::Zoom => "tool-zoom",
+    }
+}
+
+pub fn options(ui: &mut egui::Ui, s: &mut Shell) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(s.tr(tool_key(s.tool))).strong());
+        ui.separator();
+        let rect = ui
+            .ctx()
+            .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("canvas-rect")));
+        let zoom_text = s.tr("opt-zoom");
+        let has = s.tab().is_some();
+        ui.add_enabled_ui(has, |ui| {
+            ui.label(zoom_text);
+            let mut step = None;
+            if ui
+                .button("−")
+                .on_hover_text(s.tr("view-zoom-out"))
+                .clicked()
+            {
+                step = Some(false);
+            }
+            let z = s.tab().map_or(1.0, |t| t.view.zoom);
+            ui.label(format!("{:.0}%", z * 100.0));
+            if ui.button("+").on_hover_text(s.tr("view-zoom-in")).clicked() {
+                step = Some(true);
+            }
+            let fit = ui.button(s.tr("view-fit")).clicked();
+            let actual = ui.button("100%").clicked();
+            if let Some(t) = s.tab_mut() {
+                if let (Some(up), Some(r)) = (step, rect) {
+                    t.view.zoom_at(t.view.step(up), r.center(), r);
+                }
+                if fit {
+                    t.view.fit_pending = true;
+                }
+                if actual {
+                    t.view.actual_pixels();
+                }
+            }
+        });
+        ui.separator();
+        let soon = s.tr("tool-soon");
+        ui.add_enabled(
+            false,
+            egui::Button::new(format!("🎲 {}", s.tr("opt-random"))),
+        )
+        .on_disabled_hover_text(&soon);
+        ui.add_enabled(
+            false,
+            egui::Button::new(format!("🔲 {}", s.tr("opt-compare"))),
+        )
+        .on_disabled_hover_text(&soon);
+    });
+}
+
+pub fn toolbar(ui: &mut egui::Ui, s: &mut Shell) {
+    ui.vertical_centered(|ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        let size = egui::vec2(30.0, 30.0);
+        for (tool, icon) in [(Tool::Move, "✚"), (Tool::Hand, "✋"), (Tool::Zoom, "🔍")] {
+            let b = egui::Button::new(RichText::new(icon).size(16.0))
+                .selected(s.tool == tool)
+                .min_size(size);
+            if ui.add(b).on_hover_text(s.tr(tool_key(tool))).clicked() {
+                s.tool = tool;
+            }
+        }
+        ui.separator();
+        let soon = s.tr("tool-soon");
+        for (key, icon) in [
+            ("tool-brush", "✏"),
+            ("tool-eraser", "⬜"),
+            ("tool-select", "⛶"),
+            ("tool-wand", "✨"),
+            ("tool-picker", "💧"),
+        ] {
+            let b = egui::Button::new(RichText::new(icon).size(16.0)).min_size(size);
+            ui.add_enabled(false, b)
+                .on_disabled_hover_text(format!("{}\n{soon}", s.tr(key)));
+        }
+    });
+}
+
+pub fn status(ui: &mut egui::Ui, s: &mut Shell) {
+    ui.horizontal(|ui| {
+        if let Some(t) = s.tab() {
+            ui.label(format!("{:.0}%", t.view.zoom * 100.0));
+            ui.separator();
+            ui.label(format!("{} × {} px", t.doc.width, t.doc.height));
+            ui.separator();
+            let n = t.doc.layers.len();
+            ui.label(s.tr1("status-layers", "n", n));
+            ui.separator();
+            if let Some(r) = s.renders.get(&t.uid) {
+                if s.rendering() {
+                    ui.spinner();
+                    ui.label(s.tr("status-rendering"));
+                } else {
+                    let mut text = format!("{:.0} ms", r.elapsed.as_secs_f64() * 1000.0);
+                    if r.preview {
+                        text += &format!(" · {}", s.tr("status-preview"));
+                    }
+                    ui.label(text);
+                }
+                if !r.errors.is_empty() {
+                    ui.separator();
+                    ui.colored_label(theme::WARN, s.tr1("status-errors", "n", r.errors.len()));
+                }
+            }
+        } else {
+            ui.label(s.tr("status-ready"));
+        }
+        if let Some(m) = &s.message {
+            ui.separator();
+            let c = if m.error { theme::WARN } else { theme::TEXT };
+            ui.colored_label(c, &m.text);
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let text = match (&s.gpu_name, s.use_gpu) {
+                (Some(n), true) => s.tr1("status-gpu", "name", n.clone()),
+                _ => s.tr("status-cpu"),
+            };
+            ui.label(RichText::new(text).color(theme::TEXT_DIM));
+        });
+    });
+}
+
+fn start_screen(ui: &mut egui::Ui, s: &mut Shell) {
+    ui.centered_and_justified(|ui| {
+        ui.vertical_centered(|ui| {
+            ui.add_space((ui.available_height() / 2.0 - 60.0).max(0.0));
+            ui.label(RichText::new(s.tr("start-title")).size(22.0));
+            ui.add_space(6.0);
+            ui.label(RichText::new(s.tr("start-hint")).color(theme::TEXT_DIM));
+            ui.add_space(14.0);
+            if ui.button(s.tr("file-open")).clicked() {
+                s.open_dialog();
+            }
+        });
+    });
+}
+
+fn doc_tabs(ui: &mut egui::Ui, s: &mut Shell) {
+    let mut close = None;
+    egui::Frame::new()
+        .fill(theme::PANEL)
+        .inner_margin(egui::Margin::symmetric(4, 2))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                for (i, t) in s.tabs.iter().enumerate() {
+                    let title = if t.dirty {
+                        format!("{} •", t.title)
+                    } else {
+                        t.title.clone()
+                    };
+                    if ui
+                        .add(
+                            egui::Button::new(title)
+                                .selected(i == s.active)
+                                .frame(false),
+                        )
+                        .clicked()
+                    {
+                        s.active = i;
+                    }
+                    if ui.small_button("×").clicked() {
+                        close = Some(i);
+                    }
+                    ui.separator();
+                }
+            });
+        });
+    if let Some(i) = close {
+        s.close_tab(i);
+    }
+}
+
+pub fn documents(ui: &mut egui::Ui, s: &mut Shell) {
+    if s.tabs.is_empty() {
+        start_screen(ui, s);
+        return;
+    }
+    doc_tabs(ui, s);
+    let checker = s.checker(ui.ctx());
+    let pan_mode = s.tool == Tool::Hand || s.space_down;
+    let tool = s.tool;
+    let Shell {
+        tabs,
+        active,
+        renders,
+        ..
+    } = s;
+    let tab = &mut tabs[*active];
+    let tex = renders.get(&tab.uid).map_or(&[][..], |r| &r.textures[..]);
+    let img = egui::vec2(tab.doc.width as f32, tab.doc.height as f32);
+    let resp = canvas::show(
+        ui,
+        &mut tab.view,
+        img,
+        tex,
+        &checker,
+        CanvasInput { pan_mode },
+    );
+    let rect = resp.rect;
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(egui::Id::unique("canvas-rect"), rect));
+    if tool == Tool::Zoom
+        && !pan_mode
+        && resp.clicked()
+        && let Some(p) = resp.interact_pointer_pos()
+    {
+        let out = ui.input(|i| i.modifiers.alt);
+        let z = tab.view.step(!out);
+        tab.view.zoom_at(z, p, rect);
+    }
+    if pan_mode {
+        let icon = if resp.dragged() {
+            egui::CursorIcon::Grabbing
+        } else {
+            egui::CursorIcon::Grab
+        };
+        resp.on_hover_cursor(icon);
+    } else if tool == Tool::Zoom {
+        resp.on_hover_cursor(egui::CursorIcon::ZoomIn);
+    }
+}
+
+pub fn about(ctx: &egui::Context, s: &mut Shell) {
+    let mut open = s.show_about;
+    egui::Window::new(s.tr("help-about"))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ctx, |ui| {
+            ui.heading(s.tr("app-title"));
+            ui.label(format!("v{}", env!("CARGO_PKG_VERSION")));
+            ui.label(s.tr("about-text"));
+        });
+    s.show_about = open;
+}
