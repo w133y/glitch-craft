@@ -1,0 +1,13 @@
+[package]
+name = "gc-gpu"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+gc-core.workspace = true
+gc-palette.workspace = true
+gc-algos.workspace = true
+image.workspace = true
+wgpu.workspace = true
+pollster.workspace = true
+bytemuck.workspace = true
