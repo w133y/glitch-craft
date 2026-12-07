@@ -2,6 +2,7 @@
 mod chrome;
 mod effects;
 mod export;
+mod help;
 mod history;
 pub mod image_menu;
 pub mod layers;
@@ -265,4 +266,5 @@ pub fn show(ui: &mut egui::Ui, shell: &mut Shell, dock: &mut DockState<Panel>) {
     export::window(ui.ctx(), shell);
     palettes::window(ui.ctx(), shell);
     image_menu::resize_window(ui.ctx(), shell);
+    help::window(ui.ctx(), shell);
 }

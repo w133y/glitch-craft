@@ -1,0 +1,165 @@
+//! Вікно «Гарячі клавіші» (F1, «Довідка ⏵ Гарячі клавіші»).
+use crate::{Shell, theme};
+use eframe::egui::{self, RichText};
+
+/// Клавіші: буквально (Ctrl+S) чи ключ перекладу (слова: «Пробіл», «Стрілки»).
+#[derive(Clone, Copy)]
+enum Keys {
+    Lit(&'static str),
+    Tr(&'static str),
+}
+
+use Keys::{Lit, Tr};
+
+type Group = (&'static str, &'static [(Keys, &'static str)]);
+
+const LEFT: &[Group] = &[
+    (
+        "keys-files",
+        &[
+            (Lit("Ctrl+O"), "file-open"),
+            (Lit("Ctrl+S"), "file-save"),
+            (Lit("Ctrl+Shift+S"), "file-save-as"),
+            (Lit("Ctrl+Alt+E"), "menu-export"),
+            (Lit("Ctrl+W"), "file-close"),
+        ],
+    ),
+    (
+        "keys-edit",
+        &[
+            (Lit("Ctrl+Z"), "edit-undo"),
+            (Lit("Ctrl+Y, Ctrl+Shift+Z"), "edit-redo"),
+            (Lit("Ctrl+Shift+C"), "edit-copy-result"),
+            (Lit("Ctrl+V"), "edit-paste"),
+            (Lit("Enter / Esc"), "keys-try-on"),
+        ],
+    ),
+    (
+        "keys-layers",
+        &[
+            (Lit("Ctrl+G"), "layer-group"),
+            (Lit("Ctrl+Shift+G"), "layer-ungroup"),
+            (Lit("Ctrl+J"), "layer-duplicate"),
+            (Lit("Ctrl+E"), "layer-merge-down"),
+            (Lit("Ctrl+Shift+E"), "layer-flatten"),
+            (Lit("Ctrl+] / Ctrl+["), "keys-layer-order"),
+            (Lit("Ctrl+/"), "layer-lock"),
+            (Lit("F2"), "layer-rename"),
+            (Lit("Delete"), "layer-delete"),
+            (Tr("keys-k-alt-eye"), "keys-solo"),
+            (Tr("keys-k-ctrl-click"), "keys-multi-select"),
+        ],
+    ),
+];
+
+const RIGHT: &[Group] = &[
+    (
+        "keys-tools",
+        &[
+            (Lit("V"), "keys-move"),
+            (Tr("keys-k-hand"), "keys-hand"),
+            (Lit("Z"), "keys-zoom"),
+            (Lit("M"), "keys-select"),
+            (Lit("L"), "keys-lasso"),
+            (Lit("B / E"), "keys-brush"),
+            (Lit("[ / ]"), "keys-brush-size"),
+            (Tr("keys-k-arrows"), "keys-nudge"),
+            (Lit("Ctrl+D, Esc"), "sel-deselect"),
+            (Lit("Ctrl+Shift+I"), "keys-invert"),
+        ],
+    ),
+    (
+        "keys-view",
+        &[
+            (Lit("Ctrl+0"), "view-fit"),
+            (Lit("Ctrl+1"), "view-100"),
+            (Lit("Ctrl+ + / -"), "keys-zoom-step"),
+            (Tr("keys-k-backslash"), "keys-original"),
+            (Lit("F1"), "keys-this"),
+        ],
+    ),
+    (
+        "keys-video",
+        &[
+            (Tr("keys-k-space"), "keys-play"),
+            (Tr("keys-k-arrows"), "keys-frame"),
+            (Lit("I / O"), "keys-in-out"),
+            (Lit("Home / End"), "keys-home-end"),
+        ],
+    ),
+];
+
+/// Одна сітка на колонку — клавіші й описи всіх груп вирівняні.
+fn column(ui: &mut egui::Ui, s: &Shell, id: &str, groups: &[Group]) {
+    egui::Grid::new(("keys", id))
+        .num_columns(2)
+        .spacing([14.0, 3.0])
+        .show(ui, |ui| {
+            for (i, (title, rows)) in groups.iter().enumerate() {
+                if i > 0 {
+                    // Порожній рядок між групами (add_space у сітці не працює).
+                    ui.label("");
+                    ui.end_row();
+                }
+                ui.label(RichText::new(s.tr(title)).strong());
+                ui.end_row();
+                for (keys, what) in *rows {
+                    let k = match keys {
+                        Lit(k) => (*k).to_string(),
+                        Tr(k) => s.tr(k),
+                    };
+                    ui.label(RichText::new(k).monospace().color(theme::ACCENT));
+                    ui.label(s.tr(what));
+                    ui.end_row();
+                }
+            }
+        });
+}
+
+pub fn window(ctx: &egui::Context, s: &mut Shell) {
+    let mut open = s.show_shortcuts;
+    egui::Window::new(s.tr("help-shortcuts"))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ctx, |ui| {
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| column(ui, s, "left", LEFT));
+                ui.add_space(24.0);
+                ui.vertical(|ui| column(ui, s, "right", RIGHT));
+            });
+        });
+    s.show_shortcuts = open;
+}
+
+/// Усі ключі перекладу вікна (для тесту повноти перекладів).
+#[cfg(test)]
+fn translation_keys() -> Vec<&'static str> {
+    let mut v = vec!["help-shortcuts"];
+    for (title, rows) in LEFT.iter().chain(RIGHT) {
+        v.push(title);
+        for (k, what) in *rows {
+            if let Tr(k) = k {
+                v.push(k);
+            }
+            v.push(what);
+        }
+    }
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::i18n::{I18n, Lang};
+
+    #[test]
+    fn every_shortcut_label_is_translated() {
+        for lang in [Lang::Uk, Lang::En] {
+            let i = I18n::new(lang);
+            for k in super::translation_keys() {
+                assert_ne!(i.tr(k), k, "{lang:?}: {k}");
+            }
+        }
+    }
+}
