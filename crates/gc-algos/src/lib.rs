@@ -1,6 +1,7 @@
 pub mod basic;
 pub mod diffusion;
 pub mod effect;
+pub mod glitch;
 pub mod halftone;
 pub mod line;
 pub mod ordered;

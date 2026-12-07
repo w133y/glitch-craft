@@ -1,4 +1,4 @@
-use crate::{Effect, basic, diffusion, halftone, ordered, patterned, polygon, shapes};
+use crate::{Effect, basic, diffusion, glitch, halftone, ordered, patterned, polygon, shapes};
 
 static ALL: &[&dyn Effect] = &[
     &basic::ColorSeparation,
@@ -41,6 +41,23 @@ static ALL: &[&dyn Effect] = &[
     &polygon::PentaPoly,
     &polygon::TriPoly,
     &halftone::Halftone,
+    &glitch::ArtifactModulationGlitch,
+    &glitch::AtkinsonLineModulation,
+    &glitch::AtkinsonVhs,
+    &glitch::ContrastAwareX,
+    &glitch::ContrastAwareY,
+    &glitch::Glitch,
+    &glitch::ModulatedDiffuseX,
+    &glitch::ModulatedDiffuseY,
+    &glitch::OrderedModulation,
+    &glitch::SmoothDiffuse,
+    &glitch::StuckiDiffusionLines,
+    &glitch::UniformModulationX,
+    &glitch::UniformModulationY,
+    &glitch::WaveModulationX,
+    &glitch::WaveModulationY,
+    &glitch::Waveform,
+    &glitch::WaveformAlt,
 ];
 
 pub fn all() -> &'static [&'static dyn Effect] {
