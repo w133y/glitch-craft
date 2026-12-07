@@ -896,3 +896,26 @@ fn image_layer_place_move_and_nudge() {
     assert_eq!(h.state().shell.tab().unwrap().doc.layers.len(), n + 1);
     std::fs::remove_file(&png).ok();
 }
+
+#[test]
+fn image_export_window_and_file() {
+    let mut h = harness();
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    h.key_press_modifiers(
+        egui::Modifiers::COMMAND | egui::Modifiers::ALT,
+        egui::Key::E,
+    );
+    h.run_steps(2);
+    assert!(h.state().shell.export.open);
+    h.state_mut().shell.export.image.format = gc_app::image_export::ImageFormat::Jpeg;
+    h.state_mut().shell.export.image.scale = 0.5;
+    h.run_steps(2);
+    snap(&mut h, "17-image-export");
+    let out = out_dir().join("test-image-export.jpg");
+    let _ = std::fs::remove_file(&out);
+    assert!(h.state_mut().shell.export_image(&out));
+    let img = image::open(&out).unwrap();
+    assert_eq!((img.width(), img.height()), (480, 320));
+    std::fs::remove_file(&out).ok();
+}

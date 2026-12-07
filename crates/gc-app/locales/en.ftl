@@ -396,7 +396,6 @@ tl-frames = { $n ->
     [one] { $n } frame
    *[other] { $n } frames
 }
-menu-export-video = Export video…
 exp-title = Export video
 exp-format = Format
 exp-quality = Quality
@@ -488,3 +487,8 @@ props-locked = 🔒 The layer is locked — its properties can't be changed.
 layer-place-image = Place image…
 dlg-images = Images
 msg-move-image-only = The Move tool drags image layers — select one (Layer ⏵ Place image…, or Alt+drop a file).
+menu-export = Export…
+exp-image-title = Export image
+exp-hint-png = PNG — lossless, keeps transparency. Best for pixel art and dithering.
+exp-hint-jpeg = JPEG — small files for social media; transparency becomes white.
+exp-hint-webp = WebP — lossless, smaller than PNG, keeps transparency.

@@ -27,10 +27,14 @@ pub enum Outcome {
 
 #[derive(Default)]
 pub struct ExportState {
-    /// Вікно експорту відкрите.
+    /// Вікно експорту відкрите (для фото — експорт картинки, для відео — відео).
     pub open: bool,
     pub opts: ExportOptions,
     pub running: Option<Running>,
+    /// Параметри експорту картинки.
+    pub image: crate::image_export::ImageOptions,
+    /// Остання тека експорту (у межах сеансу).
+    pub last_dir: Option<PathBuf>,
 }
 
 pub struct Request {
