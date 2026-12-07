@@ -121,6 +121,10 @@ pub struct Shell {
     pub effects_filter: String,
     pub space_down: bool,
     pub show_about: bool,
+    /// «Порівняти»: позиція шторки (частка ширини з оригіналом), `None` — вимкнено.
+    pub compare: Option<f32>,
+    /// Текстура оригіналу для «Порівняти»: (uid вкладки, покоління джерела).
+    source_tex: Option<((u64, u64), TextureHandle)>,
     /// Відкрите вікно «Розмір зображення».
     pub resize_dialog: Option<ui::image_menu::ResizeDialog>,
     pub reset_layout: bool,
@@ -186,6 +190,8 @@ impl Shell {
             space_down: false,
             show_about: false,
             resize_dialog: None,
+            compare: None,
+            source_tex: None,
             reset_layout: false,
             thumbs: thumbs::ThumbWorker::new(repaint.clone()),
             thumb_tex: HashMap::new(),
@@ -667,6 +673,24 @@ impl Shell {
             self.export.open = false;
         }
         self.notify(text, error);
+    }
+
+    /// Текстура джерела активного документа (для «Порівняти»); кеш за поколінням джерела.
+    pub fn source_texture(&mut self, ctx: &egui::Context) -> Option<TextureHandle> {
+        let t = self.tabs.get(self.active)?;
+        let key = (t.uid, t.source_gen);
+        if let Some((k, tex)) = &self.source_tex
+            && *k == key
+        {
+            return Some(tex.clone());
+        }
+        let max = ctx.input(|i| i.max_texture_side) as u64;
+        let (w, h) = (t.doc.width as u64, t.doc.height as u64);
+        let s = (max as f64 / w.max(h) as f64).min(1.0);
+        let img = preview::scale_image(&t.doc.source, s);
+        let tex = ctx.load_texture("compare-source", color_image(&img), TextureOptions::LINEAR);
+        self.source_tex = Some((key, tex.clone()));
+        Some(tex)
     }
 
     pub fn checker(&mut self, ctx: &egui::Context) -> TextureHandle {
