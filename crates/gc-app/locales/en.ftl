@@ -471,3 +471,7 @@ hist-rename = Rename layer
 hist-place-image = Place image
 hist-move-image = Move image
 msg-layer-locked = The layer is locked — unlock it (🔒) to change it.
+hist-rasterize = Rasterize layer
+hist-merge-down = Merge down
+hist-flatten = Flatten image
+layer-flattened = Flattened

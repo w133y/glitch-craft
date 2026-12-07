@@ -410,6 +410,146 @@ impl DocTab {
         }
         true
     }
+
+    fn siblings(&self, parent: Option<LayerId>) -> &[Layer] {
+        match parent {
+            None => &self.doc.layers,
+            Some(p) => self
+                .doc
+                .find(p)
+                .and_then(|l| l.children())
+                .map_or(&[], |c| c),
+        }
+    }
+
+    /// Шар, з яким `id` об'єднується вниз (сусід під ним), якщо обидва можна змінювати.
+    pub fn merge_target(&self, id: LayerId) -> Option<LayerId> {
+        let (parent, i) = self.doc.locate(id)?;
+        let lower = self.siblings(parent).get(i.checked_sub(1)?)?.id;
+        (!self.is_locked(id) && !self.is_locked(lower)).then_some(lower)
+    }
+
+    /// Чи можна растеризувати шар (видимий, не заблокований).
+    pub fn can_rasterize(&self, id: LayerId) -> bool {
+        self.doc.find(id).is_some_and(|l| l.visible) && !self.is_locked(id)
+    }
+
+    /// Шар-зображення з растру на весь документ замість `old` (той самий id).
+    fn raster_layer(old: &Layer, raster: Image, name: &str) -> Layer {
+        Layer::new(
+            old.id,
+            name,
+            LayerKind::Image(ImageLayer {
+                image: raster,
+                x: 0,
+                y: 0,
+            }),
+        )
+    }
+
+    /// Вимкнути сусідів під позицією `below` — їхній внесок уже в растрі.
+    fn hide_below(&self, parent: Option<LayerId>, below: usize) -> Option<Box<dyn Command>> {
+        let items: Vec<_> = self.siblings(parent)[..below]
+            .iter()
+            .filter(|l| l.visible)
+            .map(|l| (l.id, false))
+            .collect();
+        (!items.is_empty()).then(|| {
+            Box::new(SetFlag {
+                flag: Flag::Visible,
+                items,
+            }) as Box<dyn Command>
+        })
+    }
+
+    /// Растеризувати шар: він стає шаром-зображенням із `raster` (рендер `doc.upto(id)`),
+    /// шари під ним у тому ж списку вимикаються. Вигляд документа не змінюється.
+    pub fn rasterize(&mut self, id: LayerId, raster: Image) -> bool {
+        if self.check_locked(id) || !self.can_rasterize(id) {
+            return false;
+        }
+        let Some((parent, i)) = self.doc.locate(id) else {
+            return false;
+        };
+        let old = self.doc.find(id).expect("located");
+        let mut cmds: Vec<Box<dyn Command>> = vec![Box::new(ReplaceLayer::new(
+            Self::raster_layer(old, raster, &old.name),
+            "Rasterize",
+        ))];
+        cmds.extend(self.hide_below(parent, i));
+        self.push(Box::new(Batch {
+            label: "Rasterize".into(),
+            cmds,
+        }))
+    }
+
+    /// Об'єднати шар із сусідом під ним в один шар-зображення (назва — нижнього).
+    pub fn merge_down(&mut self, id: LayerId, raster: Image) -> bool {
+        let Some(lower) = self.merge_target(id) else {
+            self.notice = self.is_locked(id).then_some(LOCKED_NOTICE);
+            return false;
+        };
+        if !self.can_rasterize(id) {
+            return false;
+        }
+        let (parent, i) = self.doc.locate(id).expect("located");
+        let old = self.doc.find(id).expect("located");
+        let name = self.doc.find(lower).expect("located").name.clone();
+        let mut cmds: Vec<Box<dyn Command>> = vec![
+            Box::new(RemoveLayer::new(lower)),
+            Box::new(ReplaceLayer::new(
+                Self::raster_layer(old, raster, &name),
+                "Merge down",
+            )),
+        ];
+        cmds.extend(self.hide_below(parent, i - 1));
+        let ok = self.push(Box::new(Batch {
+            label: "Merge down".into(),
+            cmds,
+        }));
+        if ok {
+            self.select_only(id);
+        }
+        ok
+    }
+
+    /// Звести документ в один шар-зображення з `raster` (повний рендер).
+    pub fn flatten(&mut self, raster: Image, name: &str) -> bool {
+        let mut locked = false;
+        self.doc.walk(&mut |l| locked |= l.locked);
+        if locked {
+            self.notice = Some(LOCKED_NOTICE);
+            return false;
+        }
+        if self.doc.layers.is_empty() {
+            return false;
+        }
+        let id = self.doc.alloc_id();
+        let mut cmds: Vec<Box<dyn Command>> = self
+            .doc
+            .layers
+            .iter()
+            .map(|l| Box::new(RemoveLayer::new(l.id)) as Box<dyn Command>)
+            .collect();
+        let flat = Layer::new(
+            id,
+            name,
+            LayerKind::Image(ImageLayer {
+                image: raster,
+                x: 0,
+                y: 0,
+            }),
+        );
+        cmds.push(Box::new(AddLayer::new(None, 0, flat)));
+        let ok = self.push(Box::new(Batch {
+            label: "Flatten".into(),
+            cmds,
+        }));
+        if ok {
+            self.select_only(id);
+        }
+        ok
+    }
 }
 
 #[cfg(test)]
@@ -586,5 +726,88 @@ mod tests {
         assert_eq!(pos(&t), (40, 25));
         t.select_only(fx);
         assert!(!t.nudge(1, 1));
+    }
+
+    fn render(doc: &Document) -> Image {
+        let r = gc_algos::Renderer::new(1 << 26).render(doc);
+        assert!(r.errors.is_empty(), "{:?}", r.errors);
+        (*r.image).clone()
+    }
+
+    fn raster(t: &DocTab, id: LayerId) -> Image {
+        render(&t.doc.upto(id).unwrap())
+    }
+
+    /// Непрозоре джерело; ефект із прозорістю, ефект із маскою, група з ефектами, зображення.
+    fn stack() -> (DocTab, [LayerId; 5]) {
+        let src = Image::from_fn(48, 32, |x, y| {
+            image::Rgba([(x * 5) as u8, (y * 8) as u8, ((x + y) * 3) as u8, 255])
+        });
+        let mut t = DocTab::new(Document::new(src), "t");
+        let a = t.add_effect("bayer-matrix");
+        t.doc.find_mut(a).unwrap().opacity = 0.6;
+        let b = t.add_effect("atkinson");
+        let mut m = gc_core::Mask::filled(48, 32, 0);
+        for y in 0..32 {
+            for x in 0..24 {
+                m.data[y * 48 + x] = 255;
+            }
+        }
+        t.doc.find_mut(b).unwrap().mask = Some(m);
+        let c = t.add_effect("atkinson");
+        let d = t.add_effect("bayer-matrix");
+        t.select_only(c);
+        t.toggle_selected(d);
+        t.group_targets("G");
+        let g = t.selected.unwrap();
+        t.doc.find_mut(g).unwrap().opacity = 0.7;
+        let e = t.place_image(
+            Image::from_pixel(10, 10, image::Rgba([250, 20, 20, 255])),
+            "e",
+        );
+        (t, [a, b, g, d, e])
+    }
+
+    #[test]
+    fn rasterize_merge_flatten_keep_the_picture() {
+        let (mut t, [a, b, g, d, e]) = stack();
+        let want = render(&t.doc);
+        // Шар у групі: растр — накопичене всередині групи; сусід під ним вимикається.
+        let r = raster(&t, d);
+        one_step(&mut t, |t| assert!(t.rasterize(d, r)));
+        assert!(matches!(t.doc.find(d).unwrap().kind, LayerKind::Image(_)));
+        let c = t.doc.find(g).unwrap().children().unwrap()[0].id;
+        assert!(!t.doc.find(c).unwrap().visible);
+        assert_eq!(render(&t.doc), want);
+        // Зображення об'єднується з групою під ним; шари під групою вимикаються.
+        assert_eq!(t.merge_target(e), Some(g));
+        let r = raster(&t, e);
+        one_step(&mut t, |t| assert!(t.merge_down(e, r)));
+        assert!(t.doc.find(g).is_none());
+        assert_eq!(t.doc.find(e).unwrap().name, "G");
+        assert!(!t.doc.find(a).unwrap().visible && !t.doc.find(b).unwrap().visible);
+        assert_eq!(render(&t.doc), want);
+        assert_eq!(t.merge_target(a), None);
+        let r = render(&t.doc);
+        one_step(&mut t, |t| assert!(t.flatten(r, "Flat")));
+        assert_eq!(t.doc.layers.len(), 1);
+        assert_eq!(render(&t.doc), want);
+    }
+
+    #[test]
+    fn rasterize_refuses_hidden_and_locked() {
+        let (mut t, [a, b, ..]) = stack();
+        t.set_visible(b, false);
+        let r = raster(&t, b);
+        assert!(!t.rasterize(b, r.clone()));
+        t.set_visible(b, true);
+        t.select_only(b);
+        t.toggle_lock();
+        assert!(!t.rasterize(b, r.clone()));
+        assert_eq!(t.merge_target(b), None);
+        assert!(!t.merge_down(b, r.clone()));
+        assert_eq!(t.notice.take(), Some(LOCKED_NOTICE));
+        assert!(!t.flatten(r, "Flat"));
+        assert!(t.doc.find(a).is_some());
     }
 }

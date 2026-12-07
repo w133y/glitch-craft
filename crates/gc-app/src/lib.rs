@@ -412,6 +412,56 @@ impl Shell {
     }
 
     /// Документ для рендеру активної вкладки (з примірюваним, якщо є).
+    /// Рендер документа зараз (для растеризації): власний рендерер, GPU — якщо увімкнено.
+    fn render_now(&self, doc: &gc_core::Document) -> Image {
+        let mut r = gc_algos::Renderer::new(512 << 20);
+        if self.use_gpu {
+            r.set_accel(self.accel.clone());
+        }
+        (*r.render(doc).image).clone()
+    }
+
+    /// Растеризувати вибраний шар (Ctrl+Shift+R / меню).
+    pub fn rasterize_selected(&mut self) {
+        let Some(t) = self.tab() else { return };
+        let Some(id) = t.selected else { return };
+        let raster = match t.doc.upto(id) {
+            Some(doc) if t.can_rasterize(id) => self.render_now(&doc),
+            _ => Image::default(),
+        };
+        self.with_tab(|t| {
+            t.rasterize(id, raster);
+        });
+    }
+
+    /// Об'єднати вибраний шар із нижнім (Ctrl+E).
+    pub fn merge_down_selected(&mut self) {
+        let Some(t) = self.tab() else { return };
+        let Some(id) = t.selected else { return };
+        let raster = match t.doc.upto(id) {
+            Some(doc) if t.can_rasterize(id) && t.merge_target(id).is_some() => {
+                self.render_now(&doc)
+            }
+            _ => Image::default(),
+        };
+        self.with_tab(|t| {
+            t.merge_down(id, raster);
+        });
+    }
+
+    /// Звести всі шари в один (Ctrl+Shift+E).
+    pub fn flatten_active(&mut self) {
+        let Some(t) = self.tab() else { return };
+        if t.doc.layers.is_empty() {
+            return;
+        }
+        let raster = self.render_now(&t.doc);
+        let name = self.tr("layer-flattened");
+        self.with_tab(|t| {
+            t.flatten(raster, &name);
+        });
+    }
+
     fn render_doc(&self, tab: &DocTab) -> gc_core::Document {
         match &self.try_on {
             Some(tr) if tr.uid == tab.uid && tr.generation == tab.generation => {
