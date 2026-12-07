@@ -48,6 +48,8 @@ pub struct EffectMeta {
 pub struct EffectCtx<'a> {
     pub palette: &'a Palette,
     pub seed: u64,
+    /// GPU-прискорювач (якщо є); ефекти використовують його через спільні рушії.
+    pub accel: Option<&'a dyn crate::Accel>,
 }
 
 pub trait Effect: Send + Sync {

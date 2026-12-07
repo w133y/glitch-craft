@@ -2,6 +2,7 @@ use crate::{Category, Effect, EffectCtx, EffectMeta, Features, util};
 use gc_core::params::{dropdown, slider};
 use gc_core::{ControlDef, Image, ParamMap};
 use gc_palette::{Palette, Rgb};
+use rayon::prelude::*;
 use std::sync::OnceLock;
 
 /// Матриця Байєра n×n (n — степінь двійки), значення (rank + 0.5) / n².
@@ -107,7 +108,19 @@ pub fn ordered_pick(pal: &Palette, c: [f32; 3], t: f32) -> Rgb {
     cand[((t * PATTERN_N as f32) as usize).min(PATTERN_N - 1)]
 }
 
+/// Пороговий рушій: карта `t(x, y)` завжди рахується тут (на CPU), а вибір кольору —
+/// на прискорювачі, якщо він є, інакше `ordered_pick`.
 pub(crate) fn threshold(img: &Image, ctx: &EffectCtx, t: impl Fn(u32, u32) -> f32 + Sync) -> Image {
+    if let Some(accel) = ctx.accel {
+        let w = img.width();
+        let map: Vec<f32> = (0..w * img.height())
+            .into_par_iter()
+            .map(|i| t(i % w, i / w))
+            .collect();
+        if let Some(out) = accel.pattern_dither(img, ctx.palette, &map) {
+            return out;
+        }
+    }
     util::map_pixels(img, |x, y, c| ordered_pick(ctx.palette, c, t(x, y)))
 }
 
