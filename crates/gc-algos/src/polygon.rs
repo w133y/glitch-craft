@@ -135,12 +135,7 @@ pub fn low_poly_key(kind: &str, x: u32, y: u32, s: f32) -> Key {
 const CELL: f32 = 16.0;
 
 pub struct TriPoly;
-static TRI_META: EffectMeta = meta(
-    "tri-poly",
-    "Tri-Poly",
-    "Equilateral triangle mosaic.",
-    &[],
-);
+static TRI_META: EffectMeta = meta("tri-poly", "Tri-Poly", "Equilateral triangle mosaic.", &[]);
 impl Effect for TriPoly {
     fn meta(&self) -> &EffectMeta {
         &TRI_META
@@ -183,7 +178,12 @@ static LOW_META: EffectMeta = meta(
     "low-poly",
     "Low-Poly",
     "Regular low-poly triangulation in several triangle layouts.",
-    &[dropdown("triangleType", "Triangle Type", LOW_POLY_KINDS, "isosceles")],
+    &[dropdown(
+        "triangleType",
+        "Triangle Type",
+        LOW_POLY_KINDS,
+        "isosceles",
+    )],
 );
 impl Effect for LowPoly {
     fn meta(&self) -> &EffectMeta {
@@ -203,7 +203,9 @@ mod tests {
     use std::collections::{HashMap, HashSet};
 
     fn fixture() -> Image {
-        Image::from_fn(96, 80, |x, y| Rgba([(x * 2) as u8, (y * 3) as u8, ((x + y) * 2) as u8, 255]))
+        Image::from_fn(96, 80, |x, y| {
+            Rgba([(x * 2) as u8, (y * 3) as u8, ((x + y) * 2) as u8, 255])
+        })
     }
 
     fn assert_cells_uniform(name: &str, key: impl Fn(u32, u32) -> Key) {
@@ -213,7 +215,11 @@ mod tests {
         let mut seen: HashMap<Key, [u8; 3]> = HashMap::new();
         for (x, y, p) in out.enumerate_pixels() {
             let c = [p[0], p[1], p[2]];
-            assert_eq!(*seen.entry(key(x, y)).or_insert(c), c, "{name} cell not uniform");
+            assert_eq!(
+                *seen.entry(key(x, y)).or_insert(c),
+                c,
+                "{name} cell not uniform"
+            );
         }
         assert!(seen.len() > 4, "{name}: only {} cells", seen.len());
     }
@@ -232,7 +238,9 @@ mod tests {
     #[test]
     fn hex_cell_count_matches_area() {
         let r = 9.6f32;
-        let cells: HashSet<Key> = (0..256 * 256).map(|i| hex_key(i % 256, i / 256, r)).collect();
+        let cells: HashSet<Key> = (0..256 * 256)
+            .map(|i| hex_key(i % 256, i / 256, r))
+            .collect();
         let expected = 256.0 * 256.0 / (1.5 * 3f32.sqrt() * r * r);
         let ratio = cells.len() as f32 / expected;
         assert!((0.8..1.3).contains(&ratio), "{} vs {expected}", cells.len());
@@ -241,7 +249,9 @@ mod tests {
     #[test]
     fn layouts_split_cells_into_expected_parts() {
         let parts = |k: &str| -> HashSet<u8> {
-            (0..16 * 16).map(|i| low_poly_key(k, i % 16, i / 16, 16.0).2).collect()
+            (0..16 * 16)
+                .map(|i| low_poly_key(k, i % 16, i / 16, 16.0).2)
+                .collect()
         };
         assert_eq!(parts("pyramid").len(), 4);
         assert_eq!(parts("sawtooth").len(), 2);

@@ -32,7 +32,10 @@ pub fn cell_matrix(s: u32, f: impl Fn(f32, f32) -> f32) -> Vec<f32> {
     let n = (s * s) as usize;
     let mut idx: Vec<usize> = (0..n).collect();
     let key = |i: usize| {
-        let (x, y) = ((i as u32 % s) as f32 + 0.5 - h, (i as u32 / s) as f32 + 0.5 - h);
+        let (x, y) = (
+            (i as u32 % s) as f32 + 0.5 - h,
+            (i as u32 / s) as f32 + 0.5 - h,
+        );
         f(x, y)
     };
     idx.sort_by(|&a, &b| key(a).total_cmp(&key(b)).then(a.cmp(&b)));

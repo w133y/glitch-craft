@@ -44,7 +44,9 @@ static BLOCK_TONE_META: EffectMeta = meta(
 );
 effect!(BlockTone, BLOCK_TONE_META, |img, ctx, p| {
     let s = p.num("dotSize") as u32;
-    let m = cell_matrix(s, |dx, dy| dx.abs().max(dy.abs()) + 1e-3 * (dx * dx + dy * dy));
+    let m = cell_matrix(s, |dx, dy| {
+        dx.abs().max(dy.abs()) + 1e-3 * (dx * dx + dy * dy)
+    });
     threshold(img, ctx, |x, y| m[((y % s) * s + x % s) as usize])
 });
 
@@ -67,7 +69,12 @@ static CHECKERS_META: EffectMeta = meta(
     "checkers",
     "Checkers",
     "Checkerboard blocks at four tone levels.",
-    &[dropdown("checkersSize", "Pattern Size", &["small", "medium", "large"], "medium")],
+    &[dropdown(
+        "checkersSize",
+        "Pattern Size",
+        &["small", "medium", "large"],
+        "medium",
+    )],
 );
 effect!(Checkers, CHECKERS_META, |img, ctx, p| {
     let s = match p.text("checkersSize") {
@@ -76,7 +83,9 @@ effect!(Checkers, CHECKERS_META, |img, ctx, p| {
         _ => 4,
     };
     let m = bayer(2);
-    threshold(img, ctx, |x, y| m[(((y / s) % 2) * 2 + (x / s) % 2) as usize])
+    threshold(img, ctx, |x, y| {
+        m[(((y / s) % 2) * 2 + (x / s) % 2) as usize]
+    })
 });
 
 static CROSSHATCH_META: EffectMeta = meta(
@@ -159,7 +168,9 @@ effect!(Stippling, STIPPLING_META, |img, ctx, p| {
     // Гамма порогу: більша щільність → менші пороги → більше темних точок.
     let g = 0.5 + p.num("dotDensity") as f32 * 0.1;
     let m = blue_noise_32();
-    threshold(img, ctx, |x, y| m[(y as usize % 32) * 32 + x as usize % 32].powf(g))
+    threshold(img, ctx, |x, y| {
+        m[(y as usize % 32) * 32 + x as usize % 32].powf(g)
+    })
 });
 
 #[cfg(test)]
