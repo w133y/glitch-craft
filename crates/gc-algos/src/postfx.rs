@@ -176,7 +176,10 @@ pub fn epsilon_glow(img: &Image, g: &EpsilonGlow) -> Image {
     let (t, s) = (g.threshold / 100.0, g.threshold_smoothing / 100.0);
     let src = to_f32_buf(img);
     let radius = g.radius.clamp(1.0, 200.0);
-    let f = (radius / 12.0).ceil().max(1.0) as u32;
+    let aspect = (g.aspect / 100.0).clamp(0.25, 4.0);
+    // Найдовша піввісь еліпса ядра; зменшення підбирається так, щоб вона була ≤ 12 клітинок.
+    let reach = radius * aspect.max(1.0);
+    let f = (reach / 12.0).ceil().max(1.0) as u32;
     let (sw, sh) = (w.div_ceil(f), h.div_ceil(f));
     // Яскраві пікселі, зменшені box-фільтром у f разів.
     let small: Vec<[f32; 3]> = (0..sw * sh)
@@ -198,10 +201,9 @@ pub fn epsilon_glow(img: &Image, g: &EpsilonGlow) -> Image {
         })
         .collect();
     // Еліптичне ядро на зменшеній сітці.
-    let r = (radius / f as f32).max(1.0);
-    let ri = r.ceil() as i64;
+    let r = (radius / f as f32).max(0.5);
+    let ri = (r * aspect.max(1.0)).ceil() as i64;
     let (sn, cs) = g.direction.to_radians().sin_cos();
-    let aspect = (g.aspect / 100.0).clamp(0.25, 4.0);
     let eps = 0.01 + g.epsilon / 100.0;
     let p = g.falloff.clamp(10.0, 50.0) / 10.0;
     let scale = g.distance_scale.max(1.0) / 150.0 * r;
@@ -242,7 +244,7 @@ pub fn epsilon_glow(img: &Image, g: &EpsilonGlow) -> Image {
         })
         .collect();
     // Білінійне збільшення + screen.
-    let gain = g.intensity / 500.0;
+    let gain = g.intensity / 250.0;
     let fs = f as f32;
     let buf: Vec<[f32; 3]> = (0..w * h)
         .into_par_iter()
