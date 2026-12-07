@@ -6,13 +6,18 @@ static ALL: &[&dyn Effect] = &[
     &diffusion::ARTIFACT_MODULATION,
     &diffusion::ATKINSON,
     &diffusion::BURKES,
+    &diffusion::Cracked,
     &diffusion::FLOYD_STEINBERG,
+    &diffusion::Fractal,
+    &diffusion::Gaussian,
     &diffusion::JJN,
+    &diffusion::Ostromukhov,
     &diffusion::SIERRA_LITE,
     &diffusion::SIERRA,
     &diffusion::STEVENSON_ARCE,
     &diffusion::STUCKI,
     &diffusion::TWO_ROW_SIERRA,
+    &diffusion::VortexDiffusion,
 ];
 
 pub fn all() -> &'static [&'static dyn Effect] {
