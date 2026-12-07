@@ -873,7 +873,8 @@ fn image_layer_place_move_and_nudge() {
     settle(&mut h);
     snap(&mut h, "16-image-layer");
 
-    // Alt+перетягування файлу — ще один шар у той самий документ, без нової вкладки.
+    // Перетягування файлу — ще один шар у той самий документ, без нової вкладки;
+    // з Alt — окрема вкладка.
     let n = h.state().shell.tab().unwrap().doc.layers.len();
     #[derive(Debug)]
     struct Dropped(std::path::PathBuf);
@@ -885,6 +886,12 @@ fn image_layer_place_move_and_nudge() {
             std::fs::read(&self.0).map_err(|e| e.to_string())
         }
     }
+    h.input_mut()
+        .dropped_files
+        .push(Arc::new(Dropped(png.clone())));
+    h.run_steps(2);
+    assert_eq!(h.state().shell.tabs.len(), 1);
+    assert_eq!(h.state().shell.tab().unwrap().doc.layers.len(), n + 1);
     h.event(egui::Event::ModifiersChanged(Modifiers::ALT));
     h.input_mut()
         .dropped_files
@@ -892,8 +899,7 @@ fn image_layer_place_move_and_nudge() {
     h.run_steps(1);
     h.event(egui::Event::ModifiersChanged(Modifiers::NONE));
     h.run_steps(1);
-    assert_eq!(h.state().shell.tabs.len(), 1);
-    assert_eq!(h.state().shell.tab().unwrap().doc.layers.len(), n + 1);
+    assert_eq!(h.state().shell.tabs.len(), 2);
     std::fs::remove_file(&png).ok();
 }
 

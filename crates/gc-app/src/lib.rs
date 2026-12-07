@@ -1136,10 +1136,11 @@ impl Shell {
                 .filter(|p| !p.as_os_str().is_empty())
                 .collect()
         });
-        // Alt+перетягування зображення — новим шаром у відкритий документ.
+        // Зображення на відкритий документ — новим шаром у нього; з Alt (або без
+        // документа) — окремою вкладкою. Проєкти й відео завжди відкриваються окремо.
         let alt = ctx.input(|i| i.modifiers.alt);
         for p in files {
-            if alt && self.tab().is_some() && is_image_path(&p) {
+            if !alt && self.tab().is_some() && is_image_path(&p) {
                 self.place_image_path(&p);
             } else {
                 self.open(p);
