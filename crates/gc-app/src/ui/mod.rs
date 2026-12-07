@@ -3,7 +3,9 @@ mod chrome;
 mod effects;
 mod history;
 mod layers;
+mod presets;
 mod properties;
+mod tools;
 pub mod widgets;
 
 use crate::{Shell, theme};
@@ -13,6 +15,7 @@ use egui_dock::{DockArea, DockState, NodeIndex, Style, TabViewer};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Panel {
     Effects,
+    Presets,
     Properties,
     Layers,
     History,
@@ -20,9 +23,9 @@ pub enum Panel {
 
 /// Праворуч: Ефекти + Історія зверху, Властивості посередині, Шари знизу.
 pub fn default_dock() -> DockState<Panel> {
-    let mut d = DockState::new(vec![Panel::Effects, Panel::History]);
+    let mut d = DockState::new(vec![Panel::Effects, Panel::Presets, Panel::History]);
     let s = d.main_surface_mut();
-    let [_, rest] = s.split_below(NodeIndex::root(), 0.36, vec![Panel::Properties]);
+    let [_, rest] = s.split_below(NodeIndex::root(), 0.42, vec![Panel::Properties]);
     s.split_below(rest, 0.56, vec![Panel::Layers]);
     d
 }
@@ -41,6 +44,7 @@ impl TabViewer for Viewer<'_> {
     fn title(&mut self, tab: &mut Panel) -> egui::WidgetText {
         let key = match tab {
             Panel::Effects => "panel-effects",
+            Panel::Presets => "panel-presets",
             Panel::Properties => "panel-properties",
             Panel::Layers => "panel-layers",
             Panel::History => "panel-history",
@@ -51,6 +55,7 @@ impl TabViewer for Viewer<'_> {
     fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Panel) {
         match tab {
             Panel::Effects => effects::show(ui, self.shell),
+            Panel::Presets => presets::show(ui, self.shell),
             Panel::Properties => properties::show(ui, self.shell),
             Panel::Layers => layers::show(ui, self.shell),
             Panel::History => history::show(ui, self.shell),
@@ -69,7 +74,7 @@ impl TabViewer for Viewer<'_> {
         // Шари й Ефекти прокручуються самі (щоб кнопки/пошук лишалися на місці).
         match tab {
             Panel::Properties | Panel::History => [false, true],
-            Panel::Effects | Panel::Layers => [false, false],
+            Panel::Effects | Panel::Presets | Panel::Layers => [false, false],
         }
     }
 }

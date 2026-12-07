@@ -149,6 +149,11 @@ fn tool_key(t: Tool) -> &'static str {
         Tool::Move => "tool-move",
         Tool::Hand => "tool-hand",
         Tool::Zoom => "tool-zoom",
+        Tool::RectSelect => "tool-select",
+        Tool::EllipseSelect => "tool-ellipse",
+        Tool::Lasso => "tool-lasso",
+        Tool::Brush => "tool-brush",
+        Tool::Eraser => "tool-eraser",
     }
 }
 
@@ -191,6 +196,7 @@ pub fn options(ui: &mut egui::Ui, s: &mut Shell) {
             }
         });
         ui.separator();
+        tool_options(ui, s);
         let soon = s.tr("tool-soon");
         ui.add_enabled(
             false,
@@ -205,27 +211,104 @@ pub fn options(ui: &mut egui::Ui, s: &mut Shell) {
     });
 }
 
+fn small_slider(
+    ui: &mut egui::Ui,
+    label: String,
+    v: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    suffix: &str,
+) {
+    ui.label(label);
+    ui.spacing_mut().slider_width = 90.0;
+    ui.add(egui::Slider::new(v, range).suffix(suffix).max_decimals(0));
+}
+
+/// Параметри поточного інструмента в options bar.
+fn tool_options(ui: &mut egui::Ui, s: &mut Shell) {
+    match s.tool {
+        Tool::RectSelect | Tool::EllipseSelect | Tool::Lasso => {
+            let mut f = s.feather;
+            small_slider(ui, s.tr("opt-feather"), &mut f, 0.0..=200.0, " px");
+            s.feather = f;
+            let has_sel = s.tab().is_some_and(|t| t.selection.is_some());
+            let has_layer = s.tab().is_some_and(|t| t.selected.is_some());
+            if ui
+                .add_enabled(has_sel, egui::Button::new(s.tr("sel-deselect")))
+                .on_hover_text("Ctrl+D")
+                .clicked()
+            {
+                s.with_tab(|t| t.selection = None);
+            }
+            if ui
+                .add_enabled(has_sel, egui::Button::new(s.tr("sel-invert")))
+                .on_hover_text("Ctrl+Shift+I")
+                .clicked()
+            {
+                s.with_tab(|t| {
+                    if let Some(x) = &mut t.selection {
+                        x.inverted = !x.inverted;
+                    }
+                });
+            }
+            if ui
+                .add_enabled(
+                    has_sel && has_layer,
+                    egui::Button::new(s.tr("mask-from-selection")),
+                )
+                .clicked()
+            {
+                s.with_tab(|t| t.mask_from_selection());
+            }
+            ui.separator();
+        }
+        Tool::Brush | Tool::Eraser => {
+            let mut b = s.brush;
+            small_slider(ui, s.tr("opt-size"), &mut b.radius, 1.0..=500.0, " px");
+            let mut hard = b.hardness * 100.0;
+            small_slider(ui, s.tr("opt-hardness"), &mut hard, 0.0..=100.0, "%");
+            let mut flow = b.flow * 100.0;
+            small_slider(ui, s.tr("opt-flow"), &mut flow, 1.0..=100.0, "%");
+            b.hardness = hard / 100.0;
+            b.flow = flow / 100.0;
+            s.brush = b;
+            let hint = if s.tool == Tool::Brush {
+                s.tr("brush-hint")
+            } else {
+                s.tr("eraser-hint")
+            };
+            ui.label(RichText::new(hint).small().color(theme::TEXT_DIM));
+            ui.separator();
+        }
+        _ => {}
+    }
+}
+
 pub fn toolbar(ui: &mut egui::Ui, s: &mut Shell) {
     ui.vertical_centered(|ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
         let size = egui::vec2(30.0, 30.0);
-        for (tool, icon) in [(Tool::Move, "✚"), (Tool::Hand, "✋"), (Tool::Zoom, "🔍")] {
-            let b = egui::Button::new(RichText::new(icon).size(16.0))
-                .selected(s.tool == tool)
-                .min_size(size);
-            if ui.add(b).on_hover_text(s.tr(tool_key(tool))).clicked() {
-                s.tool = tool;
+        let groups: [&[(Tool, &str)]; 3] = [
+            &[(Tool::Move, "✚"), (Tool::Hand, "✋"), (Tool::Zoom, "🔍")],
+            &[
+                (Tool::RectSelect, "☐"),
+                (Tool::EllipseSelect, "⭕"),
+                (Tool::Lasso, "➰"),
+            ],
+            &[(Tool::Brush, "🖊"), (Tool::Eraser, "💨")],
+        ];
+        for g in groups {
+            for &(tool, icon) in g {
+                let b = egui::Button::new(RichText::new(icon).size(16.0))
+                    .selected(s.tool == tool)
+                    .min_size(size);
+                if ui.add(b).on_hover_text(s.tr(tool_key(tool))).clicked() {
+                    s.tool = tool;
+                }
             }
+            ui.separator();
         }
-        ui.separator();
         let soon = s.tr("tool-soon");
-        for (key, icon) in [
-            ("tool-brush", "✏"),
-            ("tool-eraser", "⬜"),
-            ("tool-select", "⛶"),
-            ("tool-wand", "✨"),
-            ("tool-picker", "💧"),
-        ] {
+        for (key, icon) in [("tool-wand", "✨"), ("tool-picker", "💧")] {
             let b = egui::Button::new(RichText::new(icon).size(16.0)).min_size(size);
             ui.add_enabled(false, b)
                 .on_disabled_hover_text(format!("{}\n{soon}", s.tr(key)));
@@ -371,6 +454,7 @@ pub fn documents(ui: &mut egui::Ui, s: &mut Shell) {
         let z = tab.view.step(!out);
         tab.view.zoom_at(z, p, rect);
     }
+    super::tools::canvas(ui, s, &resp, pan_mode);
     if pan_mode {
         let icon = if resp.dragged() {
             egui::CursorIcon::Grabbing

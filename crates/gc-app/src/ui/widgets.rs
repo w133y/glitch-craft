@@ -29,6 +29,38 @@ pub fn category_key(c: Category) -> &'static str {
     }
 }
 
+/// Ключ перекладу підпису контролу: "Error Reduction" → "ctl-error-reduction".
+pub fn ctl_key(label: &str) -> String {
+    let mut s = String::from("ctl-");
+    let mut dash = false;
+    for ch in label.chars() {
+        if ch.is_ascii_alphanumeric() {
+            if dash && !s.ends_with('-') {
+                s.push('-');
+            }
+            dash = false;
+            s.push(ch.to_ascii_lowercase());
+        } else {
+            dash = true;
+        }
+    }
+    s
+}
+
+/// Перекладений підпис контролу (або оригінал, якщо ключа немає).
+pub fn ctl_label(t: &I18n, label: &str) -> String {
+    let k = ctl_key(label);
+    let v = t.tr(&k);
+    if v == k { label.to_string() } else { v }
+}
+
+/// Перекладений опис ефекту.
+pub fn fx_description(t: &I18n, m: &gc_algos::EffectMeta) -> String {
+    let k = format!("fxd-{}", m.id);
+    let v = t.tr(&k);
+    if v == k { m.description.to_string() } else { v }
+}
+
 /// "ColorDodge" → "blend-color-dodge".
 pub fn blend_key(b: BlendMode) -> String {
     let mut s = String::from("blend");
@@ -216,5 +248,20 @@ mod tests {
             assert_ne!(t.tr(category_key(c)), category_key(c));
         }
         assert_eq!(blend_key(BlendMode::ColorDodge), "blend-color-dodge");
+    }
+
+    #[test]
+    fn every_effect_and_control_is_translated() {
+        assert_eq!(ctl_key("Min Peak Distance"), "ctl-min-peak-distance");
+        let t = I18n::new(crate::i18n::Lang::Uk);
+        for e in gc_algos::all() {
+            let m = e.meta();
+            let k = format!("fxd-{}", m.id);
+            assert_ne!(t.tr(&k), k, "missing {k}");
+            for c in m.controls {
+                let k = ctl_key(c.label);
+                assert_ne!(t.tr(&k), k, "missing {k}");
+            }
+        }
     }
 }

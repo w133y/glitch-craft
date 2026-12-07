@@ -1,6 +1,10 @@
 //! Стан застосунку без UI: документи, вибір, дії над шарами через історію, відкриття/збереження.
 use crate::canvas::View;
-use gc_core::history::{AddLayer, Batch, Command, History, MoveLayer, RemoveLayer, ReplaceLayer};
+use crate::mask_paint::{Brush, Stroke};
+use crate::selection::Selection;
+use gc_core::history::{
+    AddLayer, Batch, Command, History, MaskPatch, MoveLayer, RemoveLayer, ReplaceLayer,
+};
 use gc_core::{
     Adjustments, Document, EffectInstance, Layer, LayerId, LayerKind, doc::reassign_ids, project,
 };
@@ -40,6 +44,10 @@ pub struct DocTab {
     /// Збільшується при кожній зміні документа (для фонового рендеру).
     pub generation: u64,
     pub edit: EditSession,
+    /// Активне виділення (область для наступного ефекту / маски).
+    pub selection: Option<Selection>,
+    /// Штрих кисті маски, що триває: (шар, штрих, маска створена цим штрихом — знімок шару без неї).
+    stroke: Option<(LayerId, Stroke, Option<Layer>)>,
 }
 
 impl DocTab {
@@ -56,6 +64,8 @@ impl DocTab {
             view: View::default(),
             generation: 1,
             edit: EditSession::default(),
+            selection: None,
+            stroke: None,
         }
     }
 
@@ -66,9 +76,8 @@ impl DocTab {
     }
 
     fn fix_selection(&mut self) {
-        if let Some(id) = self.selected
-            && self.doc.find(id).is_none()
-        {
+        // Вибраного шару немає (видалено / ще не було) — вибрати верхній.
+        if self.selected.is_none_or(|id| self.doc.find(id).is_none()) {
             self.selected = self.doc.layers.last().map(|l| l.id);
         }
     }
@@ -140,22 +149,173 @@ impl DocTab {
     }
 
     pub fn add_layer(&mut self, kind: LayerKind, name: &str) -> LayerId {
+        self.add_layer_masked(kind, name, None)
+    }
+
+    /// Новий шар над вибраним (маска входить у команду історії).
+    pub fn add_layer_masked(
+        &mut self,
+        kind: LayerKind,
+        name: &str,
+        mask: Option<gc_core::Mask>,
+    ) -> LayerId {
         let id = self.doc.alloc_id();
         let (parent, index) = self.insert_point();
-        self.push(Box::new(AddLayer::new(
-            parent,
-            index,
-            Layer::new(id, name, kind),
-        )));
+        let mut layer = Layer::new(id, name, kind);
+        layer.mask = mask;
+        self.push(Box::new(AddLayer::new(parent, index, layer)));
         self.selected = Some(id);
         id
     }
 
     pub fn add_effect(&mut self, algo_id: &str) -> LayerId {
+        self.add_effect_masked(algo_id, None)
+    }
+
+    fn add_effect_masked(&mut self, algo_id: &str, mask: Option<gc_core::Mask>) -> LayerId {
         let name = gc_algos::get(algo_id).map_or(algo_id, |e| e.meta().name);
         let mut inst = EffectInstance::new(algo_id);
         inst.params = default_params(algo_id);
-        self.add_layer(LayerKind::Effect(Box::new(inst)), name)
+        self.add_layer_masked(LayerKind::Effect(Box::new(inst)), name, mask)
+    }
+
+    /// Клік по ефекту в панелі: з виділенням — новий шар з маскою області (виділення знімається);
+    /// інакше замінити алгоритм вибраного шару-ефекту або (`new_layer` / немає такого) додати шар.
+    pub fn apply_effect(&mut self, algo_id: &str, new_layer: bool) {
+        if let Some(sel) = self.selection.take() {
+            let mask = sel.mask(self.doc.width, self.doc.height);
+            self.add_effect_masked(algo_id, Some(mask));
+            return;
+        }
+        let selected_is_effect = self
+            .selected
+            .and_then(|id| self.doc.find(id))
+            .is_some_and(|l| matches!(l.kind, LayerKind::Effect(_)));
+        if !new_layer && selected_is_effect {
+            self.replace_algorithm(algo_id);
+        } else {
+            self.add_effect(algo_id);
+        }
+    }
+
+    /// Додати готові шари (пресет) групою над вибраним; з виділенням — група отримує маску.
+    pub fn add_group(&mut self, name: &str, mut layers: Vec<Layer>) -> LayerId {
+        let mut next = self.doc.next_id;
+        reassign_ids(&mut layers, &mut || {
+            next += 1;
+            next - 1
+        });
+        self.doc.next_id = next;
+        let id = self.doc.alloc_id();
+        let (parent, index) = self.insert_point();
+        let mut group = Layer::new(id, name, LayerKind::Group { children: layers });
+        if let Some(sel) = self.selection.take() {
+            group.mask = Some(sel.mask(self.doc.width, self.doc.height));
+        }
+        self.push(Box::new(AddLayer::new(parent, index, group)));
+        self.selected = Some(id);
+        id
+    }
+
+    fn replace_selected(&mut self, label: &str, f: impl FnOnce(&mut Layer, &Document)) -> bool {
+        let Some(id) = self.selected else {
+            return false;
+        };
+        let Some(mut layer) = self.doc.find(id).cloned() else {
+            return false;
+        };
+        f(&mut layer, &self.doc);
+        self.push(Box::new(ReplaceLayer::new(layer, label)))
+    }
+
+    /// Маска вибраного шару з поточного виділення.
+    pub fn mask_from_selection(&mut self) {
+        let Some(sel) = self.selection.clone() else {
+            return;
+        };
+        if self.replace_selected("Mask", |l, d| l.mask = Some(sel.mask(d.width, d.height))) {
+            self.selection = None;
+        }
+    }
+
+    pub fn invert_mask(&mut self) {
+        let has = self
+            .selected
+            .and_then(|id| self.doc.find(id))
+            .is_some_and(|l| l.mask.is_some());
+        if has {
+            self.replace_selected("Invert mask", |l, _| {
+                if let Some(m) = &mut l.mask {
+                    m.data.iter_mut().for_each(|v| *v = 255 - *v);
+                }
+            });
+        }
+    }
+
+    pub fn remove_mask(&mut self) {
+        let has = self
+            .selected
+            .and_then(|id| self.doc.find(id))
+            .is_some_and(|l| l.mask.is_some());
+        if has {
+            self.replace_selected("Delete mask", |l, _| l.mask = None);
+        }
+    }
+
+    /// Почати штрих по масці вибраного шару: `reveal` — кисть (показати ефект), інакше гумка.
+    /// Шар без маски отримує нову: для кисті — порожню (ефект лише там, де малюють), для гумки — повну.
+    pub fn begin_stroke(&mut self, reveal: bool, brush: Brush) -> bool {
+        self.commit_edit();
+        self.end_stroke();
+        let Some(id) = self.selected else {
+            return false;
+        };
+        let (w, h) = (self.doc.width, self.doc.height);
+        let Some(layer) = self.doc.find_mut(id) else {
+            return false;
+        };
+        let created = if layer.mask.is_none() {
+            let snapshot = layer.clone();
+            layer.mask = Some(gc_core::Mask::filled(w, h, if reveal { 0 } else { 255 }));
+            Some(snapshot)
+        } else {
+            None
+        };
+        let mask = layer.mask.as_ref().expect("mask");
+        let stroke = Stroke::new(mask, if reveal { 255 } else { 0 }, brush);
+        self.stroke = Some((id, stroke, created));
+        self.changed();
+        true
+    }
+
+    pub fn stroke_to(&mut self, p: [f32; 2]) {
+        let Some((id, stroke, _)) = &mut self.stroke else {
+            return;
+        };
+        if let Some(m) = self.doc.find_mut(*id).and_then(|l| l.mask.as_mut()) {
+            stroke.to(m, p);
+            self.changed();
+        }
+    }
+
+    pub fn stroking(&self) -> bool {
+        self.stroke.is_some()
+    }
+
+    /// Завершити штрих: один крок історії.
+    pub fn end_stroke(&mut self) {
+        let Some((id, stroke, created)) = self.stroke.take() else {
+            return;
+        };
+        if let Some(before_layer) = created {
+            self.history
+                .record(Box::new(ReplaceLayer::new(before_layer, "Paint mask")));
+        } else if let Some(after) = self.doc.find(id).and_then(|l| l.mask.as_ref()) {
+            let patch = MaskPatch::diff(id, &stroke.before, after);
+            if !patch.tiles.is_empty() {
+                self.history.record(Box::new(patch));
+            }
+        }
     }
 
     pub fn add_adjustment(&mut self, name: &str) -> LayerId {
@@ -410,6 +570,101 @@ mod tests {
         std::fs::write(&bad, b"not an image").unwrap();
         assert!(open_path(&bad).is_err());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn selection_applies_effect_to_area_and_masks_undo() {
+        use crate::selection::{Selection, Shape};
+        let mut t = DocTab::new(Document::new(Image::new(40, 30)), "t");
+        t.selection = Some(Selection::new(
+            Shape::Rect {
+                a: [0.0, 0.0],
+                b: [20.0, 30.0],
+            },
+            0.0,
+        ));
+        t.apply_effect("atkinson", false);
+        assert!(t.selection.is_none());
+        let id = t.selected.unwrap();
+        // Маска переживає undo/redo додавання шару.
+        t.undo();
+        t.redo();
+        assert!(t.doc.find(id).unwrap().mask.is_some());
+        let m = t.doc.find(id).unwrap().mask.clone().unwrap();
+        assert_eq!((m.get(5, 5), m.get(30, 5)), (255, 0));
+        // Наступний клік без виділення замінює алгоритм того ж шару, маска лишається.
+        t.apply_effect("bayer-matrix", false);
+        assert_eq!(t.doc.layers.len(), 1);
+        assert!(t.doc.find(id).unwrap().mask.is_some());
+        t.invert_mask();
+        assert_eq!(t.doc.find(id).unwrap().mask.as_ref().unwrap().get(5, 5), 0);
+        t.undo();
+        assert_eq!(
+            t.doc.find(id).unwrap().mask.as_ref().unwrap().get(5, 5),
+            255
+        );
+        t.remove_mask();
+        assert!(t.doc.find(id).unwrap().mask.is_none());
+        t.undo();
+        assert!(t.doc.find(id).unwrap().mask.is_some());
+    }
+
+    #[test]
+    fn strokes_are_single_history_steps() {
+        let mut t = DocTab::new(Document::new(Image::new(64, 64)), "t");
+        let id = t.add_effect("atkinson");
+        let steps = t.history.position();
+        let b = Brush {
+            radius: 4.0,
+            hardness: 1.0,
+            flow: 1.0,
+        };
+        // Перший штрих кистю створює порожню маску й малює.
+        assert!(t.begin_stroke(true, b));
+        for x in 5..30 {
+            t.stroke_to([x as f32, 10.0]);
+        }
+        t.end_stroke();
+        assert_eq!(t.history.position(), steps + 1);
+        let m = t.doc.find(id).unwrap().mask.clone().unwrap();
+        assert_eq!((m.get(10, 10), m.get(50, 50)), (255, 0));
+        // Другий штрих гумкою — MaskPatch.
+        t.begin_stroke(false, b);
+        t.stroke_to([10.0, 10.0]);
+        t.end_stroke();
+        assert_eq!(t.history.position(), steps + 2);
+        assert_eq!(
+            t.doc.find(id).unwrap().mask.as_ref().unwrap().get(10, 10),
+            0
+        );
+        t.undo();
+        assert_eq!(
+            t.doc.find(id).unwrap().mask.as_ref().unwrap().get(10, 10),
+            255
+        );
+        t.undo();
+        assert!(t.doc.find(id).unwrap().mask.is_none());
+    }
+
+    #[test]
+    fn preset_group_gets_fresh_ids_and_selection_mask() {
+        use crate::selection::{Selection, Shape};
+        let mut t = tab();
+        let a = t.add_effect("atkinson");
+        let layers = vec![t.doc.find(a).unwrap().clone()];
+        t.selection = Some(Selection::new(
+            Shape::Ellipse {
+                a: [0.0, 0.0],
+                b: [8.0, 8.0],
+            },
+            0.0,
+        ));
+        let g = t.add_group("Preset", layers);
+        let group = t.doc.find(g).unwrap();
+        assert!(group.mask.is_some());
+        assert_ne!(group.children().unwrap()[0].id, a);
+        t.undo();
+        assert!(t.doc.find(g).is_none());
     }
 
     #[test]

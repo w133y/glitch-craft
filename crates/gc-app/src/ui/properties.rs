@@ -172,6 +172,11 @@ fn effect(ui: &mut egui::Ui, t: &I18n, e: &mut EffectInstance) -> Option<&'stati
         ui.end_row();
     });
     if let Some(meta) = meta {
+        ui.label(
+            RichText::new(widgets::fx_description(t, meta))
+                .small()
+                .color(theme::TEXT_DIM),
+        );
         ui.separator();
         ui.horizontal(|ui| {
             ui.label(RichText::new(t.tr("props-params")).strong());
@@ -186,24 +191,25 @@ fn effect(ui: &mut egui::Ui, t: &I18n, e: &mut EffectInstance) -> Option<&'stati
         }
         grid(ui, "props-params", |ui| {
             for c in meta.controls {
+                let label = widgets::ctl_label(t, c.label);
                 match c.control {
                     Control::Slider { min, max, step, .. } => {
                         let mut v = e.params.num(c.id);
-                        widgets::slider_f64(ui, c.label, &mut v, min..=max, step, "");
+                        widgets::slider_f64(ui, &label, &mut v, min..=max, step, "");
                         e.params.set(c.id, v);
                     }
                     Control::Dial { .. } => {
                         let mut v = e.params.num(c.id);
-                        widgets::slider_f64(ui, c.label, &mut v, 0.0..=360.0, 1.0, "°");
+                        widgets::slider_f64(ui, &label, &mut v, 0.0..=360.0, 1.0, "°");
                         e.params.set(c.id, v);
                     }
                     Control::Toggle { .. } => {
                         let mut v = e.params.flag(c.id);
-                        widgets::check(ui, c.label, &mut v);
+                        widgets::check(ui, &label, &mut v);
                         e.params.set(c.id, v);
                     }
                     Control::Dropdown { options, .. } => {
-                        ui.label(c.label);
+                        ui.label(&label);
                         let mut v = e.params.text(c.id).to_string();
                         egui::ComboBox::from_id_salt(("dd", c.id))
                             .selected_text(&v)
