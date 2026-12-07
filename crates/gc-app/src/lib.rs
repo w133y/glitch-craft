@@ -2,6 +2,7 @@
 pub mod canvas;
 pub mod export;
 pub mod i18n;
+pub mod image_export;
 pub mod layer_ops;
 mod layer_thumbs;
 pub mod mask_paint;
@@ -541,9 +542,51 @@ impl Shell {
     }
 
     /// Вікно «Експорт відео» (лише для вкладки з відео).
+    /// Вікно експорту: для відео — відео, для фото — картинка.
     pub fn open_export(&mut self) {
-        if self.tab().is_some_and(|t| t.video.is_some()) {
+        if self.tab().is_some() {
             self.export.open = true;
+        }
+    }
+
+    /// Діалог збереження картинки (тека — остання використана).
+    pub fn image_export_dialog(&self) -> Option<PathBuf> {
+        let t = self.tab()?;
+        let ext = self.export.image.format.extension();
+        let stem = std::path::Path::new(&t.title)
+            .file_stem()
+            .map_or_else(|| "image".into(), |s| s.to_string_lossy().to_string());
+        let mut d = rfd::FileDialog::new()
+            .add_filter(self.export.image.format.label(), &[ext])
+            .set_file_name(format!("{stem}-glitch.{ext}"));
+        if let Some(dir) = &self.export.last_dir {
+            d = d.set_directory(dir);
+        }
+        d.save_file()
+    }
+
+    /// Зберегти повний рендер активного документа картинкою.
+    pub fn export_image(&mut self, out: &std::path::Path) -> bool {
+        let Some(t) = self.tabs.get_mut(self.active) else {
+            return false;
+        };
+        t.commit_edit();
+        let img = self.render_now(&self.tabs[self.active].doc);
+        let file = out
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().to_string());
+        self.export.last_dir = out.parent().map(|p| p.to_path_buf());
+        match image_export::save(&img, out, &self.export.image) {
+            Ok(()) => {
+                let text = self.tr1("msg-exported", "file", file);
+                self.notify(text, false);
+                true
+            }
+            Err(e) => {
+                let text = self.tr1("msg-export-failed", "err", e);
+                self.notify(text, true);
+                false
+            }
         }
     }
 

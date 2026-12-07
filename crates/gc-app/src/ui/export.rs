@@ -10,9 +10,12 @@ pub fn window(ctx: &egui::Context, s: &mut Shell) {
     if !s.export.open {
         return;
     }
-    let Some(v) = s.tab().and_then(|t| t.video.as_ref()) else {
+    let Some(t) = s.tab() else {
         s.export.open = false;
         return;
+    };
+    let Some(v) = t.video.as_ref() else {
+        return image_window(ctx, s);
     };
     let info = v.info.clone();
     let frames = v.out_point - v.in_point + 1;
@@ -130,6 +133,80 @@ pub fn window(ctx: &egui::Context, s: &mut Shell) {
     if !open {
         // Закриття вікна під час експорту — скасування.
         s.export.cancel();
+        s.export.open = false;
+    }
+}
+
+/// Вікно «Експорт зображення».
+fn image_window(ctx: &egui::Context, s: &mut Shell) {
+    use crate::image_export::{ImageFormat, scaled_size};
+    let Some((w, h)) = s.tab().map(|t| (t.doc.width, t.doc.height)) else {
+        return;
+    };
+    let mut open = true;
+    let mut save = false;
+    egui::Window::new(s.tr("exp-image-title"))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ctx, |ui| {
+            let o = &mut s.export.image;
+            egui::Grid::new("export-image-grid")
+                .num_columns(2)
+                .spacing([12.0, 8.0])
+                .show(ui, |ui| {
+                    ui.label(s.i18n.tr("exp-format"));
+                    ui.horizontal(|ui| {
+                        for f in ImageFormat::ALL {
+                            ui.selectable_value(&mut o.format, f, f.label());
+                        }
+                    });
+                    ui.end_row();
+                    if o.format == ImageFormat::Jpeg {
+                        ui.label(s.i18n.tr("exp-quality"));
+                        ui.add(egui::Slider::new(&mut o.quality, 1..=100));
+                        ui.end_row();
+                    }
+                    ui.label(s.i18n.tr("exp-scale"));
+                    ui.horizontal(|ui| {
+                        let mut pct = (o.scale * 100.0).round() as u32;
+                        ui.add(egui::Slider::new(&mut pct, 25..=400).suffix(" %"));
+                        for p in [100, 200, 400] {
+                            if ui.small_button(format!("{p}%")).clicked() {
+                                pct = p;
+                            }
+                        }
+                        o.scale = pct as f32 / 100.0;
+                    });
+                    ui.end_row();
+                    let (sw, sh) = scaled_size(w, h, o.scale);
+                    ui.label("");
+                    ui.label(RichText::new(format!("{sw} × {sh} px")).color(theme::TEXT_DIM));
+                    ui.end_row();
+                });
+            let hint = match o.format {
+                ImageFormat::Png => "exp-hint-png",
+                ImageFormat::Jpeg => "exp-hint-jpeg",
+                ImageFormat::WebP => "exp-hint-webp",
+            };
+            ui.label(
+                RichText::new(s.i18n.tr(hint))
+                    .color(theme::TEXT_DIM)
+                    .small(),
+            );
+            ui.add_space(6.0);
+            save = ui
+                .add(egui::Button::new(RichText::new(s.tr("exp-start")).strong()))
+                .clicked();
+        });
+    if save
+        && let Some(out) = s.image_export_dialog()
+        && s.export_image(&out)
+    {
+        s.export.open = false;
+    }
+    if !open {
         s.export.open = false;
     }
 }

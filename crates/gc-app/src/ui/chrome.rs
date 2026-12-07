@@ -27,8 +27,7 @@ pub fn menu(ui: &mut egui::Ui, s: &mut Shell) {
             if item(ui, s.tr("file-save-as"), "Ctrl+Shift+S", has_doc) {
                 s.save(true);
             }
-            let has_video = s.tab().is_some_and(|t| t.video.is_some());
-            if item(ui, s.tr("menu-export-video"), "Ctrl+Alt+E", has_video) {
+            if item(ui, s.tr("menu-export"), "Ctrl+Alt+E", has_doc) {
                 s.open_export();
             }
             if item(ui, s.tr("file-close"), "Ctrl+W", has_doc) {
