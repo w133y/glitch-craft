@@ -1,4 +1,8 @@
+pub mod doc;
+pub mod fx;
 pub mod params;
 
+pub use doc::{DocError, Document, EffectInstance, ImageLayer, Layer, LayerId, LayerKind, Mask};
+pub use fx::{Adjustments, BlendMode, Chromatic, EpsilonGlow, JpegGlitch, PostFx, Tint};
 pub use image::RgbaImage as Image;
 pub use params::{Control, ControlDef, ParamMap, ParamValue};

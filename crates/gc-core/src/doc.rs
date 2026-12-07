@@ -1,0 +1,384 @@
+//! Модель документа: джерело + дерево шарів (ефекти, корекції, зображення, групи) з масками.
+use crate::fx::{Adjustments, BlendMode, PostFx};
+use crate::{Image, ParamMap};
+use gc_palette::{Palette, find_builtin};
+use serde::{Deserialize, Serialize};
+
+pub type LayerId = u64;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DocError {
+    #[error("layer {0} not found")]
+    NoLayer(LayerId),
+    #[error("layer {0} is not a group")]
+    NotGroup(LayerId),
+    #[error("index out of range")]
+    BadIndex,
+}
+
+/// Маска шару, 8 біт: 255 — шар видно повністю, 0 — не видно.
+/// Пікселі не серіалізуються в JSON (у `.gcraft` вони лежать окремим PNG).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Mask {
+    pub width: u32,
+    pub height: u32,
+    #[serde(skip)]
+    pub data: Vec<u8>,
+}
+
+impl Mask {
+    pub fn filled(width: u32, height: u32, v: u8) -> Self {
+        Self {
+            width,
+            height,
+            data: vec![v; (width * height) as usize],
+        }
+    }
+
+    /// Значення в (x, y); за межами або без даних — 255.
+    pub fn get(&self, x: u32, y: u32) -> u8 {
+        if x < self.width && y < self.height {
+            self.data
+                .get((y * self.width + x) as usize)
+                .copied()
+                .unwrap_or(255)
+        } else {
+            255
+        }
+    }
+
+    pub fn set(&mut self, x: u32, y: u32, v: u8) {
+        if x < self.width && y < self.height {
+            self.data[(y * self.width + x) as usize] = v;
+        }
+    }
+}
+
+/// Екземпляр алгоритму в шарі з усіма налаштуваннями пайплайна.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EffectInstance {
+    pub algo_id: String,
+    pub params: ParamMap,
+    pub palette: Palette,
+    /// 2–256.
+    pub color_depth: usize,
+    /// 1–16.
+    pub dpi_scale: u32,
+    /// −1…1.
+    pub lum_threshold: f32,
+    pub seed: u64,
+    pub pre: Adjustments,
+    pub post: PostFx,
+}
+
+impl Default for EffectInstance {
+    fn default() -> Self {
+        Self::new("floyd-steinberg")
+    }
+}
+
+impl EffectInstance {
+    pub fn new(algo_id: &str) -> Self {
+        Self {
+            algo_id: algo_id.into(),
+            params: ParamMap::new(),
+            palette: find_builtin("1-Bit").expect("built-in").clone(),
+            color_depth: 256,
+            dpi_scale: 1,
+            lum_threshold: 0.0,
+            seed: 0,
+            pre: Adjustments {
+                enabled: false,
+                ..Adjustments::default()
+            },
+            post: PostFx::default(),
+        }
+    }
+}
+
+/// Растровий шар; пікселі не серіалізуються в JSON.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ImageLayer {
+    #[serde(skip)]
+    pub image: Image,
+    pub x: i32,
+    pub y: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum LayerKind {
+    Effect(EffectInstance),
+    Adjustment(Adjustments),
+    Image(ImageLayer),
+    Group { children: Vec<Layer> },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Layer {
+    pub id: LayerId,
+    pub name: String,
+    pub kind: LayerKind,
+    #[serde(default)]
+    pub blend: BlendMode,
+    /// 0–1.
+    #[serde(default = "one")]
+    pub opacity: f32,
+    #[serde(default = "yes")]
+    pub visible: bool,
+    #[serde(default)]
+    pub mask: Option<Mask>,
+}
+
+fn one() -> f32 {
+    1.0
+}
+fn yes() -> bool {
+    true
+}
+
+impl Layer {
+    pub fn new(id: LayerId, name: &str, kind: LayerKind) -> Self {
+        Self {
+            id,
+            name: name.into(),
+            kind,
+            blend: BlendMode::Normal,
+            opacity: 1.0,
+            visible: true,
+            mask: None,
+        }
+    }
+
+    pub fn children(&self) -> Option<&Vec<Layer>> {
+        match &self.kind {
+            LayerKind::Group { children } => Some(children),
+            _ => None,
+        }
+    }
+
+    pub fn children_mut(&mut self) -> Option<&mut Vec<Layer>> {
+        match &mut self.kind {
+            LayerKind::Group { children } => Some(children),
+            _ => None,
+        }
+    }
+
+    /// Обхід шару і всіх вкладених (у глибину, знизу вгору).
+    pub fn walk<'a>(&'a self, f: &mut dyn FnMut(&'a Layer)) {
+        f(self);
+        if let Some(ch) = self.children() {
+            for l in ch {
+                l.walk(f);
+            }
+        }
+    }
+
+    pub fn walk_mut(&mut self, f: &mut dyn FnMut(&mut Layer)) {
+        f(self);
+        if let Some(ch) = self.children_mut() {
+            for l in ch {
+                l.walk_mut(f);
+            }
+        }
+    }
+}
+
+/// Документ. `layers[0]` — найнижчий шар.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Document {
+    pub width: u32,
+    pub height: u32,
+    #[serde(skip)]
+    pub source: Image,
+    pub layers: Vec<Layer>,
+    pub next_id: LayerId,
+}
+
+impl Document {
+    pub fn new(source: Image) -> Self {
+        Self {
+            width: source.width(),
+            height: source.height(),
+            source,
+            layers: Vec::new(),
+            next_id: 1,
+        }
+    }
+
+    pub fn alloc_id(&mut self) -> LayerId {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
+    }
+
+    pub fn walk<'a>(&'a self, f: &mut dyn FnMut(&'a Layer)) {
+        for l in &self.layers {
+            l.walk(f);
+        }
+    }
+
+    pub fn walk_mut(&mut self, f: &mut dyn FnMut(&mut Layer)) {
+        for l in &mut self.layers {
+            l.walk_mut(f);
+        }
+    }
+
+    pub fn find(&self, id: LayerId) -> Option<&Layer> {
+        let mut found = None;
+        self.walk(&mut |l| {
+            if l.id == id && found.is_none() {
+                found = Some(l);
+            }
+        });
+        found
+    }
+
+    pub fn find_mut(&mut self, id: LayerId) -> Option<&mut Layer> {
+        fn go(ls: &mut [Layer], id: LayerId) -> Option<&mut Layer> {
+            for l in ls {
+                if l.id == id {
+                    return Some(l);
+                }
+                if let Some(ch) = l.children_mut()
+                    && let Some(r) = go(ch, id)
+                {
+                    return Some(r);
+                }
+            }
+            None
+        }
+        go(&mut self.layers, id)
+    }
+
+    /// Батьківська група (`None` — корінь) і індекс шару в ній.
+    pub fn locate(&self, id: LayerId) -> Option<(Option<LayerId>, usize)> {
+        fn go(
+            ls: &[Layer],
+            parent: Option<LayerId>,
+            id: LayerId,
+        ) -> Option<(Option<LayerId>, usize)> {
+            for (i, l) in ls.iter().enumerate() {
+                if l.id == id {
+                    return Some((parent, i));
+                }
+                if let Some(ch) = l.children()
+                    && let Some(r) = go(ch, Some(l.id), id)
+                {
+                    return Some(r);
+                }
+            }
+            None
+        }
+        go(&self.layers, None, id)
+    }
+
+    pub fn siblings_mut(&mut self, parent: Option<LayerId>) -> Result<&mut Vec<Layer>, DocError> {
+        match parent {
+            None => Ok(&mut self.layers),
+            Some(p) => self
+                .find_mut(p)
+                .ok_or(DocError::NoLayer(p))?
+                .children_mut()
+                .ok_or(DocError::NotGroup(p)),
+        }
+    }
+
+    pub fn insert(
+        &mut self,
+        parent: Option<LayerId>,
+        index: usize,
+        layer: Layer,
+    ) -> Result<(), DocError> {
+        let sib = self.siblings_mut(parent)?;
+        if index > sib.len() {
+            return Err(DocError::BadIndex);
+        }
+        sib.insert(index, layer);
+        Ok(())
+    }
+
+    pub fn remove(&mut self, id: LayerId) -> Result<(Option<LayerId>, usize, Layer), DocError> {
+        let (parent, index) = self.locate(id).ok_or(DocError::NoLayer(id))?;
+        let layer = self.siblings_mut(parent)?.remove(index);
+        Ok((parent, index, layer))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn doc() -> Document {
+        let mut d = Document::new(Image::new(4, 3));
+        let a = d.alloc_id();
+        let g = d.alloc_id();
+        let b = d.alloc_id();
+        d.layers.push(Layer::new(
+            a,
+            "fx",
+            LayerKind::Effect(EffectInstance::new("atkinson")),
+        ));
+        let mut grp = Layer::new(g, "group", LayerKind::Group { children: vec![] });
+        grp.children_mut().unwrap().push(Layer::new(
+            b,
+            "adj",
+            LayerKind::Adjustment(Adjustments::default()),
+        ));
+        grp.mask = Some(Mask::filled(4, 3, 128));
+        d.layers.push(grp);
+        d
+    }
+
+    #[test]
+    fn locate_find_insert_remove() {
+        let mut d = doc();
+        assert_eq!(d.locate(3), Some((Some(2), 0)));
+        assert_eq!(d.locate(1), Some((None, 0)));
+        assert_eq!(d.find(3).unwrap().name, "adj");
+        let before = d.clone();
+        let (parent, index, layer) = d.remove(3).unwrap();
+        assert!(d.find(3).is_none());
+        d.insert(parent, index, layer).unwrap();
+        assert_eq!(d, before);
+        assert_eq!(
+            d.insert(Some(1), 0, before.layers[0].clone()),
+            Err(DocError::NotGroup(1))
+        );
+        assert_eq!(
+            d.insert(None, 9, before.layers[0].clone()),
+            Err(DocError::BadIndex)
+        );
+        assert_eq!(d.remove(42).unwrap_err(), DocError::NoLayer(42));
+    }
+
+    #[test]
+    fn serde_round_trip_without_pixels() {
+        let d = doc();
+        let json = serde_json::to_string(&d).unwrap();
+        let back: Document = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.layers.len(), 2);
+        assert_eq!(back.next_id, d.next_id);
+        // Маска повертається з розмірами, але без пікселів.
+        let m = back.find(2).unwrap().mask.as_ref().unwrap();
+        assert_eq!((m.width, m.height, m.data.len()), (4, 3, 0));
+        assert_eq!(back.find(1), d.find(1));
+    }
+
+    #[test]
+    fn minimal_layer_json_uses_defaults() {
+        let l: Layer = serde_json::from_str(
+            r#"{"id":7,"name":"x","kind":{"type":"effect","algo_id":"stucki"}}"#,
+        )
+        .unwrap();
+        assert_eq!(l.opacity, 1.0);
+        assert!(l.visible);
+        let LayerKind::Effect(e) = &l.kind else {
+            panic!()
+        };
+        assert_eq!(e.algo_id, "stucki");
+        assert_eq!(e.palette.name, "1-Bit");
+    }
+}

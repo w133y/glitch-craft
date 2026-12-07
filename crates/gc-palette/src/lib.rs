@@ -3,8 +3,22 @@ pub use builtin::{builtin, find_builtin};
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct Rgb(pub u8, pub u8, pub u8);
+
+impl TryFrom<String> for Rgb {
+    type Error = PaletteError;
+    fn try_from(s: String) -> Result<Self, PaletteError> {
+        Rgb::from_hex(&s).ok_or(PaletteError::Color(s))
+    }
+}
+
+impl From<Rgb> for String {
+    fn from(c: Rgb) -> String {
+        c.to_hex()
+    }
+}
 
 impl Rgb {
     pub fn from_hex(s: &str) -> Option<Rgb> {
@@ -31,7 +45,8 @@ impl Rgb {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "PaletteFile", into = "PaletteFile")]
 pub struct Palette {
     pub name: String,
     pub category: String,
@@ -39,7 +54,7 @@ pub struct Palette {
 }
 
 #[derive(Serialize, Deserialize)]
-struct PaletteFile {
+pub struct PaletteFile {
     name: String,
     #[serde(default)]
     category: String,
@@ -54,6 +69,35 @@ pub enum PaletteError {
     Color(String),
     #[error("palette has no colors")]
     Empty,
+}
+
+impl TryFrom<PaletteFile> for Palette {
+    type Error = PaletteError;
+    fn try_from(f: PaletteFile) -> Result<Self, PaletteError> {
+        let colors = f
+            .colors
+            .iter()
+            .map(|h| Rgb::from_hex(h).ok_or_else(|| PaletteError::Color(h.clone())))
+            .collect::<Result<Vec<_>, _>>()?;
+        if colors.is_empty() {
+            return Err(PaletteError::Empty);
+        }
+        Ok(Self {
+            name: f.name,
+            category: f.category,
+            colors,
+        })
+    }
+}
+
+impl From<Palette> for PaletteFile {
+    fn from(p: Palette) -> Self {
+        Self {
+            name: p.name,
+            category: p.category,
+            colors: p.colors.iter().map(|c| c.to_hex()).collect(),
+        }
+    }
 }
 
 impl Palette {
@@ -76,28 +120,11 @@ impl Palette {
 
     pub fn from_json(s: &str) -> Result<Self, PaletteError> {
         let f: PaletteFile = serde_json::from_str(s)?;
-        let colors = f
-            .colors
-            .iter()
-            .map(|h| Rgb::from_hex(h).ok_or_else(|| PaletteError::Color(h.clone())))
-            .collect::<Result<Vec<_>, _>>()?;
-        if colors.is_empty() {
-            return Err(PaletteError::Empty);
-        }
-        Ok(Self {
-            name: f.name,
-            category: f.category,
-            colors,
-        })
+        Self::try_from(f)
     }
 
     pub fn to_json(&self) -> String {
-        let f = PaletteFile {
-            name: self.name.clone(),
-            category: self.category.clone(),
-            colors: self.colors.iter().map(|c| c.to_hex()).collect(),
-        };
-        serde_json::to_string_pretty(&f).expect("palette serializes")
+        serde_json::to_string_pretty(self).expect("palette serializes")
     }
 
     /// Квадрат «redmean»-відстані (наближення перцептивної відстані), кольори в 0..1.
@@ -180,6 +207,17 @@ mod tests {
         assert_eq!(r.colors[2], Rgb(255, 255, 255));
         assert_eq!(g.reduced(100).colors.len(), 6);
         assert_eq!(g.reduced(1).colors.len(), 2);
+    }
+
+    #[test]
+    fn serde_embeds_palette_as_hex() {
+        let p = bw();
+        let v = serde_json::to_value(&p).unwrap();
+        assert_eq!(v["colors"][1], "#ffffff");
+        let back: Palette = serde_json::from_value(v).unwrap();
+        assert_eq!(back, p);
+        assert!(serde_json::from_str::<Palette>(r#"{"name":"x","colors":[]}"#).is_err());
+        assert!(serde_json::from_str::<Rgb>(r##""#12345""##).is_err());
     }
 
     #[test]
