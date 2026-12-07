@@ -15,7 +15,7 @@ rayon = "1.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-blake3 = "1.8"
+blake3 = { version = "1.8", features = ["rayon"] }
 zip = { version = "9.9", default-features = false, features = ["deflate"] }
 
 [profile.dev]
