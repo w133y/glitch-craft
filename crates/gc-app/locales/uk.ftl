@@ -473,3 +473,7 @@ hist-rename = Перейменувати шар
 hist-place-image = Помістити зображення
 hist-move-image = Перемістити зображення
 msg-layer-locked = Шар заблоковано — зніміть замок (🔒), щоб змінити його.
+hist-rasterize = Растеризувати шар
+hist-merge-down = Об'єднати з нижнім
+hist-flatten = Звести зображення
+layer-flattened = Зведене
