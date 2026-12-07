@@ -1,3 +1,4 @@
+pub mod adjust;
 pub mod basic;
 pub mod blend;
 pub mod diffusion;

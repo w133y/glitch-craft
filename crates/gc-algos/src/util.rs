@@ -226,3 +226,72 @@ pub fn box_blur(l: &[f32], w: u32, h: u32, r: u32) -> Vec<f32> {
     };
     pass(&pass(l, true), false)
 }
+
+/// Радіуси трьох box-фільтрів, що разом наближають гаусс із σ (Kutskir).
+fn gauss_box_radii(sigma: f32) -> [usize; 3] {
+    let n = 3.0;
+    let w_ideal = (12.0 * sigma * sigma / n + 1.0).sqrt();
+    let mut wl = w_ideal.floor() as i64;
+    if wl % 2 == 0 {
+        wl -= 1;
+    }
+    let wu = wl + 2;
+    let wlf = wl as f32;
+    let m = ((12.0 * sigma * sigma - n * wlf * wlf - 4.0 * n * wlf - 3.0 * n) / (-4.0 * wlf - 4.0))
+        .round() as i64;
+    [0, 1, 2].map(|i| (((if i < m { wl } else { wu }) - 1) / 2).max(0) as usize)
+}
+
+/// Ковзне середнє по рядках з «продовженням» країв (однотонне лишається однотонним).
+fn box_rows(buf: &mut [[f32; 3]], w: usize, r: usize) {
+    if r == 0 {
+        return;
+    }
+    buf.par_chunks_mut(w).for_each(|row| {
+        let src = row.to_vec();
+        let at = |i: i64| src[i.clamp(0, w as i64 - 1) as usize];
+        let n = (2 * r + 1) as f32;
+        let mut acc = [0.0f32; 3];
+        for d in -(r as i64)..=r as i64 {
+            let p = at(d);
+            for c in 0..3 {
+                acc[c] += p[c];
+            }
+        }
+        for (x, out) in row.iter_mut().enumerate() {
+            *out = acc.map(|v| v / n);
+            let (add, sub) = (at(x as i64 + r as i64 + 1), at(x as i64 - r as i64));
+            for c in 0..3 {
+                acc[c] += add[c] - sub[c];
+            }
+        }
+    });
+}
+
+fn transpose(buf: &[[f32; 3]], w: usize, h: usize) -> Vec<[f32; 3]> {
+    let mut out = vec![[0.0; 3]; w * h];
+    out.par_chunks_mut(h).enumerate().for_each(|(x, col)| {
+        for (y, v) in col.iter_mut().enumerate() {
+            *v = buf[y * w + x];
+        }
+    });
+    out
+}
+
+/// Гаусове розмиття RGB-буфера (3 проходи box-фільтра), σ у пікселях.
+pub fn gaussian_rgb(buf: &[[f32; 3]], w: u32, h: u32, sigma: f32) -> Vec<[f32; 3]> {
+    let (w, h) = (w as usize, h as usize);
+    if sigma <= 0.0 || w == 0 || h == 0 {
+        return buf.to_vec();
+    }
+    let radii = gauss_box_radii(sigma);
+    let mut b = buf.to_vec();
+    for &r in &radii {
+        box_rows(&mut b, w, r);
+    }
+    let mut t = transpose(&b, w, h);
+    for &r in &radii {
+        box_rows(&mut t, h, r);
+    }
+    transpose(&t, h, w)
+}
