@@ -1,4 +1,5 @@
 pub mod basic;
+pub mod blend;
 pub mod diffusion;
 pub mod effect;
 pub mod glitch;
