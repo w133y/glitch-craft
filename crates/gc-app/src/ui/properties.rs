@@ -31,9 +31,15 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         ui.end_row();
     });
     let mut replace = None;
-    let mut open_post = false;
+    let mut req = Requests::default();
+    let custom: Vec<gc_palette::Palette> = s
+        .palettes
+        .custom
+        .iter()
+        .map(|c| c.palette.clone())
+        .collect();
     match (&mut kind, &layer.kind) {
-        (Some(LayerKind::Effect(e)), _) => replace = effect(ui, t18, e, &mut open_post),
+        (Some(LayerKind::Effect(e)), _) => replace = effect(ui, t18, e, &custom, &mut req),
         (Some(LayerKind::Adjustment(a)), _) => {
             ui.separator();
             widgets::adjustments(ui, "adj-layer", t18, a);
@@ -66,8 +72,19 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     if let Some(algo) = replace {
         s.with_tab(|t| t.replace_algorithm(algo));
     }
-    if open_post {
+    if req.open_post {
         s.focus_panel = Some(super::Panel::PostFx);
+    }
+    if req.edit_palette
+        && let Some(LayerKind::Effect(e)) = s.tab().and_then(|t| t.doc.find(id)).map(|l| &l.kind)
+    {
+        let name = e.palette.name.clone();
+        let Shell {
+            palette_editor,
+            palettes,
+            ..
+        } = s;
+        palette_editor.open_with(palettes, &name);
     }
 }
 
@@ -83,11 +100,19 @@ fn random_seed() -> u64 {
 }
 
 /// Повертає новий алгоритм, якщо його вибрано в списку.
+/// Що попросили властивості ефекту, крім змін самого шару.
+#[derive(Default)]
+struct Requests {
+    open_post: bool,
+    edit_palette: bool,
+}
+
 fn effect(
     ui: &mut egui::Ui,
     t: &I18n,
     e: &mut EffectInstance,
-    open_post: &mut bool,
+    custom: &[gc_palette::Palette],
+    req: &mut Requests,
 ) -> Option<&'static str> {
     let meta = gc_algos::get(&e.algo_id).map(|x| x.meta());
     let mut replace = None;
@@ -100,7 +125,7 @@ fn effect(
         .on_hover_text(t.tr("post-hint"))
         .clicked()
     {
-        *open_post = true;
+        req.open_post = true;
     }
     grid(ui, "props-effect", |ui| {
         ui.label(t.tr("props-algorithm"));
@@ -140,6 +165,21 @@ fn effect(
                     .width(ui.available_width())
                     .height(480.0)
                     .show_ui(ui, |ui| {
+                        if !custom.is_empty() {
+                            ui.label(
+                                RichText::new(t.tr("pal-custom"))
+                                    .color(theme::ACCENT)
+                                    .small(),
+                            );
+                            for p in custom {
+                                if ui
+                                    .selectable_label(p.name == e.palette.name, &p.name)
+                                    .clicked()
+                                {
+                                    e.palette = p.clone();
+                                }
+                            }
+                        }
                         let mut cat = "";
                         for p in gc_palette::builtin() {
                             if p.category != cat {
@@ -154,7 +194,16 @@ fn effect(
                             }
                         }
                     });
-                widgets::swatches(ui, &e.palette.colors);
+                ui.horizontal(|ui| {
+                    if ui
+                        .small_button("✏")
+                        .on_hover_text(t.tr("pal-edit"))
+                        .clicked()
+                    {
+                        req.edit_palette = true;
+                    }
+                    widgets::swatches(ui, &e.palette.colors);
+                });
             });
             ui.end_row();
         }

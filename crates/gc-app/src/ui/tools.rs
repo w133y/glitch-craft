@@ -37,6 +37,16 @@ pub fn canvas(ui: &mut egui::Ui, s: &mut Shell, resp: &egui::Response, pan_mode:
     let pointer = ui.input(|i| i.pointer.hover_pos());
     let primary_down = ui.input(|i| i.pointer.primary_down());
     let tool = s.tool;
+    // Піпетка палітри перехоплює клік будь-яким інструментом.
+    if s.palette_editor.eyedropper && !pan_mode {
+        resp.clone().on_hover_cursor(egui::CursorIcon::Crosshair);
+        if resp.clicked()
+            && let Some(p) = resp.interact_pointer_pos()
+        {
+            s.eyedrop(to_doc(p, r, zoom));
+        }
+        return;
+    }
     if !pan_mode {
         match tool {
             Tool::RectSelect | Tool::EllipseSelect | Tool::Lasso => {

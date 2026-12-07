@@ -4,6 +4,7 @@ mod effects;
 mod export;
 mod history;
 mod layers;
+mod palettes;
 mod postfx;
 mod presets;
 mod properties;
@@ -157,4 +158,5 @@ pub fn show(ui: &mut egui::Ui, shell: &mut Shell, dock: &mut DockState<Panel>) {
         .show(ui, |ui| chrome::documents(ui, shell));
     chrome::about(ui.ctx(), shell);
     export::window(ui.ctx(), shell);
+    palettes::window(ui.ctx(), shell);
 }
