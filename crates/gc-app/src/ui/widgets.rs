@@ -1,0 +1,220 @@
+//! Спільні елементи панелей: ключі перекладів, рядки «назва — контрол».
+use crate::i18n::I18n;
+use eframe::egui;
+use gc_algos::Category;
+use gc_core::{Adjustments, BlendMode};
+use gc_palette::Rgb;
+
+pub const CATEGORIES: [Category; 8] = [
+    Category::Basic,
+    Category::ErrorDiffusion,
+    Category::Ordered,
+    Category::Patterned,
+    Category::Halftone,
+    Category::Polygon,
+    Category::Glitch,
+    Category::Special,
+];
+
+pub fn category_key(c: Category) -> &'static str {
+    match c {
+        Category::Basic => "cat-basic",
+        Category::ErrorDiffusion => "cat-error-diffusion",
+        Category::Ordered => "cat-ordered",
+        Category::Patterned => "cat-patterned",
+        Category::Polygon => "cat-polygon",
+        Category::Glitch => "cat-glitch",
+        Category::Special => "cat-special",
+        Category::Halftone => "cat-halftone",
+    }
+}
+
+/// "ColorDodge" → "blend-color-dodge".
+pub fn blend_key(b: BlendMode) -> String {
+    let mut s = String::from("blend");
+    for ch in format!("{b:?}").chars() {
+        if ch.is_uppercase() {
+            s.push('-');
+        }
+        s.push(ch.to_ascii_lowercase());
+    }
+    s
+}
+
+pub fn blend_combo(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    t: &I18n,
+    v: &mut BlendMode,
+) {
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(t.tr(&blend_key(*v)))
+        .width(ui.available_width())
+        .show_ui(ui, |ui| {
+            for (i, b) in BlendMode::ALL.into_iter().enumerate() {
+                // Групи: звичайний · змішування · різниця · компонентні.
+                if matches!(i, 1 | 10 | 12) {
+                    ui.separator();
+                }
+                ui.selectable_value(v, b, t.tr(&blend_key(b)));
+            }
+        });
+}
+
+/// Сітка «назва — контрол» з повзунками на всю ширину.
+pub fn grid(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    add: impl FnOnce(&mut egui::Ui),
+) {
+    egui::Grid::new(id)
+        .num_columns(2)
+        .spacing([8.0, 4.0])
+        .min_col_width(70.0)
+        .show(ui, add);
+}
+
+fn slider_width(ui: &mut egui::Ui) {
+    ui.spacing_mut().slider_width = (ui.available_width() - 64.0).max(60.0);
+}
+
+pub fn slider(
+    ui: &mut egui::Ui,
+    label: &str,
+    v: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    step: f64,
+) {
+    ui.label(label);
+    slider_width(ui);
+    ui.add(egui::Slider::new(v, range).step_by(step));
+    ui.end_row();
+}
+
+pub fn slider_f64(
+    ui: &mut egui::Ui,
+    label: &str,
+    v: &mut f64,
+    range: std::ops::RangeInclusive<f64>,
+    step: f64,
+    suffix: &str,
+) {
+    ui.label(label);
+    slider_width(ui);
+    let mut s = egui::Slider::new(v, range).suffix(suffix);
+    if step > 0.0 {
+        s = s.step_by(step);
+    }
+    ui.add(s);
+    ui.end_row();
+}
+
+pub fn check(ui: &mut egui::Ui, label: &str, v: &mut bool) {
+    ui.label("");
+    ui.checkbox(v, label);
+    ui.end_row();
+}
+
+pub fn color(ui: &mut egui::Ui, label: &str, c: &mut Rgb) {
+    ui.label(label);
+    let mut a = [c.0, c.1, c.2];
+    if ui.color_edit_button_srgb(&mut a).changed() {
+        *c = Rgb(a[0], a[1], a[2]);
+    }
+    ui.end_row();
+}
+
+/// Контроли корекцій (шар корекції, Pre-adjust, Post-adjust).
+pub fn adjustments(ui: &mut egui::Ui, id: &str, t: &I18n, a: &mut Adjustments) {
+    grid(ui, id, |ui| {
+        check(ui, &t.tr("adj-enabled"), &mut a.enabled);
+    });
+    ui.add_enabled_ui(a.enabled, |ui| {
+        grid(ui, (id, "values"), |ui| {
+            slider(
+                ui,
+                &t.tr("adj-brightness"),
+                &mut a.brightness,
+                0.0..=200.0,
+                1.0,
+            );
+            slider(ui, &t.tr("adj-contrast"), &mut a.contrast, 0.0..=200.0, 1.0);
+            slider(
+                ui,
+                &t.tr("adj-saturation"),
+                &mut a.saturation,
+                0.0..=200.0,
+                1.0,
+            );
+            slider(ui, &t.tr("adj-hue"), &mut a.hue, 0.0..=360.0, 1.0);
+            slider(ui, &t.tr("adj-gamma"), &mut a.gamma, 10.0..=300.0, 1.0);
+            slider(ui, &t.tr("adj-shadows"), &mut a.shadows, 0.0..=100.0, 1.0);
+            slider(ui, &t.tr("adj-midtones"), &mut a.midtones, 0.0..=100.0, 1.0);
+            slider(
+                ui,
+                &t.tr("adj-highlights"),
+                &mut a.highlights,
+                0.0..=100.0,
+                1.0,
+            );
+            slider(ui, &t.tr("adj-blur"), &mut a.blur, 0.0..=200.0, 1.0);
+            slider(ui, &t.tr("adj-sharpen"), &mut a.sharpen, 0.0..=100.0, 1.0);
+            slider(ui, &t.tr("adj-denoise"), &mut a.denoise, 0.0..=100.0, 1.0);
+            check(ui, &t.tr("adj-invert"), &mut a.invert);
+            check(ui, &t.tr("adj-grayscale"), &mut a.grayscale);
+            check(ui, &t.tr("adj-threshold"), &mut a.threshold);
+            if a.threshold {
+                slider(
+                    ui,
+                    &t.tr("adj-threshold-level"),
+                    &mut a.threshold_level,
+                    0.0..=100.0,
+                    1.0,
+                );
+                slider(
+                    ui,
+                    &t.tr("adj-threshold-smoothing"),
+                    &mut a.threshold_smoothing,
+                    0.0..=100.0,
+                    1.0,
+                );
+            }
+        });
+    });
+}
+
+/// Смужка кольорів палітри.
+pub fn swatches(ui: &mut egui::Ui, colors: &[Rgb]) {
+    let w = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 12.0), egui::Sense::hover());
+    if colors.is_empty() {
+        return;
+    }
+    let cw = w / colors.len() as f32;
+    for (i, c) in colors.iter().enumerate() {
+        let r = egui::Rect::from_min_size(
+            rect.min + egui::vec2(i as f32 * cw, 0.0),
+            egui::vec2(cw.max(1.0), rect.height()),
+        );
+        ui.painter()
+            .rect_filled(r, 0.0, egui::Color32::from_rgb(c.0, c.1, c.2));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blend_keys_exist_in_locales() {
+        let t = I18n::new(crate::i18n::Lang::En);
+        for b in BlendMode::ALL {
+            let k = blend_key(b);
+            assert_ne!(t.tr(&k), k, "missing {k}");
+        }
+        for c in CATEGORIES {
+            assert_ne!(t.tr(category_key(c)), category_key(c));
+        }
+        assert_eq!(blend_key(BlendMode::ColorDodge), "blend-color-dodge");
+    }
+}

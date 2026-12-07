@@ -5,6 +5,7 @@ use gc_core::{
     Adjustments, Document, EffectInstance, Layer, LayerId, LayerKind, doc::reassign_ids, project,
 };
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub const HISTORY_LIMIT: usize = 100;
 
@@ -26,6 +27,8 @@ impl EditSession {
 }
 
 pub struct DocTab {
+    /// Унікальний у межах процесу ідентифікатор вкладки.
+    pub uid: u64,
     pub doc: Document,
     pub history: History,
     /// Файл проєкту `.gcraft`, якщо збережено/відкрито.
@@ -41,7 +44,9 @@ pub struct DocTab {
 
 impl DocTab {
     pub fn new(doc: Document, title: &str) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
         Self {
+            uid: NEXT.fetch_add(1, Ordering::Relaxed),
             doc,
             history: History::new(HISTORY_LIMIT),
             path: None,
@@ -103,15 +108,14 @@ impl DocTab {
         }
     }
 
-    /// Викликається, коли UI змінив шар `before.id` наживо: запам'ятати стан до першої зміни.
-    pub fn touch(&mut self, before: Layer) {
-        if let Some(s) = &self.edit.snapshot
-            && s.id != before.id
-        {
+    /// Викликати перед живою зміною шару `id` з UI: перший виклик серії запам'ятовує стан
+    /// шару до змін (один знімок на серію, без клонування на кожному кадрі).
+    pub fn begin_edit(&mut self, id: LayerId) {
+        if self.edit.snapshot.as_ref().is_some_and(|s| s.id != id) {
             self.commit_edit();
         }
         if self.edit.snapshot.is_none() {
-            self.edit.snapshot = Some(before);
+            self.edit.snapshot = self.doc.find(id).cloned();
         }
         self.changed();
     }
@@ -358,9 +362,8 @@ mod tests {
         let id = t.add_effect("atkinson");
         let steps = t.history.position();
         for i in 0..10 {
-            let before = t.doc.find(id).unwrap().clone();
+            t.begin_edit(id);
             t.doc.find_mut(id).unwrap().opacity = i as f32 / 10.0;
-            t.touch(before);
         }
         assert!(t.edit.is_open());
         t.commit_edit();
@@ -369,8 +372,7 @@ mod tests {
         t.undo();
         assert_eq!(t.doc.find(id).unwrap().opacity, 1.0);
         // Зміна, повернута до вихідного стану, не створює кроку.
-        let before = t.doc.find(id).unwrap().clone();
-        t.touch(before);
+        t.begin_edit(id);
         t.commit_edit();
         assert_eq!(t.history.position(), steps);
     }
