@@ -1,0 +1,24 @@
+[package]
+name = "gc-app"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "glitch-craft"
+path = "src/main.rs"
+
+[dependencies]
+gc-core.workspace = true
+gc-palette.workspace = true
+gc-algos.workspace = true
+gc-gpu.workspace = true
+image.workspace = true
+eframe.workspace = true
+egui_dock.workspace = true
+fluent-bundle.workspace = true
+unic-langid.workspace = true
+rfd.workspace = true
+wgpu.workspace = true
+
+[dev-dependencies]
+egui_kittest.workspace = true
