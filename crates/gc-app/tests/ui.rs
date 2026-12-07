@@ -439,6 +439,9 @@ fn slider_release_shows_final_value() {
         let t = a.shell.tab().unwrap();
         (t.generation, a.shell.renders[&t.uid].shown_generation)
     };
+    // Зменшене прев'ю мало б інший візерунок дизерингу — показується лише повна роздільність.
+    let preview_of = |a: &GlitchApp| a.shell.renders[&a.shell.tab().unwrap().uid].preview;
+    let mut previews = false;
     let mut shown = Vec::new();
     for i in 0..40 {
         h.state_mut().shell.with_tab(|t| {
@@ -449,6 +452,7 @@ fn slider_release_shows_final_value() {
         });
         h.run_steps(1);
         shown.push(gen_of(h.state()).1);
+        previews |= preview_of(h.state());
         std::thread::sleep(Duration::from_millis(15));
     }
     h.event(egui::Event::PointerButton {
@@ -464,6 +468,7 @@ fn slider_release_shows_final_value() {
         h.run_steps(1);
         let (g, s) = gen_of(h.state());
         assert_eq!(g, final_gen);
+        previews |= preview_of(h.state());
         if *after.last().unwrap() != s {
             after.push(s);
         }
@@ -473,6 +478,7 @@ fn slider_release_shows_final_value() {
         std::thread::sleep(Duration::from_millis(5));
     }
     eprintln!("during drag: {shown:?}\nafter release: {after:?} final {final_gen}");
+    assert!(!previews, "a reduced preview was shown");
     let all: Vec<u64> = shown.iter().chain(&after).copied().collect();
     assert!(all.windows(2).all(|w| w[0] <= w[1]), "went back: {all:?}");
     // Перша зміна після відпускання — одразу фінальне значення (або воно вже було показане).
