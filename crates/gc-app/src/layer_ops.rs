@@ -1,0 +1,590 @@
+//! Дії панелі шарів над `DocTab`: мультивибір, перенесення, групування, блокування, соло,
+//! шари-зображення. Кожна дія — один крок історії; заблоковані шари пропускаються з поясненням.
+use crate::state::DocTab;
+use gc_core::history::{AddLayer, Batch, Command, Flag, RemoveLayer, ReplaceLayer, SetFlag};
+use gc_core::{Image, ImageLayer, Layer, LayerId, LayerKind, doc::reassign_ids};
+use std::collections::{BTreeSet, HashMap};
+
+/// Ключ перекладу пояснення, коли дію пропущено через блокування.
+pub const LOCKED_NOTICE: &str = "msg-layer-locked";
+
+type Loc = (Option<LayerId>, usize);
+
+impl DocTab {
+    pub fn is_selected(&self, id: LayerId) -> bool {
+        self.selected == Some(id) || self.extra.contains(&id)
+    }
+
+    /// Звичайний клік: лише цей шар.
+    pub fn select_only(&mut self, id: LayerId) {
+        self.commit_edit();
+        self.selected = Some(id);
+        self.extra.clear();
+    }
+
+    /// Ctrl+клік: додати / прибрати шар із вибраних.
+    pub fn toggle_selected(&mut self, id: LayerId) {
+        self.commit_edit();
+        if self.selected == Some(id) {
+            self.selected = self.extra.pop_last();
+        } else if !self.extra.remove(&id) {
+            if let Some(old) = self.selected {
+                self.extra.insert(old);
+            }
+            self.selected = Some(id);
+        }
+    }
+
+    /// Shift+клік: діапазон від основного вибраного до `id` у порядку рядків панелі.
+    pub fn select_range(&mut self, rows: &[LayerId], id: LayerId) {
+        let from = self
+            .selected
+            .and_then(|s| rows.iter().position(|&r| r == s));
+        let Some((a, b)) = from.zip(rows.iter().position(|&r| r == id)) else {
+            return self.select_only(id);
+        };
+        self.commit_edit();
+        self.extra = rows[a.min(b)..=a.max(b)].iter().copied().collect();
+        self.selected = Some(id);
+        self.extra.remove(&id);
+    }
+
+    /// Батьківські групи шару від найближчої до кореня.
+    pub fn ancestors(&self, id: LayerId) -> Vec<LayerId> {
+        let mut out = Vec::new();
+        let mut cur = id;
+        while let Some((Some(p), _)) = self.doc.locate(cur) {
+            out.push(p);
+            cur = p;
+        }
+        out
+    }
+
+    /// Шар або одна з його груп заблоковані.
+    pub fn is_locked(&self, id: LayerId) -> bool {
+        std::iter::once(id)
+            .chain(self.ancestors(id))
+            .any(|i| self.doc.find(i).is_some_and(|l| l.locked))
+    }
+
+    /// `true` (і пояснення в рядок стану), якщо шар не можна змінювати.
+    pub(crate) fn check_locked(&mut self, id: LayerId) -> bool {
+        let locked = self.is_locked(id);
+        if locked {
+            self.notice = Some(LOCKED_NOTICE);
+        }
+        locked
+    }
+
+    /// Вибрані шари без тих, що лежать у вибраних групах, у порядку документа (знизу вгору).
+    pub fn targets(&self) -> Vec<LayerId> {
+        fn go(ls: &[Layer], t: &DocTab, covered: bool, out: &mut Vec<LayerId>) {
+            for l in ls {
+                let sel = t.is_selected(l.id);
+                if sel && !covered {
+                    out.push(l.id);
+                }
+                if let Some(ch) = l.children() {
+                    go(ch, t, covered || sel, out);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        go(&self.doc.layers, self, false, &mut out);
+        out
+    }
+
+    /// Незаблоковані з `ids` (з поясненням, якщо щось відкинуто).
+    fn unlocked(&mut self, ids: Vec<LayerId>) -> Vec<LayerId> {
+        let n = ids.len();
+        let ids: Vec<_> = ids.into_iter().filter(|&id| !self.is_locked(id)).collect();
+        if ids.len() < n {
+            self.notice = Some(LOCKED_NOTICE);
+        }
+        ids
+    }
+
+    /// Упорядкувати за документом, прибрати відсутні й вкладені в інші з набору.
+    fn normalize(&self, ids: &[LayerId]) -> Vec<LayerId> {
+        let set: BTreeSet<_> = ids.iter().copied().collect();
+        let mut order = HashMap::new();
+        let mut n = 0;
+        self.doc.walk(&mut |l| {
+            order.insert(l.id, n);
+            n += 1;
+        });
+        let mut out: Vec<_> = set
+            .iter()
+            .copied()
+            .filter(|id| order.contains_key(id))
+            .filter(|&id| !self.ancestors(id).iter().any(|a| set.contains(a)))
+            .collect();
+        out.sort_by_key(|id| order[id]);
+        out
+    }
+
+    fn locs(&self, ids: &[LayerId]) -> Vec<Loc> {
+        ids.iter()
+            .map(|&id| self.doc.locate(id).expect("normalized"))
+            .collect()
+    }
+
+    fn siblings_len(&self, parent: Option<LayerId>) -> Option<usize> {
+        match parent {
+            None => Some(self.doc.layers.len()),
+            Some(p) => self.doc.find(p)?.children().map(Vec::len),
+        }
+    }
+
+    /// Перенести шари блоком у `parent` перед позицією `slot` (індекс у поточному списку
+    /// сусідів, до вилучення шарів, що переносяться). Порядок шарів зберігається.
+    pub fn move_layers(&mut self, ids: &[LayerId], parent: Option<LayerId>, slot: usize) -> bool {
+        let ids = self.normalize(ids);
+        let ids = self.unlocked(ids);
+        let Some(len) = self.siblings_len(parent) else {
+            return false;
+        };
+        if ids.is_empty() || slot > len {
+            return false;
+        }
+        if let Some(p) = parent {
+            // Не всередину самого себе; не в заблоковану групу.
+            if ids.contains(&p) || self.ancestors(p).iter().any(|a| ids.contains(a)) {
+                return false;
+            }
+            if self.check_locked(p) {
+                return false;
+            }
+        }
+        let locs = self.locs(&ids);
+        let base = slot
+            - locs
+                .iter()
+                .filter(|(p, i)| *p == parent && *i < slot)
+                .count();
+        if locs
+            .iter()
+            .enumerate()
+            .all(|(k, l)| *l == (parent, base + k))
+        {
+            return false;
+        }
+        let mut cmds: Vec<Box<dyn Command>> = Vec::new();
+        for &id in &ids {
+            cmds.push(Box::new(RemoveLayer::new(id)));
+        }
+        for (k, &id) in ids.iter().enumerate() {
+            let layer = self.doc.find(id).expect("normalized").clone();
+            cmds.push(Box::new(AddLayer::new(parent, base + k, layer)));
+        }
+        self.push(Box::new(Batch {
+            label: "Move layer".into(),
+            cmds,
+        }))
+    }
+
+    /// Видалити вибрані (крім заблокованих); вибір переходить на сусіда нижче.
+    pub fn delete_targets(&mut self) {
+        let targets = self.targets();
+        let ids = self.unlocked(targets);
+        let Some(&(parent, index)) = self.locs(&ids).first() else {
+            return;
+        };
+        let cmds = ids
+            .iter()
+            .map(|&id| Box::new(RemoveLayer::new(id)) as Box<dyn Command>)
+            .collect();
+        if self.push(Box::new(Batch {
+            label: "Delete layer".into(),
+            cmds,
+        })) {
+            let sib = match parent {
+                None => Some(&self.doc.layers),
+                Some(p) => self.doc.find(p).and_then(|l| l.children()),
+            };
+            self.selected = sib
+                .and_then(|s| s.get(index.saturating_sub(1)).or(s.first()))
+                .map(|l| l.id)
+                .or(parent);
+            self.extra.clear();
+        }
+    }
+
+    /// Загорнути вибрані в нову групу на місці верхнього з них.
+    pub fn group_targets(&mut self, name: &str) {
+        let targets = self.targets();
+        let ids = self.unlocked(targets);
+        let locs = self.locs(&ids);
+        let Some(&(parent, top)) = locs.last() else {
+            return;
+        };
+        let index = top
+            - locs
+                .iter()
+                .filter(|(p, i)| *p == parent && *i < top)
+                .count();
+        let children = ids
+            .iter()
+            .map(|&id| self.doc.find(id).expect("located").clone())
+            .collect();
+        let gid = self.doc.alloc_id();
+        let group = Layer::new(gid, name, LayerKind::Group { children });
+        let mut cmds: Vec<Box<dyn Command>> = ids
+            .iter()
+            .map(|&id| Box::new(RemoveLayer::new(id)) as Box<dyn Command>)
+            .collect();
+        cmds.push(Box::new(AddLayer::new(parent, index, group)));
+        if self.push(Box::new(Batch {
+            label: "Group".into(),
+            cmds,
+        })) {
+            self.selected = Some(gid);
+            self.extra.clear();
+        }
+    }
+
+    /// Розгрупувати вибрані групи: дочірні шари стають на місце групи.
+    pub fn ungroup(&mut self) {
+        let targets = self.targets();
+        let groups: Vec<_> = self
+            .unlocked(targets)
+            .into_iter()
+            .filter(|&id| self.doc.find(id).is_some_and(|l| l.children().is_some()))
+            .collect();
+        let locs = self.locs(&groups);
+        let mut cmds: Vec<Box<dyn Command>> = Vec::new();
+        let mut freed = Vec::new();
+        // Згори вниз: розгортання вищої групи не зсуває індекси нижчих.
+        for (&gid, &(parent, index)) in groups.iter().zip(&locs).rev() {
+            let children = self
+                .doc
+                .find(gid)
+                .and_then(|l| l.children())
+                .expect("group");
+            cmds.push(Box::new(RemoveLayer::new(gid)));
+            for (k, c) in children.iter().enumerate() {
+                freed.push(c.id);
+                cmds.push(Box::new(AddLayer::new(parent, index + k, c.clone())));
+            }
+        }
+        if cmds.is_empty() {
+            return;
+        }
+        if self.push(Box::new(Batch {
+            label: "Ungroup".into(),
+            cmds,
+        })) {
+            self.selected = freed.pop();
+            self.extra = freed.into_iter().collect();
+        }
+    }
+
+    /// Дублювати вибрані: копія — над оригіналом, з новими id; вибір переходить на копії.
+    pub fn duplicate_targets(&mut self, copy_suffix: &str) {
+        let ids = self.targets();
+        let locs = self.locs(&ids);
+        let mut cmds: Vec<Box<dyn Command>> = Vec::new();
+        let mut copies = Vec::new();
+        // Згори вниз: вставка над вищим шаром не зсуває індекси нижчих.
+        for (&id, &(parent, index)) in ids.iter().zip(&locs).rev() {
+            let mut copy = self.doc.find(id).expect("located").clone();
+            copy.name = format!("{} {copy_suffix}", copy.name);
+            let mut next = self.doc.next_id;
+            reassign_ids(std::slice::from_mut(&mut copy), &mut || {
+                next += 1;
+                next - 1
+            });
+            self.doc.next_id = next;
+            copies.push(copy.id);
+            cmds.push(Box::new(AddLayer::new(parent, index + 1, copy)));
+        }
+        if cmds.is_empty() {
+            return;
+        }
+        if self.push(Box::new(Batch {
+            label: "Duplicate".into(),
+            cmds,
+        })) {
+            self.selected = copies.first().copied();
+            self.extra = copies.into_iter().skip(1).collect();
+        }
+    }
+
+    /// Перейменувати шар (порожня або та сама назва — без змін).
+    pub fn rename(&mut self, id: LayerId, name: &str) -> bool {
+        let name = name.trim();
+        let Some(mut layer) = self.doc.find(id).cloned() else {
+            return false;
+        };
+        if name.is_empty() || layer.name == name {
+            return false;
+        }
+        layer.name = name.into();
+        self.push(Box::new(ReplaceLayer::new(layer, "Rename")))
+    }
+
+    fn set_flag(&mut self, flag: Flag, items: Vec<(LayerId, bool)>) -> bool {
+        let items: Vec<_> = items
+            .into_iter()
+            .filter(|&(id, v)| {
+                self.doc.find(id).is_some_and(|l| match flag {
+                    Flag::Visible => l.visible != v,
+                    Flag::Locked => l.locked != v,
+                })
+            })
+            .collect();
+        !items.is_empty() && self.push(Box::new(SetFlag { flag, items }))
+    }
+
+    /// Заблокувати вибрані (або розблокувати, якщо всі вже заблоковані).
+    pub fn toggle_lock(&mut self) -> bool {
+        let ids = self.targets();
+        let lock = ids
+            .iter()
+            .any(|&id| self.doc.find(id).is_some_and(|l| !l.locked));
+        self.set_flag(Flag::Locked, ids.into_iter().map(|id| (id, lock)).collect())
+    }
+
+    pub fn set_visible(&mut self, id: LayerId, visible: bool) -> bool {
+        self.set_flag(Flag::Visible, vec![(id, visible)])
+    }
+
+    /// Alt+клік по оку: показати лише цей шар (сховати сусідів на кожному рівні вкладеності);
+    /// повторно — показати їх знову.
+    pub fn solo(&mut self, id: LayerId) -> bool {
+        let mut chain = vec![id];
+        chain.extend(self.ancestors(id));
+        let mut others = Vec::new();
+        for &c in &chain {
+            let Some((parent, _)) = self.doc.locate(c) else {
+                return false;
+            };
+            let sib = match parent {
+                None => &self.doc.layers,
+                Some(p) => self.doc.find(p).and_then(|l| l.children()).expect("group"),
+            };
+            others.extend(sib.iter().filter(|l| l.id != c).map(|l| (l.id, l.visible)));
+        }
+        let soloed = others.iter().all(|&(_, v)| !v)
+            && chain
+                .iter()
+                .all(|&c| self.doc.find(c).is_some_and(|l| l.visible));
+        let mut items: Vec<_> = others.into_iter().map(|(o, _)| (o, soloed)).collect();
+        items.extend(chain.into_iter().map(|c| (c, true)));
+        self.set_flag(Flag::Visible, items)
+    }
+
+    /// Новий шар-зображення над вибраним, по центру документа.
+    pub fn place_image(&mut self, image: Image, name: &str) -> LayerId {
+        let x = (self.doc.width as i32 - image.width() as i32) / 2;
+        let y = (self.doc.height as i32 - image.height() as i32) / 2;
+        let id = self.doc.alloc_id();
+        let (parent, index) = self.insert_point();
+        let layer = Layer::new(id, name, LayerKind::Image(ImageLayer { image, x, y }));
+        if self.push(Box::new(Batch {
+            label: "Place image".into(),
+            cmds: vec![Box::new(AddLayer::new(parent, index, layer))],
+        })) {
+            self.selected = Some(id);
+            self.extra.clear();
+        }
+        id
+    }
+
+    /// Зсунути вибраний шар-зображення (серія зсувів — один крок історії).
+    pub fn nudge(&mut self, dx: i32, dy: i32) -> bool {
+        let Some(id) = self.selected else {
+            return false;
+        };
+        if !matches!(
+            self.doc.find(id).map(|l| &l.kind),
+            Some(LayerKind::Image(_))
+        ) || self.check_locked(id)
+        {
+            return false;
+        }
+        self.begin_edit_as(id, "Move image");
+        if let Some(LayerKind::Image(im)) = self.doc.find_mut(id).map(|l| &mut l.kind) {
+            im.x += dx;
+            im.y += dy;
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gc_core::Document;
+
+    fn tab() -> DocTab {
+        DocTab::new(Document::new(Image::new(8, 8)), "t")
+    }
+
+    fn ids(ls: &[Layer]) -> Vec<LayerId> {
+        ls.iter().map(|l| l.id).collect()
+    }
+
+    /// Чотири шари на корені: [a, b, c, d] (знизу вгору).
+    fn four() -> (DocTab, [LayerId; 4]) {
+        let mut t = tab();
+        let a = t.add_effect("atkinson");
+        let b = t.add_effect("atkinson");
+        let c = t.add_effect("atkinson");
+        let d = t.add_effect("atkinson");
+        (t, [a, b, c, d])
+    }
+
+    /// Один крок історії, і undo повертає документ.
+    fn one_step(t: &mut DocTab, f: impl FnOnce(&mut DocTab)) {
+        let before = t.doc.layers.clone();
+        let pos = t.history.position();
+        f(t);
+        assert_eq!(t.history.position(), pos + 1, "{:?}", t.history.labels());
+        let after = t.doc.layers.clone();
+        let sel = (t.selected, t.extra.clone());
+        t.undo();
+        assert_eq!(t.doc.layers, before);
+        t.redo();
+        assert_eq!(t.doc.layers, after);
+        (t.selected, t.extra) = sel;
+    }
+
+    #[test]
+    fn selection_click_ctrl_shift_and_targets() {
+        let (mut t, [a, b, c, d]) = four();
+        t.select_only(a);
+        t.toggle_selected(c);
+        assert_eq!((t.selected, t.targets()), (Some(c), vec![a, c]));
+        t.toggle_selected(c);
+        assert_eq!(t.targets(), vec![a]);
+        // Порядок рядків панелі — згори вниз.
+        t.select_range(&[d, c, b, a], c);
+        assert_eq!(t.targets(), vec![a, b, c]);
+        t.select_only(d);
+        assert_eq!(t.targets(), vec![d]);
+        // Шар у вибраній групі не дублюється в цілях.
+        t.select_only(b);
+        t.group_targets("G");
+        let g = t.selected.unwrap();
+        t.toggle_selected(b);
+        assert_eq!(t.targets(), vec![g]);
+    }
+
+    #[test]
+    fn move_block_keeps_order_and_rejects_self_nesting() {
+        let (mut t, [a, b, c, d]) = four();
+        one_step(&mut t, |t| assert!(t.move_layers(&[c, a], None, 4)));
+        assert_eq!(ids(&t.doc.layers), [b, d, a, c]);
+        // Те саме місце — нічого не робить.
+        assert!(!t.move_layers(&[a, c], None, 4));
+        assert!(!t.move_layers(&[a], None, 2));
+        assert!(t.move_layers(&[a], None, 0));
+        assert_eq!(ids(&t.doc.layers), [a, b, d, c]);
+        // В групу й назад; група не переноситься всередину себе.
+        t.select_only(d);
+        t.group_targets("G");
+        let g = t.selected.unwrap();
+        one_step(&mut t, |t| assert!(t.move_layers(&[a, c], Some(g), 1)));
+        assert_eq!(ids(t.doc.find(g).unwrap().children().unwrap()), [d, a, c]);
+        assert_eq!(ids(&t.doc.layers), [b, g]);
+        assert!(!t.move_layers(&[g], Some(g), 0));
+        assert!(!t.move_layers(&[b], None, 9));
+    }
+
+    #[test]
+    fn delete_group_ungroup_duplicate_multi() {
+        let (mut t, [a, b, c, d]) = four();
+        t.select_only(b);
+        t.toggle_selected(d);
+        one_step(&mut t, |t| t.group_targets("G"));
+        let g = t.selected.unwrap();
+        // Група стає на місце верхнього; дочірні — у порядку документа.
+        assert_eq!(ids(&t.doc.layers), [a, c, g]);
+        assert_eq!(ids(t.doc.find(g).unwrap().children().unwrap()), [b, d]);
+        one_step(&mut t, |t| t.ungroup());
+        assert_eq!(ids(&t.doc.layers), [a, c, b, d]);
+        assert_eq!(t.targets(), vec![b, d]);
+        one_step(&mut t, |t| t.duplicate_targets("copy"));
+        assert_eq!(t.doc.layers.len(), 6);
+        assert_eq!(t.doc.layers[3].name, "Atkinson copy");
+        assert_eq!(t.targets(), vec![t.doc.layers[3].id, t.doc.layers[5].id]);
+        one_step(&mut t, |t| t.delete_targets());
+        assert_eq!(ids(&t.doc.layers), [a, c, b, d]);
+        assert_eq!(t.selected, Some(b));
+    }
+
+    #[test]
+    fn locked_layers_are_skipped_with_notice() {
+        let (mut t, [a, b, c, _]) = four();
+        t.select_only(b);
+        one_step(&mut t, |t| assert!(t.toggle_lock()));
+        assert!(t.doc.find(b).unwrap().locked);
+        t.toggle_selected(c);
+        t.delete_targets();
+        assert!(t.doc.find(b).is_some() && t.doc.find(c).is_none());
+        assert_eq!(t.notice.take(), Some(LOCKED_NOTICE));
+        assert!(!t.move_layers(&[b], None, 0));
+        t.select_only(b);
+        t.remove_mask();
+        t.move_selected(false);
+        assert_eq!(ids(&t.doc.layers)[..2], [a, b]);
+        // Видимість і перейменування заблокованого — дозволені.
+        assert!(t.set_visible(b, false));
+        one_step(&mut t, |t| assert!(t.rename(b, " New ")));
+        assert_eq!(t.doc.find(b).unwrap().name, "New");
+        assert!(!t.rename(b, "New") && !t.rename(b, "  "));
+        // Шар у заблокованій групі теж заблокований.
+        t.select_only(a);
+        t.group_targets("G");
+        let g = t.selected.unwrap();
+        t.toggle_lock();
+        assert!(t.is_locked(a));
+        t.select_only(a);
+        t.delete_targets();
+        assert!(t.doc.find(a).is_some());
+        t.select_only(g);
+        assert!(t.toggle_lock());
+        assert!(!t.is_locked(a));
+    }
+
+    #[test]
+    fn solo_hides_siblings_and_restores() {
+        let (mut t, [a, b, c, d]) = four();
+        t.select_only(c);
+        t.toggle_selected(d);
+        t.group_targets("G");
+        let g = t.selected.unwrap();
+        t.set_visible(a, false);
+        one_step(&mut t, |t| assert!(t.solo(c)));
+        let vis = |t: &DocTab, id| t.doc.find(id).unwrap().visible;
+        assert!(vis(&t, c) && vis(&t, g));
+        assert!(!vis(&t, a) && !vis(&t, b) && !vis(&t, d));
+        assert!(t.solo(c));
+        assert!(vis(&t, a) && vis(&t, b) && vis(&t, d));
+    }
+
+    #[test]
+    fn place_and_nudge_image() {
+        let mut t = DocTab::new(Document::new(Image::new(100, 60)), "t");
+        let fx = t.add_effect("atkinson");
+        t.select_only(fx);
+        let id = t.place_image(Image::new(20, 10), "pic");
+        assert_eq!(ids(&t.doc.layers), [fx, id]);
+        let pos = |t: &DocTab| match &t.doc.find(id).unwrap().kind {
+            LayerKind::Image(im) => (im.x, im.y),
+            _ => panic!(),
+        };
+        assert_eq!(pos(&t), (40, 25));
+        let steps = t.history.position();
+        assert!(t.nudge(1, 0) && t.nudge(10, -1));
+        t.commit_edit();
+        assert_eq!(pos(&t), (51, 24));
+        assert_eq!(t.history.position(), steps + 1);
+        assert_eq!(t.history.labels().last().unwrap(), "Move image");
+        t.undo();
+        assert_eq!(pos(&t), (40, 25));
+        t.select_only(fx);
+        assert!(!t.nudge(1, 1));
+    }
+}

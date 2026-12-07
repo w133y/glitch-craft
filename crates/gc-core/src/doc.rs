@@ -132,6 +132,9 @@ pub struct Layer {
     pub visible: bool,
     #[serde(default)]
     pub mask: Option<Mask>,
+    /// Заблокований шар не змінюється, не переміщується й не видаляється (видимість — можна).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
 }
 
 fn one() -> f32 {
@@ -151,6 +154,7 @@ impl Layer {
             opacity: 1.0,
             visible: true,
             mask: None,
+            locked: false,
         }
     }
 
@@ -423,6 +427,13 @@ mod tests {
         .unwrap();
         assert_eq!(l.opacity, 1.0);
         assert!(l.visible);
+        assert!(!l.locked);
+        // Незаблокований шар не пише поле; заблокований — пише й читає назад.
+        assert!(!serde_json::to_string(&l).unwrap().contains("locked"));
+        let mut lk = l.clone();
+        lk.locked = true;
+        let back: Layer = serde_json::from_str(&serde_json::to_string(&lk).unwrap()).unwrap();
+        assert!(back.locked);
         let LayerKind::Effect(e) = &l.kind else {
             panic!()
         };

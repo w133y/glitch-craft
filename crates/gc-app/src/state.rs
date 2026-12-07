@@ -2,12 +2,11 @@
 use crate::canvas::View;
 use crate::mask_paint::{Brush, Stroke};
 use crate::selection::Selection;
-use gc_core::history::{
-    AddLayer, Batch, Command, History, MaskPatch, MoveLayer, RemoveLayer, ReplaceLayer,
-};
+use gc_core::history::{AddLayer, Command, History, MaskPatch, MoveLayer, ReplaceLayer};
 use gc_core::{
     Adjustments, Document, EffectInstance, Layer, LayerId, LayerKind, doc::reassign_ids, project,
 };
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -22,6 +21,7 @@ pub fn history_key(label: &str) -> String {
 #[derive(Default)]
 pub struct EditSession {
     snapshot: Option<Layer>,
+    label: &'static str,
 }
 
 impl EditSession {
@@ -39,7 +39,14 @@ pub struct DocTab {
     pub path: Option<PathBuf>,
     pub title: String,
     pub dirty: bool,
+    /// Основний вибраний шар (його властивості показуються).
     pub selected: Option<LayerId>,
+    /// Додатково вибрані шари (Ctrl / Shift); без `selected`.
+    pub extra: BTreeSet<LayerId>,
+    /// Згорнуті групи в панелі шарів.
+    pub collapsed: HashSet<LayerId>,
+    /// Ключ перекладу пояснення для рядка стану (напр. «шар заблоковано»).
+    pub notice: Option<&'static str>,
     pub view: View,
     /// Збільшується при кожній зміні документа (для фонового рендеру).
     pub generation: u64,
@@ -63,6 +70,9 @@ impl DocTab {
             title: title.into(),
             dirty: false,
             selected: None,
+            extra: BTreeSet::new(),
+            collapsed: HashSet::new(),
+            notice: None,
             view: View::default(),
             generation: 1,
             edit: EditSession::default(),
@@ -84,11 +94,14 @@ impl DocTab {
         self.generation += 1;
     }
 
-    fn fix_selection(&mut self) {
+    pub(crate) fn fix_selection(&mut self) {
         // Вибраного шару немає (видалено / ще не було) — вибрати верхній.
         if self.selected.is_none_or(|id| self.doc.find(id).is_none()) {
             self.selected = self.doc.layers.last().map(|l| l.id);
         }
+        let (doc, sel) = (&self.doc, self.selected);
+        self.extra
+            .retain(|&id| Some(id) != sel && doc.find(id).is_some());
     }
 
     /// Виконати команду з записом в історію.
@@ -129,11 +142,22 @@ impl DocTab {
     /// Викликати перед живою зміною шару `id` з UI: перший виклик серії запам'ятовує стан
     /// шару до змін (один знімок на серію, без клонування на кожному кадрі).
     pub fn begin_edit(&mut self, id: LayerId) {
-        if self.edit.snapshot.as_ref().is_some_and(|s| s.id != id) {
+        self.begin_edit_as(id, "Edit");
+    }
+
+    /// Як `begin_edit`, з власною міткою кроку історії.
+    pub fn begin_edit_as(&mut self, id: LayerId, label: &'static str) {
+        if self
+            .edit
+            .snapshot
+            .as_ref()
+            .is_some_and(|s| s.id != id || self.edit.label != label)
+        {
             self.commit_edit();
         }
         if self.edit.snapshot.is_none() {
             self.edit.snapshot = self.doc.find(id).cloned();
+            self.edit.label = label;
         }
         self.changed();
     }
@@ -145,12 +169,12 @@ impl DocTab {
         };
         if self.doc.find(before.id).is_some_and(|now| *now != before) {
             self.history
-                .record(Box::new(ReplaceLayer::new(before, "Edit")));
+                .record(Box::new(ReplaceLayer::new(before, self.edit.label)));
         }
     }
 
     /// Батьківська група й позиція для вставки нового шару: над вибраним або нагорі.
-    fn insert_point(&self) -> (Option<LayerId>, usize) {
+    pub(crate) fn insert_point(&self) -> (Option<LayerId>, usize) {
         match self.selected.and_then(|id| self.doc.locate(id)) {
             Some((parent, i)) => (parent, i + 1),
             None => (None, self.doc.layers.len()),
@@ -226,6 +250,9 @@ impl DocTab {
         let Some(id) = self.selected else {
             return false;
         };
+        if self.check_locked(id) {
+            return false;
+        }
         let Some(mut layer) = self.doc.find(id).cloned() else {
             return false;
         };
@@ -289,6 +316,9 @@ impl DocTab {
         let Some(id) = self.selected else {
             return false;
         };
+        if self.check_locked(id) {
+            return false;
+        }
         let (w, h) = (self.doc.width, self.doc.height);
         let Some(layer) = self.doc.find_mut(id) else {
             return false;
@@ -341,72 +371,12 @@ impl DocTab {
         self.add_layer(LayerKind::Adjustment(Adjustments::default()), name)
     }
 
-    /// Загорнути вибраний шар у нову групу.
-    pub fn group_selected(&mut self, name: &str) {
-        let Some(id) = self.selected else { return };
-        let Some((parent, index)) = self.doc.locate(id) else {
-            return;
-        };
-        let layer = self.doc.find(id).expect("located").clone();
-        let gid = self.doc.alloc_id();
-        let group = Layer::new(
-            gid,
-            name,
-            LayerKind::Group {
-                children: vec![layer],
-            },
-        );
-        self.push(Box::new(Batch {
-            label: "Group".into(),
-            cmds: vec![
-                Box::new(RemoveLayer::new(id)),
-                Box::new(AddLayer::new(parent, index, group)),
-            ],
-        }));
-        self.selected = Some(gid);
-    }
-
-    pub fn delete_selected(&mut self) {
-        let Some(id) = self.selected else { return };
-        let Some((parent, index)) = self.doc.locate(id) else {
-            return;
-        };
-        if self.push(Box::new(RemoveLayer::new(id))) {
-            let sib = match parent {
-                None => Some(&self.doc.layers),
-                Some(p) => self.doc.find(p).and_then(|l| l.children()),
-            };
-            self.selected = sib
-                .and_then(|s| s.get(index.saturating_sub(1)).or(s.first()))
-                .map(|l| l.id)
-                .or(parent);
-        }
-    }
-
-    pub fn duplicate_selected(&mut self, copy_suffix: &str) {
-        let Some(id) = self.selected else { return };
-        let Some((parent, index)) = self.doc.locate(id) else {
-            return;
-        };
-        let mut copy = self.doc.find(id).expect("located").clone();
-        copy.name = format!("{} {copy_suffix}", copy.name);
-        let mut next = self.doc.next_id;
-        reassign_ids(std::slice::from_mut(&mut copy), &mut || {
-            next += 1;
-            next - 1
-        });
-        self.doc.next_id = next;
-        let new_id = copy.id;
-        self.push(Box::new(Batch {
-            label: "Duplicate".into(),
-            cmds: vec![Box::new(AddLayer::new(parent, index + 1, copy))],
-        }));
-        self.selected = Some(new_id);
-    }
-
     /// Підняти (`up = true`) або опустити вибраний шар серед сусідів.
     pub fn move_selected(&mut self, up: bool) {
         let Some(id) = self.selected else { return };
+        if self.check_locked(id) {
+            return;
+        }
         let Some((parent, index)) = self.doc.locate(id) else {
             return;
         };
@@ -427,6 +397,9 @@ impl DocTab {
     /// Замінити алгоритм вибраного шару-ефекту (параметри — за замовчуванням нового алгоритму).
     pub fn replace_algorithm(&mut self, algo_id: &str) {
         let Some(id) = self.selected else { return };
+        if self.check_locked(id) {
+            return;
+        }
         let Some(mut layer) = self.doc.find(id).cloned() else {
             return;
         };
@@ -546,14 +519,14 @@ mod tests {
         t.selected = Some(a);
         t.move_selected(true);
         assert_eq!(t.doc.layers[1].id, a);
-        t.duplicate_selected("copy");
+        t.duplicate_targets("copy");
         assert_eq!(t.doc.layers.len(), 3);
         assert_eq!(t.doc.layers[2].name, "Atkinson copy");
         let dup = t.selected.unwrap();
         assert!(dup != a && dup != b);
-        t.group_selected("G");
+        t.group_targets("G");
         assert_eq!(t.doc.layers[2].children().unwrap()[0].id, dup);
-        t.delete_selected();
+        t.delete_targets();
         assert_eq!(t.doc.layers.len(), 2);
         assert!(t.selected.is_some());
         let labels = t.history.labels();

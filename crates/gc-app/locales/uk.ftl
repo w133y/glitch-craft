@@ -465,3 +465,11 @@ menu-palettes = Палітри…
 panel-canvas = Полотно
 panel-timeline = Таймлайн
 tl-no-video = Таймлайн з'являється для відео: відкрийте MP4, MOV, WebM, GIF…
+
+hist-visibility = Видимість
+hist-lock = Блокування шарів
+hist-ungroup = Розгрупувати
+hist-rename = Перейменувати шар
+hist-place-image = Помістити зображення
+hist-move-image = Перемістити зображення
+msg-layer-locked = Шар заблоковано — зніміть замок (🔒), щоб змінити його.
