@@ -131,3 +131,15 @@ fn gpu_4k_stack() {
     eprintln!("4K stack on GPU: {:?}", r.elapsed);
     snap(&mut h, "04-gpu-4k");
 }
+
+#[test]
+fn closing_last_document_keeps_app_running() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    h.get_by_label("×").click();
+    h.run_steps(3);
+    assert!(h.state().shell.tabs.is_empty());
+    snap(&mut h, "05-after-close");
+}
