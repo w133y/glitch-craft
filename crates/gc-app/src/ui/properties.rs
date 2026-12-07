@@ -19,6 +19,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     };
     let id = layer.id;
     let mut name = layer.name.clone();
+    let mut opacity = layer.opacity;
     let mut kind = match &layer.kind {
         LayerKind::Effect(e) => Some(LayerKind::Effect(e.clone())),
         LayerKind::Adjustment(a) => Some(LayerKind::Adjustment(a.clone())),
@@ -49,7 +50,31 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
             widgets::adjustments(ui, "adj-layer", t18, a);
         }
         (_, LayerKind::Group { children }) => {
-            ui.label(t18.tr_args("props-group", &[("n", children.len().into())]));
+            ui.label(
+                RichText::new(t18.tr_args("props-group", &[("n", children.len().into())]))
+                    .color(theme::TEXT_DIM),
+            );
+            ui.add_space(4.0);
+            grid(ui, "props-group", |ui| {
+                // «Сила» стилю = непрозорість групи; порівнюємо відсотки, щоб не писати
+                // шум округлення.
+                let before = (opacity * 100.0).round();
+                let mut pct = before;
+                widgets::slider(ui, &t18.tr("props-strength"), &mut pct, 0.0..=100.0, 1.0);
+                if pct != before {
+                    opacity = pct / 100.0;
+                }
+            });
+            ui.label(
+                RichText::new(t18.tr("props-strength-hint"))
+                    .small()
+                    .color(theme::TEXT_DIM),
+            );
+            ui.add_space(6.0);
+            req.vary = ui
+                .button(t18.tr("props-vary"))
+                .on_hover_text(t18.tr("props-vary-tip"))
+                .clicked();
         }
         (_, LayerKind::Image(il)) => {
             ui.label(t18.tr_args(
@@ -62,12 +87,15 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         }
         _ => {}
     }
-    let changed = name != layer.name || kind.as_ref().is_some_and(|k| *k != layer.kind);
+    let changed = name != layer.name
+        || opacity != layer.opacity
+        || kind.as_ref().is_some_and(|k| *k != layer.kind);
     if changed {
         s.with_tab(|t| {
             t.begin_edit(id);
             let l = t.doc.find_mut(id).expect("selected");
             l.name = name;
+            l.opacity = opacity;
             if let Some(k) = kind {
                 l.kind = k;
             }
@@ -75,6 +103,11 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     }
     if let Some(algo) = replace {
         s.with_tab(|t| t.replace_algorithm(algo));
+    }
+    if req.vary {
+        s.with_tab(|t| {
+            t.randomize_selected(crate::random::fresh_seed());
+        });
     }
     if req.open_post {
         s.focus_panel = Some(super::Panel::PostFx);
@@ -102,6 +135,8 @@ fn random_seed() -> u64 {
 struct Requests {
     open_post: bool,
     edit_palette: bool,
+    /// «🎲 Варіація» для групи.
+    vary: bool,
 }
 
 fn effect(

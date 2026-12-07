@@ -567,3 +567,7 @@ keys-k-hand = H, пробіл
 keys-k-arrows = Стрілки
 keys-k-backslash = \ (утримання)
 keys-k-space = Пробіл
+props-strength = Сила
+props-strength-hint = Наскільки стиль перекриває оригінал (непрозорість групи)
+props-vary = 🎲 Варіація
+props-vary-tip = Нові випадкові параметри всіх ефектів групи — один крок історії

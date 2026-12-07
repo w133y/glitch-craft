@@ -565,3 +565,7 @@ keys-k-hand = H, Space
 keys-k-arrows = Arrow keys
 keys-k-backslash = \ (hold)
 keys-k-space = Space
+props-strength = Strength
+props-strength-hint = How much the style covers the original (group opacity)
+props-vary = 🎲 Variation
+props-vary-tip = New random parameters for every effect in the group — one history step

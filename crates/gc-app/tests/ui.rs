@@ -1008,6 +1008,32 @@ fn random_style_and_random_params() {
     assert_ne!(first, second);
     settle(&mut h);
     snap(&mut h, "19-random-style");
+    // Застосувати (Enter): група вибрана; у Властивостях — «Сила» і «🎲 Варіація».
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    show_panel(&mut h, gc_app::ui::Panel::Properties);
+    h.run_steps(2);
+    let tab = h.state().shell.tab().unwrap();
+    let group = tab.selected.unwrap();
+    assert!(matches!(
+        tab.doc.find(group).unwrap().kind,
+        gc_core::LayerKind::Group { .. }
+    ));
+    let before = tab.doc.find(group).unwrap().clone();
+    let steps = tab.history.position();
+    h.get_by_label_contains("Strength");
+    h.get_by_label_contains("Variation").click();
+    h.run_steps(3);
+    let tab = h.state().shell.tab().unwrap();
+    assert_eq!(
+        tab.history.position(),
+        steps + 1,
+        "{:?}",
+        tab.history.labels()
+    );
+    assert_ne!(tab.doc.find(group).unwrap(), &before);
+    settle(&mut h);
+    snap(&mut h, "22-group-properties");
 }
 
 #[test]
