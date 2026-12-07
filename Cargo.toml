@@ -22,7 +22,7 @@ blake3 = { version = "1.8", features = ["rayon"] }
 wgpu = "30"
 eframe = "0.38"
 egui = { version = "0.38", features = ["monochrome_emoji_fonts"] }
-egui_dock = "0.23"
+egui_dock = { version = "0.23", features = ["serde"] }
 egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }
 fluent-bundle = "0.16"
 unic-langid = { version = "0.9", features = ["macros"] }

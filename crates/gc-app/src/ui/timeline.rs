@@ -24,6 +24,11 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         );
         labels.frames = s.tr1("tl-frames", "n", len);
     }
+    if !s.tab().is_some_and(|t| t.video.is_some()) {
+        ui.add_space(6.0);
+        ui.label(RichText::new(s.tr("tl-no-video")).color(theme::TEXT_DIM));
+        return;
+    }
     let Some(v) = s.tab_mut().and_then(|t| t.video.as_mut()) else {
         return;
     };

@@ -94,6 +94,14 @@ pub fn menu(ui: &mut egui::Ui, s: &mut Shell) {
             if ui.button(s.tr("menu-palettes")).clicked() {
                 s.palette_editor.open = true;
             }
+            ui.separator();
+            for p in super::WINDOW_PANELS {
+                let mut on = s.open_panels.contains(&p);
+                if ui.checkbox(&mut on, s.tr(super::panel_key(p))).clicked() {
+                    s.toggle_panel = Some(p);
+                }
+            }
+            ui.separator();
             if ui.button(s.tr("window-reset")).clicked() {
                 s.reset_layout = true;
             }

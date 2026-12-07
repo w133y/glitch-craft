@@ -475,9 +475,10 @@ fn slider_release_shows_final_value() {
     eprintln!("during drag: {shown:?}\nafter release: {after:?} final {final_gen}");
     let all: Vec<u64> = shown.iter().chain(&after).copied().collect();
     assert!(all.windows(2).all(|w| w[0] <= w[1]), "went back: {all:?}");
+    // Перша зміна після відпускання — одразу фінальне значення (або воно вже було показане).
     assert_eq!(
-        after.get(1),
-        Some(&final_gen),
+        after.get(1).unwrap_or(&after[0]),
+        &final_gen,
         "stale result after release: {after:?}"
     );
 }
@@ -633,4 +634,50 @@ fn palette_editor() {
     assert_eq!(e.palette.colors.len(), 7);
     settle(&mut h);
     snap(&mut h, "13-palettes");
+}
+
+#[test]
+fn workspace_layout_toggle_and_persist() {
+    use gc_app::ui::{self, Panel};
+    // Серіалізація у обидва боки; зіпсоване або без полотна — відкидається.
+    let d = ui::default_dock();
+    let json = ui::layout_to_json(&d);
+    let back = ui::layout_from_json(&json).expect("roundtrip");
+    let tabs = |d: &egui_dock::DockState<Panel>| {
+        d.iter_all_tabs().map(|(p, t)| (p, *t)).collect::<Vec<_>>()
+    };
+    assert_eq!(tabs(&back), tabs(&d));
+    assert!(ui::layout_from_json("{oops").is_none());
+    let no_canvas = egui_dock::DockState::new(vec![Panel::Layers]);
+    assert!(ui::layout_from_json(&ui::layout_to_json(&no_canvas)).is_none());
+
+    let mut h = harness();
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    // «Вікно» → сховати Історію, показати Таймлайн; полотно лишається.
+    h.state_mut().shell.toggle_panel = Some(Panel::History);
+    h.run_steps(2);
+    assert!(h.state().dock.find_tab(&Panel::History).is_none());
+    assert!(!h.state().shell.open_panels.contains(&Panel::History));
+    h.state_mut().shell.toggle_panel = Some(Panel::Timeline);
+    h.run_steps(2);
+    assert!(h.state().dock.find_tab(&Panel::Timeline).is_some());
+    h.state_mut().shell.toggle_panel = Some(Panel::History);
+    h.run_steps(2);
+    assert!(h.state().dock.find_tab(&Panel::History).is_some());
+    // Інша розкладка: шари окремою колонкою ліворуч від полотна.
+    {
+        let dock = &mut h.state_mut().dock;
+        ui::close_panel(dock, Panel::Layers);
+        let s = dock.main_surface_mut();
+        let (canvas, _) = s.find_tab(&Panel::Canvas).unwrap();
+        s.split_left(canvas, 0.22, vec![Panel::Layers]);
+    }
+    ui::close_panel(&mut h.state_mut().dock, Panel::Canvas);
+    assert!(
+        h.state().dock.find_tab(&Panel::Canvas).is_some(),
+        "canvas stays"
+    );
+    settle(&mut h);
+    snap(&mut h, "14-custom-layout");
 }

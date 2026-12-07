@@ -136,6 +136,9 @@ pub struct Shell {
     pub try_on: Option<TryOn>,
     /// Панель, яку зробити активною після кадру (напр. посилання «Постобробка →»).
     pub focus_panel: Option<ui::Panel>,
+    /// Панелі, що зараз є в розкладці (для меню «Вікно»), і запит показати / сховати.
+    pub open_panels: Vec<ui::Panel>,
+    pub toggle_panel: Option<ui::Panel>,
     pub palettes: palettes::Library,
     pub palette_editor: palettes::Editor,
 }
@@ -173,6 +176,8 @@ impl Shell {
             export: export::ExportState::default(),
             try_on: None,
             focus_panel: None,
+            open_panels: Vec::new(),
+            toggle_panel: None,
             palettes: palettes::Library::load(palettes::Library::default_dir()),
             palette_editor: palettes::Editor::default(),
             accel,
@@ -262,7 +267,10 @@ impl Shell {
             match self.video_tools() {
                 Some(tools) => {
                     match video::open_video(tools, &path, self.repaint.clone()) {
-                        Ok(tab) => self.add_tab(tab),
+                        Ok(tab) => {
+                            self.add_tab(tab);
+                            self.focus_panel = Some(ui::Panel::Timeline);
+                        }
                         Err(e) => {
                             let text = self.i18n.tr_args(
                                 "msg-open-failed",
@@ -611,9 +619,18 @@ impl Shell {
             return;
         };
         let preview = res.preview;
+        // Поза перетягуванням / відтворенням показуємо лише поточне покоління: проміжне
+        // значення, що дорахувалося саме в мить відпускання, було б «стрибком назад».
+        let interactive = ctx.input(|i| i.pointer.any_down());
+        let outdated = self.tabs.iter().find(|t| t.uid == uid).is_some_and(|t| {
+            let live =
+                (t.edit.is_open() && interactive) || t.video.as_ref().is_some_and(|v| v.playing());
+            generation != t.generation && !live
+        });
         let r = self.renders.entry(uid).or_default();
         // Скасований запит або старіше за показане — не показувати (див. `schedule`).
-        if res.ticket < r.min_ticket
+        if outdated
+            || res.ticket < r.min_ticket
             || generation < r.shown_generation
             || (generation == r.shown_generation && preview && !r.preview)
         {
@@ -1026,6 +1043,10 @@ fn color_image(img: &Image) -> egui::ColorImage {
 pub struct GlitchApp {
     pub shell: Shell,
     pub dock: egui_dock::DockState<ui::Panel>,
+    /// Файл розкладки (лише в справжньому вікні; тести працюють з типовою).
+    layout_file: Option<PathBuf>,
+    layout_saved: String,
+    layout_checked: Instant,
 }
 
 impl GlitchApp {
@@ -1039,7 +1060,41 @@ impl GlitchApp {
                 &format!("{} ({:?})", info.name, info.backend),
             ))
         });
-        Self::with_gpu(gpu, Some(cc.egui_ctx.clone()))
+        let mut app = Self::with_gpu(gpu, Some(cc.egui_ctx.clone()));
+        app.layout_file = palettes::config_dir().map(|d| d.join("layout.json"));
+        if let Some(d) = app
+            .layout_file
+            .as_ref()
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .and_then(|j| ui::layout_from_json(&j))
+        {
+            app.layout_saved = ui::layout_to_json(&d);
+            app.dock = d;
+        }
+        app
+    }
+
+    /// Записати розкладку, якщо змінилася (не частіше ніж раз на 2 с, без перетягувань).
+    fn save_layout(&mut self, ctx: &egui::Context, force: bool) {
+        let Some(file) = &self.layout_file else {
+            return;
+        };
+        if !force
+            && (self.layout_checked.elapsed() < Duration::from_secs(2)
+                || ctx.input(|i| i.pointer.any_down()))
+        {
+            return;
+        }
+        self.layout_checked = Instant::now();
+        let json = ui::layout_to_json(&self.dock);
+        if json != self.layout_saved {
+            if let Some(d) = file.parent() {
+                let _ = std::fs::create_dir_all(d);
+            }
+            if std::fs::write(file, &json).is_ok() {
+                self.layout_saved = json;
+            }
+        }
     }
 
     /// Без вікна (тести): опційний GPU, контекст для пробудження.
@@ -1047,6 +1102,9 @@ impl GlitchApp {
         Self {
             shell: Shell::new(gpu, ctx),
             dock: ui::default_dock(),
+            layout_file: None,
+            layout_saved: String::new(),
+            layout_checked: Instant::now(),
         }
     }
 
@@ -1059,8 +1117,17 @@ impl GlitchApp {
             self.dock = ui::default_dock();
         }
         if let Some(p) = self.shell.focus_panel.take() {
+            ui::ensure_panel(&mut self.dock, p);
             ui::focus_panel(&mut self.dock, p);
         }
+        if let Some(p) = self.shell.toggle_panel.take() {
+            if self.dock.find_tab(&p).is_some() {
+                ui::close_panel(&mut self.dock, p);
+            } else {
+                ui::ensure_panel(&mut self.dock, p);
+            }
+        }
+        self.save_layout(&ctx, false);
         self.shell.after_ui(&ctx);
     }
 }
@@ -1068,5 +1135,10 @@ impl GlitchApp {
 impl eframe::App for GlitchApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.frame(ui);
+    }
+
+    fn on_exit(&mut self) {
+        let ctx = egui::Context::default();
+        self.save_layout(&ctx, true);
     }
 }
