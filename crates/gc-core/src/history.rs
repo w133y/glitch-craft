@@ -1,0 +1,475 @@
+//! Undo/redo: команди з `apply`/`revert` та історія з лімітом і переходом на будь-який крок.
+use crate::doc::{DocError, Document, Layer, LayerId, Mask};
+
+pub trait Command: Send {
+    fn apply(&mut self, doc: &mut Document) -> Result<(), DocError>;
+    fn revert(&mut self, doc: &mut Document) -> Result<(), DocError>;
+    fn label(&self) -> String;
+}
+
+/// Вставити шар у групу `parent` (`None` — корінь) на позицію `index`.
+pub struct AddLayer {
+    parent: Option<LayerId>,
+    index: usize,
+    id: LayerId,
+    layer: Option<Layer>,
+}
+
+impl AddLayer {
+    pub fn new(parent: Option<LayerId>, index: usize, layer: Layer) -> Self {
+        Self {
+            parent,
+            index,
+            id: layer.id,
+            layer: Some(layer),
+        }
+    }
+}
+
+impl Command for AddLayer {
+    fn apply(&mut self, doc: &mut Document) -> Result<(), DocError> {
+        let layer = self.layer.take().ok_or(DocError::NoLayer(self.id))?;
+        doc.insert(self.parent, self.index, layer)
+    }
+    fn revert(&mut self, doc: &mut Document) -> Result<(), DocError> {
+        self.layer = Some(doc.remove(self.id)?.2);
+        Ok(())
+    }
+    fn label(&self) -> String {
+        "Add layer".into()
+    }
+}
+
+pub struct RemoveLayer {
+    id: LayerId,
+    saved: Option<(Option<LayerId>, usize, Layer)>,
+}
+
+impl RemoveLayer {
+    pub fn new(id: LayerId) -> Self {
+        Self { id, saved: None }
+    }
+}
+
+impl Command for RemoveLayer {
+    fn apply(&mut self, doc: &mut Document) -> Result<(), DocError> {
+        self.saved = Some(doc.remove(self.id)?);
+        Ok(())
+    }
+    fn revert(&mut self, doc: &mut Document) -> Result<(), DocError> {
+        let (p, i, l) = self.saved.take().ok_or(DocError::NoLayer(self.id))?;
+        doc.insert(p, i, l)
+    }
+    fn label(&self) -> String {
+        "Delete layer".into()
+    }
+}
+
+/// Перемістити шар у `parent` на `index` (індекс — після вилучення шару зі старого місця).
+pub struct MoveLayer {
+    id: LayerId,
+    parent: Option<LayerId>,
+    index: usize,
+    from: Option<(Option<LayerId>, usize)>,
+}
+
+impl MoveLayer {
+    pub fn new(id: LayerId, parent: Option<LayerId>, index: usize) -> Self {
+        Self {
+            id,
+            parent,
+            index,
+            from: None,
+        }
+    }
+}
+
+/// Вилучити шар і вставити в нове місце; якщо ціль недосяжна (напр. група всередині
+/// самої себе) — шар повертається на старе місце, а виклик повертає помилку.
+fn relocate(
+    doc: &mut Document,
+    id: LayerId,
+    parent: Option<LayerId>,
+    index: usize,
+) -> Result<(Option<LayerId>, usize), DocError> {
+    let (p, i, l) = doc.remove(id)?;
+    let err = match doc.siblings_mut(parent) {
+        Ok(sib) if index <= sib.len() => {
+            sib.insert(index, l);
+            return Ok((p, i));
+        }
+        Ok(_) => DocError::BadIndex,
+        Err(e) => e,
+    };
+    doc.insert(p, i, l)?;
+    Err(err)
+}
+
+impl Command for MoveLayer {
+    fn apply(&mut self, doc: &mut Document) -> Result<(), DocError> {
+        self.from = Some(relocate(doc, self.id, self.parent, self.index)?);
+        Ok(())
+    }
+    fn revert(&mut self, doc: &mut Document) -> Result<(), DocError> {
+        let (p, i) = self.from.ok_or(DocError::NoLayer(self.id))?;
+        relocate(doc, self.id, p, i).map(|_| ())
+    }
+    fn label(&self) -> String {
+        "Move layer".into()
+    }
+}
+
+/// Замінити шар тим, що має той самий id (властивості, параметри, маска, назва). Обмін — симетричний.
+pub struct ReplaceLayer {
+    layer: Layer,
+    label: String,
+}
+
+impl ReplaceLayer {
+    pub fn new(layer: Layer, label: &str) -> Self {
+        Self {
+            layer,
+            label: label.into(),
+        }
+    }
+}
+
+impl Command for ReplaceLayer {
+    fn apply(&mut self, doc: &mut Document) -> Result<(), DocError> {
+        let slot = doc
+            .find_mut(self.layer.id)
+            .ok_or(DocError::NoLayer(self.layer.id))?;
+        std::mem::swap(slot, &mut self.layer);
+        Ok(())
+    }
+    fn revert(&mut self, doc: &mut Document) -> Result<(), DocError> {
+        self.apply(doc)
+    }
+    fn label(&self) -> String {
+        self.label.clone()
+    }
+}
+
+pub const TILE: u32 = 64;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tile {
+    pub tx: u32,
+    pub ty: u32,
+    pub data: Vec<u8>,
+}
+
+/// Зміна маски тайлами 64×64. Тайли зберігають «інший» стан; apply і revert — обмін.
+pub struct MaskPatch {
+    pub id: LayerId,
+    pub tiles: Vec<Tile>,
+}
+
+fn tile_rect(m: &Mask, tx: u32, ty: u32) -> (u32, u32, u32, u32) {
+    let (x0, y0) = (tx * TILE, ty * TILE);
+    (x0, y0, (x0 + TILE).min(m.width), (y0 + TILE).min(m.height))
+}
+
+impl MaskPatch {
+    /// Для мазка, уже нанесеного на документ: тайли, що відрізняються, з вмістом `before`.
+    /// Записується через `History::record`; undo поверне `before`.
+    pub fn diff(id: LayerId, before: &Mask, after: &Mask) -> Self {
+        assert_eq!((before.width, before.height), (after.width, after.height));
+        let mut tiles = Vec::new();
+        for ty in 0..before.height.div_ceil(TILE) {
+            for tx in 0..before.width.div_ceil(TILE) {
+                let (x0, y0, x1, y1) = tile_rect(before, tx, ty);
+                let mut data = Vec::with_capacity(((x1 - x0) * (y1 - y0)) as usize);
+                let mut changed = false;
+                for y in y0..y1 {
+                    let r = (y * before.width + x0) as usize..(y * before.width + x1) as usize;
+                    changed |= before.data[r.clone()] != after.data[r.clone()];
+                    data.extend_from_slice(&before.data[r]);
+                }
+                if changed {
+                    tiles.push(Tile { tx, ty, data });
+                }
+            }
+        }
+        Self { id, tiles }
+    }
+}
+
+impl Command for MaskPatch {
+    fn apply(&mut self, doc: &mut Document) -> Result<(), DocError> {
+        let layer = doc.find_mut(self.id).ok_or(DocError::NoLayer(self.id))?;
+        let m = layer.mask.as_mut().ok_or(DocError::NoMask(self.id))?;
+        for t in &mut self.tiles {
+            let (x0, y0, x1, y1) = tile_rect(m, t.tx, t.ty);
+            let tw = (x1 - x0) as usize;
+            for (row, y) in (y0..y1).enumerate() {
+                let r = (y * m.width + x0) as usize..(y * m.width + x1) as usize;
+                m.data[r].swap_with_slice(&mut t.data[row * tw..(row + 1) * tw]);
+            }
+        }
+        Ok(())
+    }
+    fn revert(&mut self, doc: &mut Document) -> Result<(), DocError> {
+        self.apply(doc)
+    }
+    fn label(&self) -> String {
+        "Paint mask".into()
+    }
+}
+
+/// Кілька команд як один крок історії.
+pub struct Batch {
+    pub label: String,
+    pub cmds: Vec<Box<dyn Command>>,
+}
+
+impl Command for Batch {
+    fn apply(&mut self, doc: &mut Document) -> Result<(), DocError> {
+        for i in 0..self.cmds.len() {
+            if let Err(e) = self.cmds[i].apply(doc) {
+                for c in self.cmds[..i].iter_mut().rev() {
+                    let _ = c.revert(doc);
+                }
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
+    fn revert(&mut self, doc: &mut Document) -> Result<(), DocError> {
+        for c in self.cmds.iter_mut().rev() {
+            c.revert(doc)?;
+        }
+        Ok(())
+    }
+    fn label(&self) -> String {
+        self.label.clone()
+    }
+}
+
+pub struct History {
+    done: Vec<Box<dyn Command>>,
+    undone: Vec<Box<dyn Command>>,
+    limit: usize,
+}
+
+impl History {
+    pub fn new(limit: usize) -> Self {
+        Self {
+            done: Vec::new(),
+            undone: Vec::new(),
+            limit: limit.max(1),
+        }
+    }
+
+    pub fn set_limit(&mut self, limit: usize) {
+        self.limit = limit.max(1);
+        self.trim();
+    }
+
+    fn trim(&mut self) {
+        if self.done.len() > self.limit {
+            let extra = self.done.len() - self.limit;
+            self.done.drain(..extra);
+        }
+    }
+
+    /// Застосувати команду й записати її.
+    pub fn push(&mut self, mut cmd: Box<dyn Command>, doc: &mut Document) -> Result<(), DocError> {
+        cmd.apply(doc)?;
+        self.record(cmd);
+        Ok(())
+    }
+
+    /// Записати вже застосовану команду (напр. мазок маски).
+    pub fn record(&mut self, cmd: Box<dyn Command>) {
+        self.done.push(cmd);
+        self.undone.clear();
+        self.trim();
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.done.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.undone.is_empty()
+    }
+
+    pub fn undo(&mut self, doc: &mut Document) -> Result<bool, DocError> {
+        let Some(mut c) = self.done.pop() else {
+            return Ok(false);
+        };
+        if let Err(e) = c.revert(doc) {
+            self.done.push(c);
+            return Err(e);
+        }
+        self.undone.push(c);
+        Ok(true)
+    }
+
+    pub fn redo(&mut self, doc: &mut Document) -> Result<bool, DocError> {
+        let Some(mut c) = self.undone.pop() else {
+            return Ok(false);
+        };
+        if let Err(e) = c.apply(doc) {
+            self.undone.push(c);
+            return Err(e);
+        }
+        self.done.push(c);
+        Ok(true)
+    }
+
+    /// Кількість застосованих кроків.
+    pub fn position(&self) -> usize {
+        self.done.len()
+    }
+
+    /// Назви всіх кроків: застосовані, потім скасовані (для панелі History).
+    pub fn labels(&self) -> Vec<String> {
+        self.done
+            .iter()
+            .chain(self.undone.iter().rev())
+            .map(|c| c.label())
+            .collect()
+    }
+
+    /// Перейти до стану після `n` кроків.
+    pub fn jump(&mut self, n: usize, doc: &mut Document) -> Result<(), DocError> {
+        while self.done.len() > n {
+            self.undo(doc)?;
+        }
+        while self.done.len() < n && self.redo(doc)? {}
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Image;
+    use crate::doc::{EffectInstance, LayerKind};
+    use crate::fx::{Adjustments, BlendMode};
+
+    fn doc() -> Document {
+        let mut d = Document::new(Image::new(130, 70));
+        let a = d.alloc_id();
+        let g = d.alloc_id();
+        let b = d.alloc_id();
+        d.layers.push(Layer::new(
+            a,
+            "fx",
+            LayerKind::Effect(Box::new(EffectInstance::new("atkinson"))),
+        ));
+        let mut grp = Layer::new(g, "group", LayerKind::Group { children: vec![] });
+        let mut adj = Layer::new(b, "adj", LayerKind::Adjustment(Adjustments::default()));
+        adj.mask = Some(Mask::filled(130, 70, 255));
+        grp.children_mut().unwrap().push(adj);
+        d.layers.push(grp);
+        d
+    }
+
+    /// apply → revert = початковий стан; повторний apply = стан після apply.
+    fn check(mut cmd: Box<dyn Command>, mut d: Document) {
+        let before = d.clone();
+        cmd.apply(&mut d).unwrap();
+        let after = d.clone();
+        assert_ne!(after, before, "{} must change the document", cmd.label());
+        cmd.revert(&mut d).unwrap();
+        assert_eq!(d, before, "{} revert", cmd.label());
+        cmd.apply(&mut d).unwrap();
+        assert_eq!(d, after, "{} re-apply", cmd.label());
+    }
+
+    #[test]
+    fn every_command_round_trips() {
+        let d = doc();
+        check(
+            Box::new(AddLayer::new(
+                Some(2),
+                0,
+                Layer::new(9, "new", LayerKind::Adjustment(Adjustments::default())),
+            )),
+            d.clone(),
+        );
+        check(Box::new(RemoveLayer::new(3)), d.clone());
+        check(Box::new(RemoveLayer::new(2)), d.clone());
+        check(Box::new(MoveLayer::new(3, None, 0)), d.clone());
+        check(Box::new(MoveLayer::new(1, Some(2), 1)), d.clone());
+        let mut l = d.find(3).unwrap().clone();
+        l.opacity = 0.3;
+        l.blend = BlendMode::Screen;
+        l.mask = None;
+        check(Box::new(ReplaceLayer::new(l, "Layer props")), d.clone());
+        let mut after = d.find(3).unwrap().mask.clone().unwrap();
+        after.set(100, 65, 0);
+        let mut painted = d.clone();
+        painted.find_mut(3).unwrap().mask = Some(after.clone());
+        let patch = MaskPatch::diff(3, d.find(3).unwrap().mask.as_ref().unwrap(), &after);
+        assert_eq!(patch.tiles.len(), 1);
+        assert_eq!((patch.tiles[0].tx, patch.tiles[0].ty), (1, 1));
+        check(Box::new(patch), painted);
+        let batch = Batch {
+            label: "Random".into(),
+            cmds: vec![
+                Box::new(RemoveLayer::new(1)),
+                Box::new(MoveLayer::new(3, None, 0)),
+            ],
+        };
+        check(Box::new(batch), d);
+    }
+
+    #[test]
+    fn invalid_moves_leave_document_intact() {
+        let mut d = doc();
+        let before = d.clone();
+        assert_eq!(
+            MoveLayer::new(2, Some(2), 0).apply(&mut d),
+            Err(DocError::NoLayer(2))
+        );
+        assert_eq!(
+            MoveLayer::new(3, None, 7).apply(&mut d),
+            Err(DocError::BadIndex)
+        );
+        assert_eq!(
+            MoveLayer::new(3, Some(1), 0).apply(&mut d),
+            Err(DocError::NotGroup(1))
+        );
+        assert_eq!(d, before);
+        let mut bad = Batch {
+            label: "x".into(),
+            cmds: vec![
+                Box::new(RemoveLayer::new(1)),
+                Box::new(RemoveLayer::new(42)),
+            ],
+        };
+        assert!(bad.apply(&mut d).is_err());
+        assert_eq!(d, before, "batch rolls back");
+    }
+
+    #[test]
+    fn history_undo_redo_jump_limit() {
+        let mut d = doc();
+        let start = d.clone();
+        let mut h = History::new(3);
+        for i in 0..4u32 {
+            let mut l = d.find(1).unwrap().clone();
+            l.opacity = i as f32 / 10.0;
+            h.push(Box::new(ReplaceLayer::new(l, &format!("op {i}"))), &mut d)
+                .unwrap();
+        }
+        assert_eq!(h.position(), 3, "limit keeps last 3");
+        assert_eq!(h.labels(), ["op 1", "op 2", "op 3"]);
+        let end = d.clone();
+        h.jump(0, &mut d).unwrap();
+        assert_eq!(d.find(1).unwrap().opacity, 0.0, "back to state after op 0");
+        assert_ne!(d, start);
+        assert!(!h.undo(&mut d).unwrap());
+        assert_eq!(h.labels().len(), 3);
+        h.jump(3, &mut d).unwrap();
+        assert_eq!(d, end);
+        h.undo(&mut d).unwrap();
+        assert!(h.can_redo());
+        h.push(Box::new(RemoveLayer::new(1)), &mut d).unwrap();
+        assert!(!h.can_redo(), "new command clears redo");
+    }
+}

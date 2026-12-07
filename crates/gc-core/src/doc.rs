@@ -12,6 +12,8 @@ pub enum DocError {
     NoLayer(LayerId),
     #[error("layer {0} is not a group")]
     NotGroup(LayerId),
+    #[error("layer {0} has no mask")]
+    NoMask(LayerId),
     #[error("index out of range")]
     BadIndex,
 }
