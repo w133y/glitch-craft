@@ -10,12 +10,16 @@ edition = "2024"
 gc-core = { path = "crates/gc-core" }
 gc-palette = { path = "crates/gc-palette" }
 gc-algos = { path = "crates/gc-algos" }
+gc-gpu = { path = "crates/gc-gpu" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "tiff", "gif"] }
 rayon = "1.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 blake3 = { version = "1.8", features = ["rayon"] }
+wgpu = "30"
+pollster = "0.4"
+bytemuck = { version = "1", features = ["derive"] }
 zip = { version = "9.9", default-features = false, features = ["deflate"] }
 
 [profile.dev]
