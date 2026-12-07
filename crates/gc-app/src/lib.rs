@@ -1,8 +1,10 @@
 //! Застосунок Glitch Craft: Photoshop-подібна оболонка над gc-core / gc-algos / gc-gpu.
 pub mod canvas;
 pub mod i18n;
+pub mod preview;
 pub mod state;
 pub mod theme;
+pub mod worker;
 
 use eframe::egui;
 use std::sync::Arc;

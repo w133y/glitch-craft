@@ -1,0 +1,126 @@
+//! Зменшена копія документа для швидкого preview під час перетягування повзунків.
+use gc_core::{Document, Image, Layer, LayerKind, Mask};
+use image::imageops::{FilterType, resize};
+
+/// Коефіцієнт зменшення, щоб площа не перевищувала `max_px` (≤ 1).
+pub fn preview_scale(w: u32, h: u32, max_px: u64) -> f64 {
+    let area = w as u64 * h as u64;
+    if area <= max_px || area == 0 {
+        1.0
+    } else {
+        (max_px as f64 / area as f64).sqrt()
+    }
+}
+
+fn dim(v: u32, s: f64) -> u32 {
+    ((v as f64 * s).floor() as u32).max(1)
+}
+
+pub fn scale_image(img: &Image, s: f64) -> Image {
+    if s >= 1.0 {
+        return img.clone();
+    }
+    resize(
+        img,
+        dim(img.width(), s),
+        dim(img.height(), s),
+        FilterType::Triangle,
+    )
+}
+
+fn scale_mask(m: &Mask, s: f64) -> Mask {
+    let Some(gray) = image::GrayImage::from_raw(m.width, m.height, m.data.clone()) else {
+        return m.clone();
+    };
+    let out = resize(
+        &gray,
+        dim(m.width, s),
+        dim(m.height, s),
+        FilterType::Triangle,
+    );
+    Mask {
+        width: out.width(),
+        height: out.height(),
+        data: out.into_raw(),
+    }
+}
+
+fn scale_layers(layers: &mut [Layer], s: f64) {
+    for l in layers {
+        if let Some(m) = &mut l.mask {
+            *m = scale_mask(m, s);
+        }
+        match &mut l.kind {
+            LayerKind::Image(il) => {
+                il.image = scale_image(&il.image, s);
+                il.x = (il.x as f64 * s).round() as i32;
+                il.y = (il.y as f64 * s).round() as i32;
+            }
+            LayerKind::Group { children } => scale_layers(children, s),
+            LayerKind::Effect(_) | LayerKind::Adjustment(_) => {}
+        }
+    }
+}
+
+/// Документ зі зменшеними джерелом, масками й Image-шарами. `source` — уже зменшене
+/// джерело (кешується викликачем), або `None`, щоб зменшити тут.
+pub fn scale_document(doc: &Document, max_px: u64, source: Option<&Image>) -> Document {
+    let s = preview_scale(doc.width, doc.height, max_px);
+    if s >= 1.0 {
+        return doc.clone();
+    }
+    let src = source
+        .cloned()
+        .unwrap_or_else(|| scale_image(&doc.source, s));
+    let mut layers = doc.layers.clone();
+    scale_layers(&mut layers, s);
+    Document {
+        width: src.width(),
+        height: src.height(),
+        source: src,
+        layers,
+        next_id: doc.next_id,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gc_core::{ImageLayer, LayerKind};
+
+    #[test]
+    fn scales_to_budget_keeping_aspect() {
+        let mut doc = Document::new(Image::new(4000, 3000));
+        let mut l = Layer::new(
+            1,
+            "img",
+            LayerKind::Image(ImageLayer {
+                image: Image::new(400, 200),
+                x: 1000,
+                y: -500,
+            }),
+        );
+        l.mask = Some(Mask::filled(4000, 3000, 255));
+        doc.layers.push(l);
+        let p = scale_document(&doc, 2_000_000, None);
+        assert!(p.width as u64 * p.height as u64 <= 2_000_000);
+        assert!((p.width as f64 / p.height as f64 - 4.0 / 3.0).abs() < 0.01);
+        assert_eq!((p.source.width(), p.source.height()), (p.width, p.height));
+        let l = &p.layers[0];
+        let m = l.mask.as_ref().unwrap();
+        assert_eq!((m.width, m.height), (p.width, p.height));
+        assert_eq!(m.data.len(), (p.width * p.height) as usize);
+        let LayerKind::Image(il) = &l.kind else {
+            panic!()
+        };
+        let s = p.width as f64 / 4000.0;
+        assert!((il.x as f64 - 1000.0 * s).abs() <= 1.0);
+        assert!((il.image.width() as f64 - 400.0 * s).abs() <= 1.0);
+    }
+
+    #[test]
+    fn small_documents_untouched() {
+        let doc = Document::new(Image::new(100, 50));
+        assert_eq!(scale_document(&doc, 2_000_000, None), doc);
+    }
+}
