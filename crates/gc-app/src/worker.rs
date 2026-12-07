@@ -1,5 +1,6 @@
 //! Фоновий рендер: окремий потік з власними `Renderer` для preview і повної роздільності.
 //! Новий запит скасовує попередній (між шарами), черга стискається до останнього запиту.
+//! `PreviewThenFull` спершу швидко показує зменшений результат, потім — повну роздільність.
 use crate::preview::{preview_scale, scale_document, scale_image};
 use gc_algos::{Accel, Renderer};
 use gc_core::{Document, Image, LayerId};
@@ -52,8 +53,20 @@ pub fn mip_chain(img: &Image, min_side: u32) -> Vec<Image> {
     }
 }
 
+/// Що рахувати.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Preview,
+    Full,
+    /// Спершу preview (надсилається одразу), потім повна роздільність.
+    PreviewThenFull,
+}
+
 pub struct RenderResult {
-    pub generation: u64,
+    /// Квиток запиту.
+    pub ticket: u64,
+    /// Останній результат запиту (для `PreviewThenFull` — повний).
+    pub last: bool,
     pub image: Arc<Image>,
     /// Зменшені копії (½, ¼, …) для показу при масштабі < 100 % без муару.
     pub mips: Vec<Image>,
@@ -64,8 +77,8 @@ pub struct RenderResult {
 
 struct Job {
     doc: Arc<Document>,
-    generation: u64,
-    preview: bool,
+    ticket: u64,
+    mode: Mode,
     cancel: Arc<AtomicBool>,
 }
 
@@ -73,7 +86,8 @@ pub struct RenderWorker {
     tx: Option<Sender<Job>>,
     rx: Receiver<RenderResult>,
     cancel: Arc<AtomicBool>,
-    latest: Option<(u64, bool)>,
+    /// Квиток запиту, остаточного результату якого ще чекаємо.
+    latest: Option<u64>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -116,10 +130,10 @@ impl Thread {
         scale_document(doc, PREVIEW_PX, self.scaled_source.as_ref().map(|(_, i)| i))
     }
 
-    fn run(&mut self, job: &Job) -> Option<RenderResult> {
+    fn run(&mut self, job: &Job, preview: bool, last: bool) -> Option<RenderResult> {
         let t0 = Instant::now();
         let out = catch_unwind(AssertUnwindSafe(|| {
-            if job.preview {
+            if preview {
                 let d = self.preview_doc(&job.doc);
                 self.preview.render_cancellable(&d, &job.cancel)
             } else {
@@ -144,12 +158,13 @@ impl Thread {
         };
         let mips = mip_chain(&rendered.image, MIP_MIN_SIDE);
         Some(RenderResult {
-            generation: job.generation,
+            ticket: job.ticket,
+            last,
             mips,
             image: rendered.image,
             errors: rendered.errors,
             elapsed: t0.elapsed(),
-            preview: job.preview,
+            preview,
         })
     }
 }
@@ -171,9 +186,17 @@ impl RenderWorker {
                     if job.cancel.load(Ordering::Relaxed) {
                         continue;
                     }
-                    if let Some(r) = t.run(&job) {
-                        if done.send(r).is_err() {
+                    let stages: &[(bool, bool)] = match job.mode {
+                        Mode::Preview => &[(true, true)],
+                        Mode::Full => &[(false, true)],
+                        Mode::PreviewThenFull => &[(true, false), (false, true)],
+                    };
+                    for &(preview, last) in stages {
+                        let Some(r) = t.run(&job, preview, last) else {
                             break;
+                        };
+                        if done.send(r).is_err() {
+                            return;
                         }
                         if let Some(ctx) = &repaint {
                             ctx.request_repaint();
@@ -191,25 +214,26 @@ impl RenderWorker {
         }
     }
 
-    pub fn request(&mut self, doc: Arc<Document>, generation: u64, preview: bool) {
+    /// Новий запит з квитком `ticket` (квитки зростають); попередній скасовується.
+    pub fn request(&mut self, doc: Arc<Document>, ticket: u64, mode: Mode) {
         self.cancel.store(true, Ordering::Relaxed);
         self.cancel = Arc::new(AtomicBool::new(false));
-        self.latest = Some((generation, preview));
+        self.latest = Some(ticket);
         if let Some(tx) = &self.tx {
             let _ = tx.send(Job {
                 doc,
-                generation,
-                preview,
+                ticket,
+                mode,
                 cancel: self.cancel.clone(),
             });
         }
     }
 
-    /// Найсвіжіший готовий результат (старіші відкидаються).
+    /// Найсвіжіший готовий результат (старіші в черзі відкидаються).
     pub fn poll(&mut self) -> Option<RenderResult> {
         let mut last = None;
         while let Ok(r) = self.rx.try_recv() {
-            if self.latest == Some((r.generation, r.preview)) {
+            if r.last && self.latest == Some(r.ticket) {
                 self.latest = None;
             }
             last = Some(r);
@@ -283,10 +307,10 @@ mod tests {
         let mut w = RenderWorker::new(None, None);
         let d = Arc::new(doc_with("atkinson", 512, 512));
         for g in 1..=5 {
-            w.request(d.clone(), g, false);
+            w.request(d.clone(), g, Mode::Full);
         }
         let r = wait(&mut w);
-        assert_eq!(r.generation, 5);
+        assert_eq!(r.ticket, 5);
         assert!(!r.preview);
         assert!(r.errors.is_empty());
         assert_eq!(r.image.dimensions(), (512, 512));
@@ -295,7 +319,7 @@ mod tests {
     #[test]
     fn preview_is_downscaled() {
         let mut w = RenderWorker::new(None, None);
-        w.request(Arc::new(doc_with("atkinson", 2400, 1800)), 1, true);
+        w.request(Arc::new(doc_with("atkinson", 2400, 1800)), 1, Mode::Preview);
         let r = wait(&mut w);
         assert!(r.preview);
         let (pw, ph) = r.image.dimensions();
@@ -305,12 +329,39 @@ mod tests {
     #[test]
     fn layer_errors_reported_and_thread_survives() {
         let mut w = RenderWorker::new(None, None);
-        w.request(Arc::new(doc_with("no-such-algo", 64, 64)), 1, false);
+        w.request(Arc::new(doc_with("no-such-algo", 64, 64)), 1, Mode::Full);
         let r = wait(&mut w);
         assert_eq!(r.errors.len(), 1);
-        w.request(Arc::new(doc_with("atkinson", 64, 64)), 2, false);
+        w.request(Arc::new(doc_with("atkinson", 64, 64)), 2, Mode::Full);
         let r = wait(&mut w);
-        assert_eq!(r.generation, 2);
+        assert_eq!(r.ticket, 2);
         assert!(r.errors.is_empty());
+    }
+
+    #[test]
+    fn preview_then_full_delivers_both_in_order() {
+        let mut w = RenderWorker::new(None, None);
+        w.request(
+            Arc::new(doc_with("atkinson", 2400, 1800)),
+            7,
+            Mode::PreviewThenFull,
+        );
+        let mut got = Vec::new();
+        let t0 = Instant::now();
+        while w.busy() || got.is_empty() {
+            // Читати по одному: poll віддає найсвіжіший, тож тут обидва етапи приходять окремо
+            // лише якщо читати часто — перевіряємо порядок і остаточний результат.
+            if let Some(r) = w.poll() {
+                got.push((r.ticket, r.preview, r.last, r.image.width()));
+            }
+            assert!(t0.elapsed() < Duration::from_secs(60), "worker timeout");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let last = *got.last().unwrap();
+        assert_eq!(last, (7, false, true, 2400));
+        if got.len() == 2 {
+            assert!(got[0].1 && !got[0].2 && got[0].3 < 2400, "{got:?}");
+        }
+        assert!(!w.busy());
     }
 }

@@ -22,7 +22,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use worker::{PREVIEW_PX, RenderWorker};
+use worker::{Mode, PREVIEW_PX, RenderWorker};
 
 /// Налаштування wgpu: найпотужніший адаптер з його максимальними лімітами (великі буфери для 4K+).
 pub fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
@@ -62,7 +62,17 @@ pub struct TabRender {
     pub errors: Vec<(LayerId, String)>,
     /// `false`, якщо повна роздільність не вмістилася в ліміт текстури GPU.
     pub full_res_shown: bool,
+    /// Останній запит: (покоління, остаточний — не під час перетягування / відтворення).
     requested: Option<(u64, bool)>,
+    /// Результати з меншими квитками — від скасованих запитів, їх не показуємо.
+    min_ticket: u64,
+}
+
+impl TabRender {
+    /// Показане ще не остаточне (інше покоління або зменшений preview).
+    pub fn pending(&self, generation: u64) -> bool {
+        self.shown_generation != generation || self.preview
+    }
 }
 
 pub struct Message {
@@ -87,7 +97,7 @@ pub struct Shell {
     pub reset_layout: bool,
     accel: Option<Arc<dyn gc_algos::Accel>>,
     worker: RenderWorker,
-    /// (квиток, uid вкладки, покоління, preview) недавніх запитів.
+    /// (квиток, uid вкладки, покоління, інтерактивний) недавніх запитів.
     tickets: VecDeque<(u64, u64, u64, bool)>,
     next_ticket: u64,
     checker: Option<TextureHandle>,
@@ -409,32 +419,61 @@ impl Shell {
     }
 
     /// Запросити рендер активної вкладки, якщо документ змінився.
+    ///
+    /// Під час перетягування / відтворення («інтерактивно») рендер, що рахується, не
+    /// перебивається — інакше важкий стек ніколи не встигне; великі документи — preview.
+    /// Остаточний запит перебиває все, а результати скасованих запитів відкидаються, тож після
+    /// відпускання повзунка не з'являється застаріле значення. Якщо показано preview — спершу
+    /// швидкий preview фінального значення, потім повна роздільність.
     fn schedule(&mut self, ctx: &egui::Context) {
         let Some(tab) = self.tabs.get(self.active) else {
             return;
         };
         let dragging = tab.edit.is_open() && ctx.input(|i| i.pointer.any_down());
         let playing = tab.video.as_ref().is_some_and(|v| v.playing());
+        let interactive = dragging || playing;
         // Зменшувати має сенс, лише якщо виграш відчутний (1080p рендериться повністю).
         let big = tab.doc.width as u64 * tab.doc.height as u64 > PREVIEW_PX * 3 / 2;
-        let want = (tab.generation, (dragging || playing) && big);
         let r = self.renders.entry(tab.uid).or_default();
-        if r.requested == Some(want) || r.requested == Some((tab.generation, false)) {
+        if let Some((g, fin)) = r.requested
+            && g == tab.generation
+            && (fin || interactive)
+        {
             return;
         }
-        // Під час перетягування не перебиваємо preview, що вже рахується: інакше багатошаровий
-        // стек ніколи не встигне завершитися. Повний рендер перебиваємо завжди.
-        let in_flight_preview = self.worker.busy() && self.tickets.back().is_some_and(|t| t.3);
-        // Під час відтворення так само: кадри, що не встигли, пропускаються.
-        if (want.1 && in_flight_preview) || (playing && self.worker.busy()) {
+        let in_flight_interactive = self.worker.busy() && self.tickets.back().is_some_and(|t| t.3);
+        // Повний рендер саме цього покоління вже рахується — лише зробити його остаточним.
+        if !interactive
+            && !big
+            && self.worker.busy()
+            && let Some(t) = self.tickets.back_mut()
+            && t.1 == tab.uid
+            && t.2 == tab.generation
+        {
+            t.3 = false;
+            r.requested = Some((tab.generation, true));
+            r.min_ticket = t.0;
             return;
         }
-        r.requested = Some(want);
+        let mode = if interactive {
+            if in_flight_interactive {
+                return;
+            }
+            if big { Mode::Preview } else { Mode::Full }
+        } else if big && r.preview {
+            Mode::PreviewThenFull
+        } else {
+            Mode::Full
+        };
         self.next_ticket += 1;
+        r.requested = Some((tab.generation, !interactive));
+        if !interactive {
+            r.min_ticket = self.next_ticket;
+        }
         self.worker
-            .request(Arc::new(tab.doc.clone()), self.next_ticket, want.1);
+            .request(Arc::new(tab.doc.clone()), self.next_ticket, mode);
         self.tickets
-            .push_back((self.next_ticket, tab.uid, want.0, want.1));
+            .push_back((self.next_ticket, tab.uid, tab.generation, interactive));
         while self.tickets.len() > 32 {
             self.tickets.pop_front();
         }
@@ -444,12 +483,18 @@ impl Shell {
         let Some(res) = self.worker.poll() else {
             return;
         };
-        let Some(&(_, uid, generation, preview)) =
-            self.tickets.iter().find(|t| t.0 == res.generation)
-        else {
+        let Some(&(_, uid, generation, _)) = self.tickets.iter().find(|t| t.0 == res.ticket) else {
             return;
         };
+        let preview = res.preview;
         let r = self.renders.entry(uid).or_default();
+        // Скасований запит або старіше за показане — не показувати (див. `schedule`).
+        if res.ticket < r.min_ticket
+            || generation < r.shown_generation
+            || (generation == r.shown_generation && preview && !r.preview)
+        {
+            return;
+        }
         // Рівень 0 при збільшенні — чіткі пікселі; зменшені рівні показуються при масштабі < 100 %
         // і трохи розтягуються, тож для них — лінійна фільтрація.
         let opts = |level: usize| TextureOptions {
