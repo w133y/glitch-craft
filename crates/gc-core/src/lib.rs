@@ -2,6 +2,8 @@ pub mod doc;
 pub mod fx;
 pub mod history;
 pub mod params;
+pub mod preset;
+pub mod project;
 
 pub use doc::{DocError, Document, EffectInstance, ImageLayer, Layer, LayerId, LayerKind, Mask};
 pub use fx::{Adjustments, BlendMode, Chromatic, EpsilonGlow, JpegGlitch, PostFx, Tint};
