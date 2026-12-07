@@ -12,6 +12,7 @@ gc-core.workspace = true
 gc-palette.workspace = true
 gc-algos.workspace = true
 gc-gpu.workspace = true
+gc-video.workspace = true
 image.workspace = true
 blake3.workspace = true
 eframe.workspace = true

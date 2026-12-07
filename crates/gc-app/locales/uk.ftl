@@ -375,3 +375,46 @@ preset-topo-map = Топокарта
 pdesc-topo-map = Топографічна карта з горизонталями в сепії.
 preset-low-poly = Low-poly мозаїка
 pdesc-low-poly = Мозаїка з трикутників у 16 класичних кольорах.
+
+## План 7b: відео
+dlg-video = Відео
+msg-no-ffmpeg = Для відео потрібен FFmpeg: покладіть ffmpeg.exe і ffprobe.exe поруч із програмою (або в теку ffmpeg\bin) чи додайте їх у PATH.
+tl-play = Відтворити (пробіл)
+tl-pause = Пауза (пробіл)
+tl-prev = Попередній кадр (←, Shift+← — 10 кадрів)
+tl-next = Наступний кадр (→, Shift+→ — 10 кадрів)
+tl-to-in = На початок обрізки (Home)
+tl-to-out = На кінець обрізки (End)
+tl-loop = Повтор
+tl-speed = Швидкість відтворення
+tl-set-in = Початок
+tl-set-out = Кінець
+tl-set-in-tip = Обрізати відео до поточного кадру (I). Маркери на шкалі можна перетягувати.
+tl-set-out-tip = Обрізати відео після поточного кадру (O). Маркери на шкалі можна перетягувати.
+tl-trim = Обрізка:
+tl-frame = кадр { $n } з { $total }
+tl-frames = { $n ->
+    [one] { $n } кадр
+    [few] { $n } кадри
+   *[many] { $n } кадрів
+}
+menu-export-video = Експорт відео…
+exp-title = Експорт відео
+exp-format = Формат
+exp-quality = Якість
+exp-scale = Масштаб
+exp-speed = Швидкість
+exp-audio = Звук
+exp-no-audio = у джерелі немає звуку
+exp-gif-fps = Кадрів/с у GIF
+exp-range = Буде експортовано: { $range }
+exp-hint = Ефекти й маски всіх шарів застосовуються до кожного кадру.
+exp-start = Експортувати…
+exp-cancel = Скасувати
+exp-progress = Кадр { $done } з { $total }
+exp-close = Закрити
+msg-exported = Збережено { $file }
+msg-export-failed = Не вдалося експортувати: { $err }
+msg-export-errors = Збережено { $file }; у { $n } кадрах деякі шари не застосувалися
+msg-cancelled = Експорт скасовано
+msg-export-same-file = не можна перезаписати відео-джерело — виберіть інший файл

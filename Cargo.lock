@@ -1419,6 +1419,7 @@ dependencies = [
  "gc-core",
  "gc-gpu",
  "gc-palette",
+ "gc-video",
  "image",
  "rfd",
  "unic-langid",

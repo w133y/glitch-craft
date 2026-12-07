@@ -48,6 +48,8 @@ pub struct DocTab {
     pub selection: Option<Selection>,
     /// Штрих кисті маски, що триває: (шар, штрих, маска створена цим штрихом — знімок шару без неї).
     stroke: Option<(LayerId, Stroke, Option<Layer>)>,
+    /// Відео-джерело: `doc.source` — поточний кадр.
+    pub video: Option<crate::video::VideoTab>,
 }
 
 impl DocTab {
@@ -66,12 +68,19 @@ impl DocTab {
             edit: EditSession::default(),
             selection: None,
             stroke: None,
+            video: None,
         }
     }
 
     /// Позначити документ зміненим.
     pub fn changed(&mut self) {
         self.dirty = true;
+        self.generation += 1;
+    }
+
+    /// Змінилося джерело (кадр відео): перерендерити без позначки «не збережено».
+    pub fn set_source(&mut self, img: gc_core::Image) {
+        self.doc.source = img;
         self.generation += 1;
     }
 

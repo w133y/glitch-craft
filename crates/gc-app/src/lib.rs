@@ -1,5 +1,6 @@
 //! Застосунок Glitch Craft: Photoshop-подібна оболонка над gc-core / gc-algos / gc-gpu.
 pub mod canvas;
+pub mod export;
 pub mod i18n;
 pub mod mask_paint;
 pub mod presets;
@@ -9,6 +10,7 @@ pub mod state;
 pub mod theme;
 pub mod thumbs;
 pub mod ui;
+pub mod video;
 pub mod worker;
 
 use eframe::egui::{self, TextureHandle, TextureOptions};
@@ -101,6 +103,12 @@ pub struct Shell {
     /// Точки виділення, яке зараз тягнуть (координати документа).
     pub sel_drag: Option<Vec<[f32; 2]>>,
     mask_tex: Option<((u64, LayerId, u64), TextureHandle)>,
+    repaint: Option<egui::Context>,
+    /// FFmpeg: `None` — ще не шукали; `Some(None)` — не знайдено.
+    video_tools: Option<Option<Arc<gc_video::Tools>>>,
+    /// Пробіл натиснуто без руху миші (короткий натиск — відтворення).
+    space_tap: bool,
+    pub export: export::ExportState,
 }
 
 impl Shell {
@@ -129,7 +137,11 @@ impl Shell {
             feather: 0.0,
             sel_drag: None,
             mask_tex: None,
-            worker: RenderWorker::new(accel.clone(), repaint),
+            worker: RenderWorker::new(accel.clone(), repaint.clone()),
+            repaint,
+            video_tools: None,
+            space_tap: false,
+            export: export::ExportState::default(),
             accel,
             tickets: VecDeque::new(),
             next_ticket: 0,
@@ -199,10 +211,44 @@ impl Shell {
         }
     }
 
+    /// FFmpeg (шукається один раз).
+    pub fn video_tools(&mut self) -> Option<Arc<gc_video::Tools>> {
+        self.video_tools
+            .get_or_insert_with(|| gc_video::Tools::locate().map(Arc::new))
+            .clone()
+    }
+
     pub fn open(&mut self, path: PathBuf) {
         let file = path
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().to_string());
+        let is_gif = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("gif"));
+        if gc_video::is_video_path(&path) {
+            match self.video_tools() {
+                Some(tools) => {
+                    match video::open_video(tools, &path, self.repaint.clone()) {
+                        Ok(tab) => self.add_tab(tab),
+                        Err(e) => {
+                            let text = self.i18n.tr_args(
+                                "msg-open-failed",
+                                &[("file", file.into()), ("err", e.into())],
+                            );
+                            self.notify(text, true);
+                        }
+                    }
+                    return;
+                }
+                // GIF без FFmpeg — як звичайне зображення (перший кадр).
+                None if is_gif => {}
+                None => {
+                    let text = self.tr("msg-no-ffmpeg");
+                    self.notify(text, true);
+                    return;
+                }
+            }
+        }
         match state::open_path(&path) {
             Ok((tab, warnings)) => {
                 self.add_tab(tab);
@@ -226,10 +272,12 @@ impl Shell {
             .add_filter(
                 self.tr("dlg-supported"),
                 &[
-                    "png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff", "gcraft",
+                    "png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff", "gcraft", "mp4",
+                    "mov", "m4v", "webm", "mkv", "avi",
                 ],
             )
             .add_filter(self.tr("dlg-project"), &["gcraft"])
+            .add_filter(self.tr("dlg-video"), gc_video::VIDEO_EXTENSIONS)
             .pick_file();
         if let Some(p) = picked {
             self.open(p);
@@ -272,6 +320,88 @@ impl Shell {
         }
     }
 
+    /// Вікно «Експорт відео» (лише для вкладки з відео).
+    pub fn open_export(&mut self) {
+        if self.tab().is_some_and(|t| t.video.is_some()) {
+            self.export.open = true;
+        }
+    }
+
+    /// Діалог збереження з розширенням вибраного формату.
+    pub fn export_dialog(&self) -> Option<PathBuf> {
+        let t = self.tab()?;
+        let ext = self.export.opts.format.extension();
+        let stem = std::path::Path::new(&t.title)
+            .file_stem()
+            .map_or_else(|| "video".into(), |s| s.to_string_lossy().to_string());
+        rfd::FileDialog::new()
+            .add_filter(ext.to_uppercase(), &[ext])
+            .set_file_name(format!("{stem}-glitch.{ext}"))
+            .save_file()
+    }
+
+    /// Почати експорт активної вкладки-відео у файл `out`.
+    pub fn start_export(&mut self, out: PathBuf) {
+        let Some(t) = self.tabs.get_mut(self.active) else {
+            return;
+        };
+        t.commit_edit();
+        let Some(v) = t.video.as_ref() else { return };
+        // FFmpeg читав би файл, який сам перезаписує.
+        let same = |a: &std::path::Path, b: &std::path::Path| {
+            a == b
+                || std::fs::canonicalize(a)
+                    .ok()
+                    .zip(std::fs::canonicalize(b).ok())
+                    .is_some_and(|(a, b)| a == b)
+        };
+        if same(&out, &v.path) {
+            let text = self.tr1("msg-export-failed", "err", self.tr("msg-export-same-file"));
+            self.notify(text, true);
+            return;
+        }
+        let req = export::Request {
+            tools: v.tools.clone(),
+            source: v.path.clone(),
+            info: v.info.clone(),
+            range: (v.in_point, v.out_point + 1),
+            layers: t.doc.layers.clone(),
+            accel: if self.use_gpu {
+                self.accel.clone()
+            } else {
+                None
+            },
+            out,
+        };
+        self.export.start(req, self.repaint.clone());
+    }
+
+    fn receive_export(&mut self) {
+        let Some(o) = self.export.poll() else { return };
+        let (text, error) = match o {
+            export::Outcome::Saved {
+                file,
+                frames_with_errors: 0,
+            } => (self.tr1("msg-exported", "file", file), false),
+            export::Outcome::Saved {
+                file,
+                frames_with_errors: n,
+            } => (
+                self.i18n.tr_args(
+                    "msg-export-errors",
+                    &[("file", file.into()), ("n", n.into())],
+                ),
+                true,
+            ),
+            export::Outcome::Cancelled => (self.tr("msg-cancelled"), false),
+            export::Outcome::Failed(e) => (self.tr1("msg-export-failed", "err", e), true),
+        };
+        if !error {
+            self.export.open = false;
+        }
+        self.notify(text, error);
+    }
+
     pub fn checker(&mut self, ctx: &egui::Context) -> TextureHandle {
         self.checker
             .get_or_insert_with(|| canvas::checker_texture(ctx))
@@ -284,8 +414,10 @@ impl Shell {
             return;
         };
         let dragging = tab.edit.is_open() && ctx.input(|i| i.pointer.any_down());
-        let big = tab.doc.width as u64 * tab.doc.height as u64 > PREVIEW_PX;
-        let want = (tab.generation, dragging && big);
+        let playing = tab.video.as_ref().is_some_and(|v| v.playing());
+        // Зменшувати має сенс, лише якщо виграш відчутний (1080p рендериться повністю).
+        let big = tab.doc.width as u64 * tab.doc.height as u64 > PREVIEW_PX * 3 / 2;
+        let want = (tab.generation, (dragging || playing) && big);
         let r = self.renders.entry(tab.uid).or_default();
         if r.requested == Some(want) || r.requested == Some((tab.generation, false)) {
             return;
@@ -293,7 +425,8 @@ impl Shell {
         // Під час перетягування не перебиваємо preview, що вже рахується: інакше багатошаровий
         // стек ніколи не встигне завершитися. Повний рендер перебиваємо завжди.
         let in_flight_preview = self.worker.busy() && self.tickets.back().is_some_and(|t| t.3);
-        if want.1 && in_flight_preview {
+        // Під час відтворення так само: кадри, що не встигли, пропускаються.
+        if (want.1 && in_flight_preview) || (playing && self.worker.busy()) {
             return;
         }
         r.requested = Some(want);
@@ -464,6 +597,9 @@ impl Shell {
         if pressed(sc(cmd, Key::O)) {
             self.open_dialog();
         }
+        if pressed(sc(cmd_shift, Key::E)) {
+            self.open_export();
+        }
         if pressed(sc(cmd_shift, Key::S)) {
             self.save(true);
         }
@@ -562,6 +698,82 @@ impl Shell {
             }
         }
         self.space_down = !typing && ctx.input(|i| i.key_down(Key::Space));
+        if !typing {
+            self.video_keys(ctx);
+        }
+    }
+
+    /// Клавіші відео: короткий Space — відтворення/пауза (утримання — рука), ← → кадр
+    /// (Shift — 10 кадрів), I / O — початок / кінець обрізки, Home / End.
+    fn video_keys(&mut self, ctx: &egui::Context) {
+        use egui::Key;
+        let (pressed, released, moved) = ctx.input(|i| {
+            (
+                i.key_pressed(Key::Space),
+                i.key_released(Key::Space),
+                i.pointer.any_down() || i.pointer.delta() != egui::Vec2::ZERO,
+            )
+        });
+        if pressed {
+            self.space_tap = true;
+        } else if moved && self.space_down {
+            self.space_tap = false;
+        }
+        let tap = released && std::mem::take(&mut self.space_tap);
+        let Some(v) = self
+            .tabs
+            .get_mut(self.active)
+            .and_then(|t| t.video.as_mut())
+        else {
+            return;
+        };
+        if tap {
+            v.toggle();
+        }
+        ctx.input(|i| {
+            let m = i.modifiers;
+            if !(m.is_none() || m.shift_only()) {
+                return;
+            }
+            let n = if m.shift { 10 } else { 1 };
+            if i.key_pressed(Key::ArrowLeft) {
+                v.step(-n);
+            }
+            if i.key_pressed(Key::ArrowRight) {
+                v.step(n);
+            }
+            if i.key_pressed(Key::I) {
+                v.set_in(v.frame);
+            }
+            if i.key_pressed(Key::O) {
+                v.set_out(v.frame);
+            }
+            if i.key_pressed(Key::Home) {
+                v.seek(v.in_point);
+            }
+            if i.key_pressed(Key::End) {
+                v.seek(v.out_point);
+            }
+        });
+    }
+
+    /// Нові кадри відео: активна вкладка показує, інші ставляться на паузу.
+    fn receive_video(&mut self, ctx: &egui::Context) {
+        let active = self.active;
+        for (i, t) in self.tabs.iter_mut().enumerate() {
+            let Some(v) = t.video.as_mut() else { continue };
+            if i != active {
+                v.pause();
+                continue;
+            }
+            let (img, next) = v.poll();
+            if let Some(img) = img {
+                t.set_source(img);
+            }
+            if let Some(d) = next {
+                ctx.request_repaint_after(d);
+            }
+        }
     }
 
     pub fn with_tab(&mut self, f: impl FnOnce(&mut DocTab)) {
@@ -605,6 +817,8 @@ impl Shell {
     pub fn update(&mut self, ctx: &egui::Context) {
         self.dropped_files(ctx);
         self.hotkeys(ctx);
+        self.receive_video(ctx);
+        self.receive_export();
         self.receive(ctx);
         self.receive_thumbs(ctx);
     }

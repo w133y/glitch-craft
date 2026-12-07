@@ -1,0 +1,135 @@
+//! Вікно «Експорт відео».
+use crate::Shell;
+use crate::theme;
+use eframe::egui::{self, RichText};
+use gc_video::Format;
+
+const SPEEDS: [f32; 7] = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 4.0];
+
+pub fn window(ctx: &egui::Context, s: &mut Shell) {
+    if !s.export.open {
+        return;
+    }
+    let Some(v) = s.tab().and_then(|t| t.video.as_ref()) else {
+        s.export.open = false;
+        return;
+    };
+    let info = v.info.clone();
+    let frames = v.out_point - v.in_point + 1;
+    let range = format!(
+        "{} – {} ({})",
+        v.timecode(v.in_point),
+        v.timecode(v.out_point + 1),
+        s.tr1("tl-frames", "n", frames)
+    );
+    let webm = v.tools.has_encoder("libvpx-vp9");
+    let progress = s.export.progress();
+    let mut open = true;
+    let mut start = false;
+    egui::Window::new(s.tr("exp-title"))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ctx, |ui| {
+            ui.add_enabled_ui(progress.is_none(), |ui| {
+                let o = &mut s.export.opts;
+                egui::Grid::new("export-grid")
+                    .num_columns(2)
+                    .spacing([12.0, 8.0])
+                    .show(ui, |ui| {
+                        ui.label(s.i18n.tr("exp-format"));
+                        ui.horizontal(|ui| {
+                            ui.selectable_value(&mut o.format, Format::Mp4, "MP4 (H.264)");
+                            ui.add_enabled_ui(webm, |ui| {
+                                ui.selectable_value(&mut o.format, Format::WebM, "WebM (VP9)");
+                            });
+                            ui.selectable_value(&mut o.format, Format::Gif, "GIF");
+                        });
+                        ui.end_row();
+                        let gif = o.format == Format::Gif;
+                        if !gif {
+                            ui.label(s.i18n.tr("exp-quality"));
+                            ui.add(egui::Slider::new(&mut o.quality, 1..=100));
+                            ui.end_row();
+                        }
+                        ui.label(s.i18n.tr("exp-scale"));
+                        ui.horizontal(|ui| {
+                            let mut pct = (o.scale * 100.0).round() as u32;
+                            ui.add(egui::Slider::new(&mut pct, 10..=100).suffix(" %"));
+                            o.scale = pct as f32 / 100.0;
+                            let (w, h) = (
+                                ((info.width as f32 * o.scale) as u32).max(2),
+                                ((info.height as f32 * o.scale) as u32).max(2),
+                            );
+                            ui.label(RichText::new(format!("{w} × {h}")).color(theme::TEXT_DIM));
+                        });
+                        ui.end_row();
+                        ui.label(s.i18n.tr("exp-speed"));
+                        egui::ComboBox::from_id_salt("export-speed")
+                            .selected_text(format!("{}×", o.speed))
+                            .show_ui(ui, |ui| {
+                                for sp in SPEEDS {
+                                    ui.selectable_value(&mut o.speed, sp, format!("{sp}×"));
+                                }
+                            });
+                        ui.end_row();
+                        if gif {
+                            ui.label(s.i18n.tr("exp-gif-fps"));
+                            ui.add(egui::Slider::new(&mut o.gif_fps, 1.0..=50.0).step_by(1.0));
+                            ui.end_row();
+                        } else {
+                            ui.label(s.i18n.tr("exp-audio"));
+                            ui.horizontal(|ui| {
+                                ui.add_enabled(
+                                    info.has_audio,
+                                    egui::Checkbox::without_text(&mut o.audio),
+                                );
+                                if !info.has_audio {
+                                    ui.label(
+                                        RichText::new(s.i18n.tr("exp-no-audio"))
+                                            .color(theme::TEXT_DIM),
+                                    );
+                                }
+                            });
+                            ui.end_row();
+                        }
+                    });
+            });
+            ui.add_space(4.0);
+            ui.label(s.tr1("exp-range", "range", range.clone()));
+            ui.label(
+                RichText::new(s.tr("exp-hint"))
+                    .color(theme::TEXT_DIM)
+                    .small(),
+            );
+            ui.add_space(6.0);
+            match progress {
+                Some((done, total)) => {
+                    let f = done as f32 / total.max(1) as f32;
+                    let text = s.i18n.tr_args(
+                        "exp-progress",
+                        &[("done", done.into()), ("total", total.into())],
+                    );
+                    ui.add(egui::ProgressBar::new(f).text(text).desired_width(360.0));
+                    if ui.button(s.tr("exp-cancel")).clicked() {
+                        s.export.cancel();
+                    }
+                    ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                }
+                None => {
+                    start = ui
+                        .add(egui::Button::new(RichText::new(s.tr("exp-start")).strong()))
+                        .clicked();
+                }
+            }
+        });
+    if start && let Some(out) = s.export_dialog() {
+        s.start_export(out);
+    }
+    if !open {
+        // Закриття вікна під час експорту — скасування.
+        s.export.cancel();
+        s.export.open = false;
+    }
+}

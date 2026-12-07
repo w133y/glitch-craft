@@ -28,6 +28,10 @@ pub fn menu(ui: &mut egui::Ui, s: &mut Shell) {
             if item(ui, s.tr("file-save-as"), "Ctrl+Shift+S", has_doc) {
                 s.save(true);
             }
+            let has_video = s.tab().is_some_and(|t| t.video.is_some());
+            if item(ui, s.tr("menu-export-video"), "Ctrl+Shift+E", has_video) {
+                s.open_export();
+            }
             if item(ui, s.tr("file-close"), "Ctrl+W", has_doc) {
                 s.close_tab(s.active);
             }

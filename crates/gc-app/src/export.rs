@@ -1,0 +1,116 @@
+//! Експорт відео у фоновому потоці: прогрес, скасування, підсумкове повідомлення.
+use gc_algos::Accel;
+use gc_core::Layer;
+use gc_video::export::ExportJob;
+use gc_video::{ExportOptions, Progress, Tools, VideoInfo};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, channel};
+
+pub struct Running {
+    pub progress: Arc<Progress>,
+    cancel: Arc<AtomicBool>,
+    done: Receiver<Result<(), String>>,
+    pub out: PathBuf,
+}
+
+/// Чим завершився експорт.
+pub enum Outcome {
+    Saved {
+        file: String,
+        frames_with_errors: u64,
+    },
+    Cancelled,
+    Failed(String),
+}
+
+#[derive(Default)]
+pub struct ExportState {
+    /// Вікно експорту відкрите.
+    pub open: bool,
+    pub opts: ExportOptions,
+    pub running: Option<Running>,
+}
+
+pub struct Request {
+    pub tools: Arc<Tools>,
+    pub source: PathBuf,
+    pub info: VideoInfo,
+    /// Кадри [in, out).
+    pub range: (u64, u64),
+    pub layers: Vec<Layer>,
+    pub accel: Option<Arc<dyn Accel>>,
+    pub out: PathBuf,
+}
+
+impl ExportState {
+    pub fn start(&mut self, req: Request, repaint: Option<eframe::egui::Context>) {
+        let progress = Arc::new(Progress::default());
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (tx, done) = channel();
+        let (p, c, opts, out) = (
+            progress.clone(),
+            cancel.clone(),
+            self.opts.clone(),
+            req.out.clone(),
+        );
+        std::thread::Builder::new()
+            .name("gc-export".into())
+            .spawn(move || {
+                let job = ExportJob {
+                    source: &req.source,
+                    info: &req.info,
+                    range: req.range,
+                    layers: &req.layers,
+                    opts: &opts,
+                    out: &req.out,
+                };
+                let r = gc_video::export_video(&req.tools, &job, req.accel, &p, &c);
+                let _ = tx.send(r);
+                if let Some(ctx) = repaint {
+                    ctx.request_repaint();
+                }
+            })
+            .expect("spawn export thread");
+        self.running = Some(Running {
+            progress,
+            cancel,
+            done,
+            out,
+        });
+    }
+
+    pub fn cancel(&self) {
+        if let Some(r) = &self.running {
+            r.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// (готово, усього) кадрів.
+    pub fn progress(&self) -> Option<(u64, u64)> {
+        self.running.as_ref().map(|r| {
+            (
+                r.progress.done.load(Ordering::Relaxed),
+                r.progress.total.load(Ordering::Relaxed),
+            )
+        })
+    }
+
+    pub fn poll(&mut self) -> Option<Outcome> {
+        let r = self.running.as_ref()?;
+        let res = r.done.try_recv().ok()?;
+        let r = self.running.take()?;
+        Some(match res {
+            Ok(()) => Outcome::Saved {
+                file: r
+                    .out
+                    .file_name()
+                    .map_or_else(String::new, |n| n.to_string_lossy().to_string()),
+                frames_with_errors: r.progress.frames_with_errors.load(Ordering::Relaxed),
+            },
+            Err(_) if r.cancel.load(Ordering::Relaxed) => Outcome::Cancelled,
+            Err(e) => Outcome::Failed(e),
+        })
+    }
+}

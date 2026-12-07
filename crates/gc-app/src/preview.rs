@@ -20,12 +20,17 @@ pub fn scale_image(img: &Image, s: f64) -> Image {
     if s >= 1.0 {
         return img.clone();
     }
-    resize(
-        img,
-        dim(img.width(), s),
-        dim(img.height(), s),
-        FilterType::Triangle,
-    )
+    let (tw, th) = (dim(img.width(), s), dim(img.height(), s));
+    // Спершу швидкі половинки 2×2 (resize з Triangle повільний на великих кадрах), далі —
+    // точний розмір з уже меншого зображення.
+    let mut cur = std::borrow::Cow::Borrowed(img);
+    while cur.width().div_ceil(2) >= tw && cur.height().div_ceil(2) >= th && cur.width() > 1 {
+        cur = std::borrow::Cow::Owned(crate::worker::half(&cur));
+    }
+    if cur.dimensions() == (tw, th) {
+        return cur.into_owned();
+    }
+    resize(cur.as_ref(), tw, th, FilterType::Triangle)
 }
 
 fn scale_mask(m: &Mask, s: f64) -> Mask {
