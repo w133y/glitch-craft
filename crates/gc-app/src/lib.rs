@@ -1,9 +1,13 @@
 //! Застосунок Glitch Craft: Photoshop-подібна оболонка над gc-core / gc-algos / gc-gpu.
 pub mod canvas;
 pub mod i18n;
+pub mod mask_paint;
+pub mod presets;
 pub mod preview;
+pub mod selection;
 pub mod state;
 pub mod theme;
+pub mod thumbs;
 pub mod ui;
 pub mod worker;
 
@@ -38,6 +42,11 @@ pub enum Tool {
     Move,
     Hand,
     Zoom,
+    RectSelect,
+    EllipseSelect,
+    Lasso,
+    Brush,
+    Eraser,
 }
 
 /// Що показано на полотні для вкладки.
@@ -80,6 +89,18 @@ pub struct Shell {
     tickets: VecDeque<(u64, u64, u64, bool)>,
     next_ticket: u64,
     checker: Option<TextureHandle>,
+    thumbs: thumbs::ThumbWorker,
+    thumb_tex: HashMap<String, TextureHandle>,
+    thumb_src: HashMap<(u64, [u32; 2]), Arc<Image>>,
+    /// Панель «Ефекти»: сітка мініатюр (true) або список.
+    pub effects_grid: bool,
+    /// Кисть маски (спільна для кисті й гумки).
+    pub brush: mask_paint::Brush,
+    /// Розтушовування нового виділення, пікселі документа.
+    pub feather: f32,
+    /// Точки виділення, яке зараз тягнуть (координати документа).
+    pub sel_drag: Option<Vec<[f32; 2]>>,
+    mask_tex: Option<((u64, LayerId, u64), TextureHandle)>,
 }
 
 impl Shell {
@@ -100,6 +121,14 @@ impl Shell {
             space_down: false,
             show_about: false,
             reset_layout: false,
+            thumbs: thumbs::ThumbWorker::new(repaint.clone()),
+            thumb_tex: HashMap::new(),
+            thumb_src: HashMap::new(),
+            effects_grid: true,
+            brush: mask_paint::Brush::default(),
+            feather: 0.0,
+            sel_drag: None,
+            mask_tex: None,
             worker: RenderWorker::new(accel.clone(), repaint),
             accel,
             tickets: VecDeque::new(),
@@ -163,6 +192,7 @@ impl Shell {
         if i < self.tabs.len() {
             let t = self.tabs.remove(i);
             self.renders.remove(&t.uid);
+            self.thumb_src.retain(|k, _| k.0 != t.uid);
             if self.active >= self.tabs.len() {
                 self.active = self.tabs.len().saturating_sub(1);
             }
@@ -323,6 +353,93 @@ impl Shell {
         r.errors = res.errors;
     }
 
+    /// Мініатюра за ключем; якщо її ще немає — запит у фоновий потік (повертає `None`).
+    /// `size_px` — розмір у фізичних пікселях; джерело — активний документ.
+    pub fn thumb(
+        &mut self,
+        key: &str,
+        size_px: [u32; 2],
+        layers: impl FnOnce() -> Vec<gc_core::Layer>,
+    ) -> Option<TextureHandle> {
+        if let Some(t) = self.thumb_tex.get(key) {
+            return Some(t.clone());
+        }
+        if self.thumbs.is_pending(key) {
+            return None;
+        }
+        let tab = self.tabs.get(self.active)?;
+        let src = self
+            .thumb_src
+            .entry((tab.uid, size_px))
+            .or_insert_with(|| {
+                Arc::new(thumbs::thumb_source(
+                    &tab.doc.source,
+                    size_px[0],
+                    size_px[1],
+                ))
+            })
+            .clone();
+        self.thumbs.request(key, src, layers());
+        None
+    }
+
+    fn receive_thumbs(&mut self, ctx: &egui::Context) {
+        let done = self.thumbs.poll();
+        if done.is_empty() {
+            return;
+        }
+        if self.thumb_tex.len() > 1000 {
+            self.thumb_tex.clear();
+        }
+        for (k, img) in done {
+            let t = ctx.load_texture(&k, color_image(&img), TextureOptions::NEAREST);
+            self.thumb_tex.insert(k, t);
+        }
+    }
+
+    /// Напівпрозоре червоне накладення там, де маска вибраного шару ховає ефект
+    /// (зменшене до ≤ 1024 px по більшій стороні; оновлюється при зміні документа).
+    pub fn mask_overlay(&mut self, ctx: &egui::Context) -> Option<TextureHandle> {
+        let t = self.tabs.get(self.active)?;
+        let id = t.selected?;
+        let m = t.doc.find(id)?.mask.as_ref()?;
+        let key = (t.uid, id, t.generation);
+        if let Some((k, tex)) = &self.mask_tex
+            && *k == key
+        {
+            return Some(tex.clone());
+        }
+        let sc = (1024.0 / m.width.max(m.height) as f32).min(1.0);
+        let (ow, oh) = (
+            ((m.width as f32 * sc) as usize).max(1),
+            ((m.height as f32 * sc) as usize).max(1),
+        );
+        let mut px = Vec::with_capacity(ow * oh);
+        for y in 0..oh {
+            let sy = ((y as f32 + 0.5) / sc) as u32;
+            for x in 0..ow {
+                let v = m.get(((x as f32 + 0.5) / sc) as u32, sy);
+                let a = ((255 - v) as u32 * 120 / 255) as u8;
+                px.push(egui::Color32::from_rgba_unmultiplied(255, 40, 40, a));
+            }
+        }
+        let img = egui::ColorImage::new([ow, oh], px);
+        let tex = match self.mask_tex.take() {
+            Some((_, mut tex)) => {
+                tex.set(img, TextureOptions::LINEAR);
+                tex
+            }
+            None => ctx.load_texture("mask-overlay", img, TextureOptions::LINEAR),
+        };
+        self.mask_tex = Some((key, tex.clone()));
+        Some(tex)
+    }
+
+    /// Чи чекають мініатюри в черзі (для тестів).
+    pub fn thumbs_busy(&self) -> bool {
+        self.thumbs.busy()
+    }
+
     pub fn rendering(&self) -> bool {
         self.worker.busy()
     }
@@ -388,19 +505,61 @@ impl Shell {
             }
         }
         if !typing {
-            ctx.input(|i| {
+            if pressed(sc(cmd, Key::D)) {
+                self.with_tab(|t| t.selection = None);
+            }
+            if pressed(sc(cmd_shift, Key::I)) {
+                self.with_tab(|t| {
+                    if let Some(s) = &mut t.selection {
+                        s.inverted = !s.inverted;
+                    }
+                });
+            }
+            let (tool, size) = ctx.input(|i| {
+                let mut tool = None;
+                let mut size = 1.0f32;
                 if i.modifiers.is_none() {
-                    if i.key_pressed(Key::V) {
-                        self.tool = Tool::Move;
+                    for (k, t) in [
+                        (Key::V, Tool::Move),
+                        (Key::H, Tool::Hand),
+                        (Key::Z, Tool::Zoom),
+                        (Key::L, Tool::Lasso),
+                        (Key::B, Tool::Brush),
+                        (Key::E, Tool::Eraser),
+                    ] {
+                        if i.key_pressed(k) {
+                            tool = Some(t);
+                        }
                     }
-                    if i.key_pressed(Key::H) {
-                        self.tool = Tool::Hand;
+                    if i.key_pressed(Key::M) {
+                        // Повторне M перемикає прямокутник ↔ еліпс.
+                        tool = Some(if self.tool == Tool::RectSelect {
+                            Tool::EllipseSelect
+                        } else {
+                            Tool::RectSelect
+                        });
                     }
-                    if i.key_pressed(Key::Z) {
-                        self.tool = Tool::Zoom;
+                    if i.key_pressed(Key::OpenBracket) {
+                        size = 1.0 / 1.25;
+                    }
+                    if i.key_pressed(Key::CloseBracket) {
+                        size = 1.25;
+                    }
+                    if i.key_pressed(Key::Escape) {
+                        size = 0.0;
                     }
                 }
+                (tool, size)
             });
+            if let Some(t) = tool {
+                self.tool = t;
+            }
+            if size == 0.0 {
+                self.sel_drag = None;
+                self.with_tab(|t| t.selection = None);
+            } else if size != 1.0 {
+                self.brush.radius = (self.brush.radius * size).clamp(1.0, 1000.0);
+            }
         }
         self.space_down = !typing && ctx.input(|i| i.key_down(Key::Space));
     }
@@ -419,6 +578,11 @@ impl Shell {
                 if t.edit.is_open() {
                     t.commit_edit();
                 }
+            }
+        }
+        if !ctx.input(|i| i.pointer.primary_down()) {
+            for t in &mut self.tabs {
+                t.end_stroke();
             }
         }
     }
@@ -442,6 +606,7 @@ impl Shell {
         self.dropped_files(ctx);
         self.hotkeys(ctx);
         self.receive(ctx);
+        self.receive_thumbs(ctx);
     }
 
     /// Логіка кадру після малювання: закриття серій змін, запит рендеру.

@@ -76,7 +76,22 @@ fn settle(h: &mut Harness<'static, GlitchApp>) {
     h.state_mut()
         .shell
         .wait_render(&ctx, Duration::from_secs(120));
+    // Мініатюри: кадри запитують, потік рахує, наступні кадри завантажують текстури.
+    let t0 = std::time::Instant::now();
+    loop {
+        h.run_steps(1);
+        if !h.state().shell.thumbs_busy() || t0.elapsed() > Duration::from_secs(60) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
     h.run_steps(3);
+}
+
+fn show_panel(h: &mut Harness<'static, GlitchApp>, p: gc_app::ui::Panel) {
+    let dock = &mut h.state_mut().dock;
+    let path = dock.find_tab(&p).expect("panel");
+    dock.set_active_tab(path).unwrap();
 }
 
 #[test]
@@ -142,4 +157,120 @@ fn closing_last_document_keeps_app_running() {
     h.run_steps(3);
     assert!(h.state().shell.tabs.is_empty());
     snap(&mut h, "05-after-close");
+}
+
+#[test]
+fn effects_gallery_and_area_effect() {
+    use gc_app::selection::{Selection, Shape};
+    let mut h = harness();
+    let mut tab = sample_tab();
+    // Ефект лише в овальній області + активне прямокутне виділення («мурахи»).
+    tab.selection = Some(Selection::new(
+        Shape::Ellipse {
+            a: [80.0, 60.0],
+            b: [520.0, 460.0],
+        },
+        24.0,
+    ));
+    tab.apply_effect("halftone", false);
+    let masked = tab.selected.unwrap();
+    assert!(tab.doc.find(masked).unwrap().mask.is_some());
+    tab.selection = Some(Selection::new(
+        Shape::Rect {
+            a: [600.0, 120.0],
+            b: [900.0, 400.0],
+        },
+        0.0,
+    ));
+    h.state_mut().shell.add_tab(tab);
+    settle(&mut h);
+    snap(&mut h, "06-gallery-area");
+    // Кисть: червоним — де ефект прихований маскою.
+    h.state_mut().shell.tool = gc_app::Tool::Brush;
+    h.run_steps(3);
+    snap(&mut h, "07-mask-overlay");
+}
+
+#[test]
+fn presets_panel() {
+    let mut h = harness();
+    h.state_mut().shell.add_tab(sample_tab());
+    show_panel(&mut h, gc_app::ui::Panel::Presets);
+    settle(&mut h);
+    snap(&mut h, "08-presets");
+}
+
+fn drag(h: &mut Harness<'static, GlitchApp>, from: egui::Pos2, to: egui::Pos2) {
+    use egui::{Event, Modifiers, PointerButton};
+    h.event(Event::PointerMoved(from));
+    h.run_steps(1);
+    h.event(Event::PointerButton {
+        pos: from,
+        button: PointerButton::Primary,
+        pressed: true,
+        modifiers: Modifiers::NONE,
+    });
+    h.run_steps(1);
+    for i in 1..=10 {
+        let t = i as f32 / 10.0;
+        h.event(Event::PointerMoved(from + (to - from) * t));
+        h.run_steps(1);
+    }
+    h.event(Event::PointerButton {
+        pos: to,
+        button: PointerButton::Primary,
+        pressed: false,
+        modifiers: Modifiers::NONE,
+    });
+    h.run_steps(2);
+}
+
+#[test]
+fn mouse_selection_then_brush() {
+    let mut h = harness();
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    let rect = h
+        .ctx
+        .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("canvas-rect")))
+        .expect("canvas");
+    let c = rect.center();
+    // Прямокутне виділення мишею → клік по ефекту створює шар з маскою.
+    h.state_mut().shell.tool = gc_app::Tool::RectSelect;
+    drag(
+        &mut h,
+        c - egui::vec2(100.0, 80.0),
+        c + egui::vec2(100.0, 80.0),
+    );
+    let tab = h.state().shell.tab().unwrap();
+    let Some(gc_app::selection::Selection {
+        shape: gc_app::selection::Shape::Rect { a, b },
+        ..
+    }) = tab.selection.clone()
+    else {
+        panic!("no rect selection: {:?}", tab.selection)
+    };
+    let z = tab.view.zoom;
+    assert!(((b[0] - a[0]) - 200.0 / z).abs() < 3.0, "{a:?} {b:?}");
+    h.state_mut()
+        .shell
+        .with_tab(|t| t.apply_effect("bayer-matrix", false));
+    let id = h.state().shell.tab().unwrap().selected.unwrap();
+    let steps = h.state().shell.tab().unwrap().history.position();
+    // Кисть: мазок поза виділенням відкриває ефект і там — один крок історії.
+    h.state_mut().shell.tool = gc_app::Tool::Brush;
+    drag(
+        &mut h,
+        rect.min + egui::vec2(40.0, 40.0),
+        rect.min + egui::vec2(160.0, 40.0),
+    );
+    let tab = h.state().shell.tab().unwrap();
+    assert_eq!(tab.history.position(), steps + 1);
+    let m = tab.doc.find(id).unwrap().mask.as_ref().unwrap();
+    let p = tab.view.to_image(
+        rect.min + egui::vec2(100.0, 40.0),
+        rect,
+        egui::vec2(m.width as f32, m.height as f32),
+    );
+    assert_eq!(m.get(p.x as u32, p.y as u32), 255);
 }

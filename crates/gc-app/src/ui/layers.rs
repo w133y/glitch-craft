@@ -12,6 +12,7 @@ struct Row {
     name: String,
     icon: &'static str,
     visible: bool,
+    masked: bool,
     /// Непрозорість / режим, якщо не за замовчуванням.
     extra: String,
 }
@@ -30,6 +31,7 @@ fn rows(layers: &[Layer], depth: usize, t: &I18n, out: &mut Vec<Row>) {
             name: l.name.clone(),
             icon,
             visible: l.visible,
+            masked: l.mask.is_some(),
             extra: [
                 (l.blend != BlendMode::Normal).then(|| t.tr(&widgets::blend_key(l.blend))),
                 (l.opacity < 1.0).then(|| format!("{:.0}%", l.opacity * 100.0)),
@@ -106,6 +108,42 @@ fn buttons(ui: &mut egui::Ui, s: &mut Shell) {
         if b(ui, sel, "🗑", s.tr("layer-delete")) {
             s.with_tab(DocTab::delete_selected);
         }
+        ui.separator();
+        let has_sel = s.tab().is_some_and(|t| t.selection.is_some());
+        let has_mask = s
+            .tab()
+            .and_then(|t| t.doc.find(t.selected?))
+            .is_some_and(|l| l.mask.is_some());
+        ui.add_enabled_ui(sel, |ui| {
+            ui.menu_button("🎭", |ui| {
+                if ui
+                    .add_enabled(has_sel, egui::Button::new(s.tr("mask-from-selection")))
+                    .clicked()
+                {
+                    s.with_tab(|t| t.mask_from_selection());
+                }
+                if ui
+                    .add_enabled(has_mask, egui::Button::new(s.tr("mask-invert")))
+                    .clicked()
+                {
+                    s.with_tab(|t| t.invert_mask());
+                }
+                if ui
+                    .add_enabled(has_mask, egui::Button::new(s.tr("mask-delete")))
+                    .clicked()
+                {
+                    s.with_tab(|t| t.remove_mask());
+                }
+                ui.separator();
+                ui.label(
+                    RichText::new(s.tr("mask-hint"))
+                        .small()
+                        .color(theme::TEXT_DIM),
+                );
+            })
+            .response
+            .on_hover_text(s.tr("mask-menu"));
+        });
     });
 }
 
@@ -146,7 +184,8 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                         toggle = Some(r.id);
                     }
                     ui.add_space(r.depth as f32 * 14.0);
-                    let mut text = RichText::new(format!("{}  {}", r.icon, r.name));
+                    let mask = if r.masked { "  🎭" } else { "" };
+                    let mut text = RichText::new(format!("{}  {}{mask}", r.icon, r.name));
                     if !r.visible {
                         text = text.color(theme::TEXT_DIM);
                     }
