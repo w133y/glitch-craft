@@ -1,0 +1,250 @@
+//! Полігональні мозаїки: кожна клітинка тесселяції заливається середнім кольором
+//! (найближчим у палітрі). Клітинку визначає функція ключа `(x, y) -> Key`.
+use crate::{Category, Effect, EffectCtx, EffectMeta, Features, util};
+use gc_core::params::{dropdown, toggle};
+use gc_core::{ControlDef, Image, ParamMap};
+
+pub type Key = (i64, i64, u8);
+
+const POLY_FEATURES: Features = Features {
+    palette: true,
+    depth: true,
+    dpi: true,
+    lum: false,
+};
+
+const fn meta(
+    id: &'static str,
+    name: &'static str,
+    description: &'static str,
+    controls: &'static [ControlDef],
+) -> EffectMeta {
+    EffectMeta {
+        id,
+        name,
+        category: Category::Polygon,
+        description,
+        features: POLY_FEATURES,
+        controls,
+    }
+}
+
+/// Трикутна сітка: основа `s`, висота рядка `h`, сусідні рядки зсунуті на пів основи.
+pub fn tri_key(x: u32, y: u32, s: f32, h: f32) -> Key {
+    let fy = (y as f32 + 0.5) / h;
+    let row = fy.floor();
+    let fx = (x as f32 + 0.5) / s - row * 0.5;
+    let col = fx.floor();
+    let upper = (fx - col) + (fy - row) > 1.0;
+    (col as i64, row as i64, upper as u8)
+}
+
+/// Шестикутна сітка (pointy-top), радіус `r`.
+pub fn hex_key(x: u32, y: u32, r: f32) -> Key {
+    let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+    let q = (3f32.sqrt() / 3.0 * px - py / 3.0) / r;
+    let rr = (2.0 / 3.0 * py) / r;
+    let (cx, cz) = (q, rr);
+    let cy = -cx - cz;
+    let (mut rx, ry, mut rz) = (cx.round(), cy.round(), cz.round());
+    let (dx, dy, dz) = ((rx - cx).abs(), (ry - cy).abs(), (rz - cz).abs());
+    if dx > dy && dx > dz {
+        rx = -ry - rz;
+    } else if dy <= dz {
+        rz = -rx - ry;
+    }
+    (rx as i64, rz as i64, 0)
+}
+
+/// Призматичне п'ятикутне замощення «будиночками»: пари рядів висотою 2H, ширина W,
+/// висота даху A. Верхній ряд — дахами вниз, нижній — дахами вгору.
+pub fn penta_key(x: u32, y: u32, vertical: bool) -> Key {
+    const W: f32 = 14.0;
+    const H: f32 = 9.0;
+    const A: f32 = 3.0;
+    let (px, py) = if vertical {
+        (y as f32 + 0.5, x as f32 + 0.5)
+    } else {
+        (x as f32 + 0.5, y as f32 + 0.5)
+    };
+    let band = (py / (2.0 * H)).floor();
+    let ly = py - band * 2.0 * H;
+    let f = px / W - (px / W).floor();
+    let tri = 1.0 - (2.0 * f - 1.0).abs();
+    let yb = H + A * (1.0 - 2.0 * tri);
+    if ly < yb {
+        (((px + W / 2.0) / W).floor() as i64, band as i64, 0)
+    } else {
+        ((px / W).floor() as i64, band as i64, 1)
+    }
+}
+
+pub const LOW_POLY_KINDS: &[&str] = &[
+    "isosceles",
+    "pyramid",
+    "sawtooth",
+    "half-equilateral",
+    "golden-triangle",
+    "arrowhead",
+];
+
+/// Low-poly: регулярні трикутні розбиття клітинки `s` за типом `kind`.
+pub fn low_poly_key(kind: &str, x: u32, y: u32, s: f32) -> Key {
+    match kind {
+        "isosceles" => return tri_key(x, y, s, s),
+        "golden-triangle" => return tri_key(x, y, s, s * 1.539),
+        _ => {}
+    }
+    let (fx, fy) = ((x as f32 + 0.5) / s, (y as f32 + 0.5) / s);
+    let (col, row) = (fx.floor(), fy.floor());
+    let (u, v) = (fx - col, fy - row);
+    let part = match kind {
+        "pyramid" => {
+            if v < u && v < 1.0 - u {
+                0
+            } else if v > u && v > 1.0 - u {
+                1
+            } else if u < 0.5 {
+                2
+            } else {
+                3
+            }
+        }
+        "half-equilateral" => {
+            if (col as i64 + row as i64) % 2 == 0 {
+                (v > u) as u8
+            } else {
+                (u + v > 1.0) as u8
+            }
+        }
+        "arrowhead" => {
+            let u = if row as i64 % 2 == 0 { u } else { 1.0 - u };
+            if v < 0.5 * u {
+                1
+            } else if v > 1.0 - 0.5 * u {
+                2
+            } else {
+                0
+            }
+        }
+        _ => (v > u) as u8, // sawtooth
+    };
+    (col as i64, row as i64, part)
+}
+
+const CELL: f32 = 16.0;
+
+pub struct TriPoly;
+static TRI_META: EffectMeta = meta(
+    "tri-poly",
+    "Tri-Poly",
+    "Equilateral triangle mosaic.",
+    &[],
+);
+impl Effect for TriPoly {
+    fn meta(&self) -> &EffectMeta {
+        &TRI_META
+    }
+    fn apply(&self, img: &Image, ctx: &EffectCtx, _p: &ParamMap) -> Image {
+        util::fill_cells(img, ctx.palette, |x, y| tri_key(x, y, CELL, CELL * 0.866))
+    }
+}
+
+pub struct HexaPoly;
+static HEXA_META: EffectMeta = meta("hexa-poly", "Hexa-Poly", "Hexagon mosaic.", &[]);
+impl Effect for HexaPoly {
+    fn meta(&self) -> &EffectMeta {
+        &HEXA_META
+    }
+    fn apply(&self, img: &Image, ctx: &EffectCtx, _p: &ParamMap) -> Image {
+        util::fill_cells(img, ctx.palette, |x, y| hex_key(x, y, CELL * 0.6))
+    }
+}
+
+pub struct PentaPoly;
+static PENTA_META: EffectMeta = meta(
+    "penta-poly",
+    "Penta-Poly",
+    "Interlocking pentagon (house-shaped) mosaic.",
+    &[toggle("vertical", "Vertical", false)],
+);
+impl Effect for PentaPoly {
+    fn meta(&self) -> &EffectMeta {
+        &PENTA_META
+    }
+    fn apply(&self, img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image {
+        let v = p.flag("vertical");
+        util::fill_cells(img, ctx.palette, |x, y| penta_key(x, y, v))
+    }
+}
+
+pub struct LowPoly;
+static LOW_META: EffectMeta = meta(
+    "low-poly",
+    "Low-Poly",
+    "Regular low-poly triangulation in several triangle layouts.",
+    &[dropdown("triangleType", "Triangle Type", LOW_POLY_KINDS, "isosceles")],
+);
+impl Effect for LowPoly {
+    fn meta(&self) -> &EffectMeta {
+        &LOW_META
+    }
+    fn apply(&self, img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image {
+        let kind = p.text("triangleType").to_string();
+        util::fill_cells(img, ctx.palette, |x, y| low_poly_key(&kind, x, y, CELL))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gc_palette::find_builtin;
+    use image::Rgba;
+    use std::collections::{HashMap, HashSet};
+
+    fn fixture() -> Image {
+        Image::from_fn(96, 80, |x, y| Rgba([(x * 2) as u8, (y * 3) as u8, ((x + y) * 2) as u8, 255]))
+    }
+
+    fn assert_cells_uniform(name: &str, key: impl Fn(u32, u32) -> Key) {
+        let img = fixture();
+        let pal = find_builtin("RGB 64").unwrap();
+        let out = util::fill_cells(&img, pal, &key);
+        let mut seen: HashMap<Key, [u8; 3]> = HashMap::new();
+        for (x, y, p) in out.enumerate_pixels() {
+            let c = [p[0], p[1], p[2]];
+            assert_eq!(*seen.entry(key(x, y)).or_insert(c), c, "{name} cell not uniform");
+        }
+        assert!(seen.len() > 4, "{name}: only {} cells", seen.len());
+    }
+
+    #[test]
+    fn every_layout_fills_cells_uniformly() {
+        assert_cells_uniform("tri", |x, y| tri_key(x, y, 16.0, 13.9));
+        assert_cells_uniform("hex", |x, y| hex_key(x, y, 9.6));
+        assert_cells_uniform("penta", |x, y| penta_key(x, y, false));
+        assert_cells_uniform("penta-v", |x, y| penta_key(x, y, true));
+        for k in LOW_POLY_KINDS {
+            assert_cells_uniform(k, |x, y| low_poly_key(k, x, y, 16.0));
+        }
+    }
+
+    #[test]
+    fn hex_cell_count_matches_area() {
+        let r = 9.6f32;
+        let cells: HashSet<Key> = (0..256 * 256).map(|i| hex_key(i % 256, i / 256, r)).collect();
+        let expected = 256.0 * 256.0 / (1.5 * 3f32.sqrt() * r * r);
+        let ratio = cells.len() as f32 / expected;
+        assert!((0.8..1.3).contains(&ratio), "{} vs {expected}", cells.len());
+    }
+
+    #[test]
+    fn layouts_split_cells_into_expected_parts() {
+        let parts = |k: &str| -> HashSet<u8> {
+            (0..16 * 16).map(|i| low_poly_key(k, i % 16, i / 16, 16.0).2).collect()
+        };
+        assert_eq!(parts("pyramid").len(), 4);
+        assert_eq!(parts("sawtooth").len(), 2);
+        assert_eq!(parts("arrowhead").len(), 3);
+    }
+}

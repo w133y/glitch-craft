@@ -1,4 +1,4 @@
-use crate::{Effect, basic, diffusion, ordered, patterned, shapes};
+use crate::{Effect, basic, diffusion, ordered, patterned, polygon, shapes};
 
 static ALL: &[&dyn Effect] = &[
     &basic::ColorSeparation,
@@ -36,6 +36,10 @@ static ALL: &[&dyn Effect] = &[
     &shapes::HeartGrid,
     &shapes::PopTone,
     &shapes::SquareMosaic,
+    &polygon::HexaPoly,
+    &polygon::LowPoly,
+    &polygon::PentaPoly,
+    &polygon::TriPoly,
 ];
 
 pub fn all() -> &'static [&'static dyn Effect] {
