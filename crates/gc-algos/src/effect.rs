@@ -1,0 +1,47 @@
+use gc_core::{ControlDef, Image, ParamMap};
+use gc_palette::Palette;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Category {
+    Basic,
+    ErrorDiffusion,
+    Ordered,
+    Patterned,
+    Polygon,
+    Glitch,
+    Special,
+    Halftone,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Features {
+    pub palette: bool,
+    pub depth: bool,
+    pub dpi: bool,
+    pub lum: bool,
+}
+
+impl Features {
+    pub const ALL: Self = Self { palette: true, depth: true, dpi: true, lum: true };
+    pub const NONE: Self = Self { palette: false, depth: false, dpi: false, lum: false };
+}
+
+pub struct EffectMeta {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub category: Category,
+    pub description: &'static str,
+    pub features: Features,
+    pub controls: &'static [ControlDef],
+}
+
+pub struct EffectCtx<'a> {
+    pub palette: &'a Palette,
+    pub seed: u64,
+}
+
+pub trait Effect: Send + Sync {
+    fn meta(&self) -> &EffectMeta;
+    /// `p` уже пройшов `sanitize`. Вихід — того ж розміру, альфа скопійована з входу.
+    fn apply(&self, img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image;
+}

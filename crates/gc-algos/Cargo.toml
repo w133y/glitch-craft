@@ -1,0 +1,13 @@
+[package]
+name = "gc-algos"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+gc-core.workspace = true
+gc-palette.workspace = true
+image.workspace = true
+rayon.workspace = true
+
+[dev-dependencies]
+blake3.workspace = true

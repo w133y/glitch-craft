@@ -1,0 +1,100 @@
+use gc_core::Image;
+use gc_palette::Palette;
+use image::Rgba;
+use rayon::prelude::*;
+
+pub fn luma(c: [f32; 3]) -> f32 {
+    0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
+}
+
+pub fn px_f32(p: &Rgba<u8>) -> [f32; 3] {
+    [p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0]
+}
+
+pub fn to_f32_buf(img: &Image) -> Vec<[f32; 3]> {
+    img.pixels().map(px_f32).collect()
+}
+
+/// Детермінований хеш-шум у [0, 1).
+pub fn hash2(x: u32, y: u32, seed: u64) -> f32 {
+    let mut h = (x as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ (y as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+        ^ seed.wrapping_mul(0x1656_67B1_9E37_79F9);
+    h ^= h >> 33;
+    h = h.wrapping_mul(0xFF51_AFD7_ED55_8CCD);
+    h ^= h >> 33;
+    h = h.wrapping_mul(0xC4CE_B9FE_1A85_EC53);
+    h ^= h >> 33;
+    (h >> 40) as f32 / (1u64 << 24) as f32
+}
+
+pub fn value_noise(x: f32, y: f32, seed: u64) -> f32 {
+    let (xi, yi) = (x.floor(), y.floor());
+    let s = |t: f32| t * t * (3.0 - 2.0 * t);
+    let (sx, sy) = (s(x - xi), s(y - yi));
+    let g = |dx: i64, dy: i64| hash2((xi as i64 + dx) as u32, (yi as i64 + dy) as u32, seed);
+    let a = g(0, 0) + (g(1, 0) - g(0, 0)) * sx;
+    let b = g(0, 1) + (g(1, 1) - g(0, 1)) * sx;
+    a + (b - a) * sy
+}
+
+pub fn fbm(x: f32, y: f32, seed: u64, octaves: u32) -> f32 {
+    let (mut sum, mut amp, mut freq, mut norm) = (0.0, 0.5, 1.0, 0.0);
+    for o in 0..octaves {
+        sum += amp * value_noise(x * freq, y * freq, seed.wrapping_add(o as u64));
+        norm += amp;
+        amp *= 0.5;
+        freq *= 2.0;
+    }
+    sum / norm
+}
+
+/// Усереднення блоками s×s (крайні блоки неповні).
+pub fn downscale_box(img: &Image, s: u32) -> Image {
+    let (w, h) = img.dimensions();
+    Image::from_fn(w.div_ceil(s), h.div_ceil(s), |bx, by| {
+        let (mut acc, mut n) = ([0u32; 4], 0u32);
+        for y in by * s..((by + 1) * s).min(h) {
+            for x in bx * s..((bx + 1) * s).min(w) {
+                let p = img.get_pixel(x, y);
+                for c in 0..4 {
+                    acc[c] += p[c] as u32;
+                }
+                n += 1;
+            }
+        }
+        Rgba(acc.map(|v| ((v + n / 2) / n) as u8))
+    })
+}
+
+pub fn upscale_nearest(img: &Image, w: u32, h: u32, s: u32) -> Image {
+    Image::from_fn(w, h, |x, y| *img.get_pixel(x / s, y / s))
+}
+
+/// Зсуває RGB на `t` (−1…1, частка повного діапазону).
+pub fn shift_luma(img: &mut Image, t: f32) {
+    let d = (t * 255.0).round() as i32;
+    for p in img.pixels_mut() {
+        for c in 0..3 {
+            p[c] = (p[c] as i32 + d).clamp(0, 255) as u8;
+        }
+    }
+}
+
+/// Попіксельне відображення: `f(x, y, rgb) -> [f32;3]`, потім найближчий колір палітри.
+/// Альфа зберігається.
+pub fn map_palette(img: &Image, pal: &Palette, f: impl Fn(u32, u32, [f32; 3]) -> [f32; 3] + Sync) -> Image {
+    let w = img.width() as usize;
+    let mut out = img.clone();
+    out.par_chunks_mut(w * 4).enumerate().for_each(|(y, row)| {
+        for x in 0..w {
+            let px = &mut row[x * 4..x * 4 + 4];
+            let c = [px[0] as f32 / 255.0, px[1] as f32 / 255.0, px[2] as f32 / 255.0];
+            let n = pal.nearest(f(x as u32, y as u32, c));
+            px[0] = n.0;
+            px[1] = n.1;
+            px[2] = n.2;
+        }
+    });
+    out
+}
