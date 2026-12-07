@@ -19,7 +19,7 @@ pub struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     name: String,
-    pipelines: Mutex<HashMap<&'static str, Arc<wgpu::ComputePipeline>>>,
+    pipelines: Mutex<HashMap<&'static str, Option<Arc<wgpu::ComputePipeline>>>>,
 }
 
 /// Параметри ядра: послідовність 32-бітних слів (u32 / f32 / i32), вирівняна до 16 байт.
@@ -145,29 +145,43 @@ impl Gpu {
         }))
     }
 
-    /// Скомпільований пайплайн ядра `name` (кешується). `src` — код без `common.wgsl`.
-    pub fn pipeline(&self, name: &'static str, src: &str) -> Arc<wgpu::ComputePipeline> {
+    /// Скомпільований пайплайн ядра `name` (кешується, разом із невдачею).
+    /// `src` — код без `common.wgsl`. Помилка компіляції → `None`.
+    pub fn pipeline(&self, name: &'static str, src: &str) -> Option<Arc<wgpu::ComputePipeline>> {
         let mut cache = self.pipelines.lock().expect("pipeline cache");
         cache
             .entry(name)
             .or_insert_with(|| {
+                let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
                 let module = self
                     .device
                     .create_shader_module(wgpu::ShaderModuleDescriptor {
                         label: Some(name),
-                        source: wgpu::ShaderSource::Wgsl(format!("{COMMON}\n{src}").into()),
+                        source: wgpu::ShaderSource::Wgsl(
+                            format!(
+                                "{COMMON}
+{src}"
+                            )
+                            .into(),
+                        ),
                     });
-                Arc::new(
-                    self.device
-                        .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                            label: Some(name),
-                            layout: None,
-                            module: &module,
-                            entry_point: Some("main"),
-                            compilation_options: Default::default(),
-                            cache: None,
-                        }),
-                )
+                let pl = self
+                    .device
+                    .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                        label: Some(name),
+                        layout: None,
+                        module: &module,
+                        entry_point: Some("main"),
+                        compilation_options: Default::default(),
+                        cache: None,
+                    });
+                match pollster::block_on(scope.pop()) {
+                    None => Some(Arc::new(pl)),
+                    Some(e) => {
+                        eprintln!("gc-gpu: kernel '{name}' failed: {e}");
+                        None
+                    }
+                }
             })
             .clone()
     }
@@ -325,7 +339,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         });
         let src = g.image(&img).unwrap();
         let dst = g.scratch(37 * 21 * 4).unwrap();
-        let pl = g.pipeline("test-copy", COPY);
+        let pl = g.pipeline("test-copy", COPY).unwrap();
         let mut job = g.job();
         job.dispatch(
             &pl,
@@ -334,6 +348,16 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
             groups(37, 21),
         );
         assert_eq!(job.read_image(&dst, 37, 21).unwrap(), img);
+    }
+
+    #[test]
+    fn broken_kernel_is_none_not_panic() {
+        let Some(g) = gpu() else { return };
+        assert!(g.pipeline("test-broken", "fn main( {").is_none());
+        assert!(
+            g.pipeline("test-broken", "fn main( {").is_none(),
+            "cached failure"
+        );
     }
 
     #[test]

@@ -122,3 +122,70 @@ fn blend_modes_match_cpu() {
         }
     }
 }
+
+#[test]
+fn adjustments_match_cpu() {
+    let Some(acc) = accel() else { return };
+    use gc_algos::Accel;
+    use gc_core::Adjustments;
+    let src = common::fixture(160, 120);
+    let set = |f: &dyn Fn(&mut Adjustments)| {
+        let mut a = Adjustments::default();
+        f(&mut a);
+        a
+    };
+    let cases: Vec<(&str, Adjustments, u8)> = vec![
+        ("bright", set(&|a| a.brightness = 140.0), 1),
+        (
+            "tone",
+            set(&|a| {
+                a.contrast = 160.0;
+                a.gamma = 70.0;
+                a.shadows = 80.0;
+                a.midtones = 30.0;
+                a.highlights = 20.0;
+            }),
+            1,
+        ),
+        (
+            "color",
+            set(&|a| {
+                a.saturation = 180.0;
+                a.hue = 75.0;
+            }),
+            1,
+        ),
+        (
+            "gray-thr",
+            set(&|a| {
+                a.grayscale = true;
+                a.threshold = true;
+                a.threshold_smoothing = 30.0;
+            }),
+            1,
+        ),
+        ("invert", set(&|a| a.invert = true), 1),
+        ("blur", set(&|a| a.blur = 45.0), 2),
+        ("sharpen", set(&|a| a.sharpen = 100.0), 2),
+        ("denoise", set(&|a| a.denoise = 100.0), 2),
+        (
+            "all",
+            set(&|a| {
+                a.denoise = 40.0;
+                a.blur = 12.0;
+                a.sharpen = 60.0;
+                a.brightness = 120.0;
+                a.hue = 200.0;
+                a.saturation = 50.0;
+                a.invert = true;
+            }),
+            2,
+        ),
+    ];
+    for (name, a, tol) in cases {
+        let cpu = gc_algos::adjust::apply_adjustments(&src, &a);
+        let gpu = acc.adjust(&src, &a).expect("gpu adjust");
+        let d = max_diff(&cpu, &gpu);
+        assert!(d <= tol, "{name}: max diff {d}");
+    }
+}
