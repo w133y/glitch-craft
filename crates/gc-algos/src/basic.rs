@@ -9,7 +9,12 @@ static COLOR_SEPARATION_META: EffectMeta = EffectMeta {
     name: "Color Separation",
     category: Category::Basic,
     description: "Pure quantization: each pixel becomes the nearest palette color.",
-    features: Features { palette: true, depth: true, dpi: false, lum: false },
+    features: Features {
+        palette: true,
+        depth: true,
+        dpi: false,
+        lum: false,
+    },
     controls: &[],
 };
 static ORIGINAL_META: EffectMeta = EffectMeta {
@@ -17,7 +22,12 @@ static ORIGINAL_META: EffectMeta = EffectMeta {
     name: "Original",
     category: Category::Basic,
     description: "No dithering; only pixel scale applies.",
-    features: Features { palette: false, depth: false, dpi: true, lum: false },
+    features: Features {
+        palette: false,
+        depth: false,
+        dpi: true,
+        lum: false,
+    },
     controls: &[],
 };
 

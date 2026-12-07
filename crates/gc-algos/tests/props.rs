@@ -51,12 +51,26 @@ fn every_effect_is_deterministic() {
 #[test]
 fn palette_effects_only_emit_palette_colors() {
     let src = common::fixture(64, 64);
-    let s = EffectSettings { color_depth: 4, ..common::settings() };
-    let allowed: HashSet<[u8; 3]> = s.palette.reduced(4).colors.iter().map(|c| [c.0, c.1, c.2]).collect();
+    let s = EffectSettings {
+        color_depth: 4,
+        ..common::settings()
+    };
+    let allowed: HashSet<[u8; 3]> = s
+        .palette
+        .reduced(4)
+        .colors
+        .iter()
+        .map(|c| [c.0, c.1, c.2])
+        .collect();
     for e in all().iter().filter(|e| e.meta().features.palette) {
         let out = run(*e, &src, &s, &defaults(e.meta().controls));
         for px in out.pixels() {
-            assert!(allowed.contains(&[px[0], px[1], px[2]]), "{} emitted {:?}", e.meta().id, px);
+            assert!(
+                allowed.contains(&[px[0], px[1], px[2]]),
+                "{} emitted {:?}",
+                e.meta().id,
+                px
+            );
         }
     }
 }
@@ -64,7 +78,10 @@ fn palette_effects_only_emit_palette_colors() {
 #[test]
 fn dpi_scale_produces_uniform_blocks() {
     let src = common::fixture(64, 64);
-    let s = EffectSettings { dpi_scale: 4, ..common::settings() };
+    let s = EffectSettings {
+        dpi_scale: 4,
+        ..common::settings()
+    };
     // color-separation не підтримує DPI; "none" — підтримує.
     assert!(!get("color-separation").unwrap().meta().features.dpi);
     let out = run(get("none").unwrap(), &src, &s, &ParamMap::new());

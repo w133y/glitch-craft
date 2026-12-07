@@ -25,10 +25,18 @@ fn golden_hashes_match() {
         } else {
             match std::fs::read_to_string(&path) {
                 Ok(expected) if expected.trim() == hash => {}
-                Ok(expected) => failures.push(format!("{id}: expected {}, got {hash}", expected.trim())),
-                Err(_) => failures.push(format!("{id}: no golden file (run with GC_BLESS=1 after visual check)")),
+                Ok(expected) => {
+                    failures.push(format!("{id}: expected {}, got {hash}", expected.trim()))
+                }
+                Err(_) => failures.push(format!(
+                    "{id}: no golden file (run with GC_BLESS=1 after visual check)"
+                )),
             }
         }
     }
-    assert!(failures.is_empty(), "golden mismatches:\n{}", failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "golden mismatches:\n{}",
+        failures.join("\n")
+    );
 }

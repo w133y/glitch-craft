@@ -9,7 +9,10 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (id, out) = (&args[0], &args[1]);
     let effect = get(id).unwrap_or_else(|| panic!("unknown effect {id}"));
-    let mut s = EffectSettings { palette: find_builtin("8 Primaries").unwrap().clone(), ..Default::default() };
+    let mut s = EffectSettings {
+        palette: find_builtin("8 Primaries").unwrap().clone(),
+        ..Default::default()
+    };
     let mut p = ParamMap::new();
     let mut src: Option<Image> = None;
     for kv in &args[2..] {
@@ -38,7 +41,12 @@ fn main() {
                 let k = (n + u * 6.0) % 6.0;
                 t - t * 0.75 * k.min(4.0 - k).clamp(0.0, 1.0)
             };
-            Rgba([(ch(5.0) * 255.0) as u8, (ch(3.0) * 255.0) as u8, (ch(1.0) * 255.0) as u8, 255])
+            Rgba([
+                (ch(5.0) * 255.0) as u8,
+                (ch(3.0) * 255.0) as u8,
+                (ch(1.0) * 255.0) as u8,
+                255,
+            ])
         })
     });
     let t = std::time::Instant::now();

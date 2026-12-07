@@ -16,7 +16,11 @@ pub struct Fixed(pub Vec<Tap>);
 
 impl Fixed {
     pub fn from_table(t: &[(i32, i32, u32)], divisor: f32) -> Self {
-        Fixed(t.iter().map(|&(dx, dy, w)| (dx, dy, w as f32 / divisor)).collect())
+        Fixed(
+            t.iter()
+                .map(|&(dx, dy, w)| (dx, dy, w as f32 / divisor))
+                .collect(),
+        )
     }
 }
 
@@ -26,9 +30,20 @@ impl KernelSource for Fixed {
     }
 }
 
-pub const FS_TAPS: [Tap; 4] = [(1, 0, 7.0 / 16.0), (-1, 1, 3.0 / 16.0), (0, 1, 5.0 / 16.0), (1, 1, 1.0 / 16.0)];
+pub const FS_TAPS: [Tap; 4] = [
+    (1, 0, 7.0 / 16.0),
+    (-1, 1, 3.0 / 16.0),
+    (0, 1, 5.0 / 16.0),
+    (1, 1, 1.0 / 16.0),
+];
 
-pub fn diffuse(img: &Image, pal: &Palette, serpentine: bool, strength: f32, k: &dyn KernelSource) -> Image {
+pub fn diffuse(
+    img: &Image,
+    pal: &Palette,
+    serpentine: bool,
+    strength: f32,
+    k: &dyn KernelSource,
+) -> Image {
     let (w, h) = img.dimensions();
     let (wi, hi) = (w as i32, h as i32);
     let mut buf = util::to_f32_buf(img);
@@ -43,7 +58,11 @@ pub fn diffuse(img: &Image, pal: &Palette, serpentine: bool, strength: f32, k: &
             let c = pal.nearest(old);
             let new = c.to_f32();
             out.put_pixel(x, y, Rgba([c.0, c.1, c.2, img.get_pixel(x, y)[3]]));
-            let err = [(old[0] - new[0]) * strength, (old[1] - new[1]) * strength, (old[2] - new[2]) * strength];
+            let err = [
+                (old[0] - new[0]) * strength,
+                (old[1] - new[1]) * strength,
+                (old[2] - new[2]) * strength,
+            ];
             taps.clear();
             k.taps(x, y, util::luma(old).clamp(0.0, 1.0), &mut taps);
             for &(dx, dy, wt) in &taps {
@@ -80,9 +99,18 @@ impl Effect for Classic {
         &self.meta
     }
     fn apply(&self, img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image {
-        let strength =
-            if self.strength_key.is_empty() { 1.0 } else { p.num(self.strength_key) as f32 * self.strength_scale };
-        diffuse(img, ctx.palette, p.flag("serpentine"), strength, &Fixed::from_table(self.table, self.divisor))
+        let strength = if self.strength_key.is_empty() {
+            1.0
+        } else {
+            p.num(self.strength_key) as f32 * self.strength_scale
+        };
+        diffuse(
+            img,
+            ctx.palette,
+            p.flag("serpentine"),
+            strength,
+            &Fixed::from_table(self.table, self.divisor),
+        )
     }
 }
 
@@ -92,11 +120,23 @@ const fn meta(
     description: &'static str,
     controls: &'static [ControlDef],
 ) -> EffectMeta {
-    EffectMeta { id, name, category: Category::ErrorDiffusion, description, features: Features::ALL, controls }
+    EffectMeta {
+        id,
+        name,
+        category: Category::ErrorDiffusion,
+        description,
+        features: Features::ALL,
+        controls,
+    }
 }
 
 pub static FLOYD_STEINBERG: Classic = Classic {
-    meta: meta("floyd-steinberg", "Floyd-Steinberg", "Classic 4-neighbour error diffusion (1976).", &[SERP_F]),
+    meta: meta(
+        "floyd-steinberg",
+        "Floyd-Steinberg",
+        "Classic 4-neighbour error diffusion (1976).",
+        &[SERP_F],
+    ),
     table: &[(1, 0, 7), (-1, 1, 3), (0, 1, 5), (1, 1, 1)],
     divisor: 16.0,
     strength_key: "",
@@ -107,9 +147,19 @@ pub static ATKINSON: Classic = Classic {
         "atkinson",
         "Atkinson",
         "Diffuses 6/8 of the error; crisp, high-contrast look.",
-        &[SERP_F, slider("errorReduction", "Error Reduction", 0.5, 2.0, 0.1, 1.0)],
+        &[
+            SERP_F,
+            slider("errorReduction", "Error Reduction", 0.5, 2.0, 0.1, 1.0),
+        ],
     ),
-    table: &[(1, 0, 1), (2, 0, 1), (-1, 1, 1), (0, 1, 1), (1, 1, 1), (0, 2, 1)],
+    table: &[
+        (1, 0, 1),
+        (2, 0, 1),
+        (-1, 1, 1),
+        (0, 1, 1),
+        (1, 1, 1),
+        (0, 2, 1),
+    ],
     divisor: 8.0,
     strength_key: "errorReduction",
     strength_scale: 1.0,
@@ -121,22 +171,47 @@ pub static ARTIFACT_MODULATION: Classic = Classic {
         "Uniform-weight diffusion that produces blocky artifact patterns.",
         &[SERP_F, STRENGTH],
     ),
-    table: &[(1, 0, 1), (2, 0, 1), (-2, 1, 1), (-1, 1, 1), (0, 1, 1), (1, 1, 1), (2, 1, 1), (0, 2, 1)],
+    table: &[
+        (1, 0, 1),
+        (2, 0, 1),
+        (-2, 1, 1),
+        (-1, 1, 1),
+        (0, 1, 1),
+        (1, 1, 1),
+        (2, 1, 1),
+        (0, 2, 1),
+    ],
     divisor: 8.0,
     strength_key: "errorStrength",
     strength_scale: 0.01,
 };
 pub static BURKES: Classic = Classic {
-    meta: meta("burkes", "Burkes", "Two-row simplification of Stucki.", &[SERP_T, STRENGTH]),
-    table: &[(1, 0, 8), (2, 0, 4), (-2, 1, 2), (-1, 1, 4), (0, 1, 8), (1, 1, 4), (2, 1, 2)],
+    meta: meta(
+        "burkes",
+        "Burkes",
+        "Two-row simplification of Stucki.",
+        &[SERP_T, STRENGTH],
+    ),
+    table: &[
+        (1, 0, 8),
+        (2, 0, 4),
+        (-2, 1, 2),
+        (-1, 1, 4),
+        (0, 1, 8),
+        (1, 1, 4),
+        (2, 1, 2),
+    ],
     divisor: 32.0,
     strength_key: "errorStrength",
     strength_scale: 0.01,
 };
 pub static JJN: Classic = Classic {
-    meta: meta("jarvis-judice-ninke", "Jarvis-Judice-Ninke", "Wide 12-neighbour kernel, smooth gradients.", &[
-        SERP_T, STRENGTH,
-    ]),
+    meta: meta(
+        "jarvis-judice-ninke",
+        "Jarvis-Judice-Ninke",
+        "Wide 12-neighbour kernel, smooth gradients.",
+        &[SERP_T, STRENGTH],
+    ),
     table: &[
         (1, 0, 7),
         (2, 0, 5),
@@ -156,28 +231,67 @@ pub static JJN: Classic = Classic {
     strength_scale: 0.01,
 };
 pub static SIERRA: Classic = Classic {
-    meta: meta("sierra", "Sierra", "Three-row Sierra kernel.", &[SERP_T, STRENGTH]),
-    table: &[(1, 0, 5), (2, 0, 3), (-2, 1, 2), (-1, 1, 4), (0, 1, 5), (1, 1, 4), (2, 1, 2), (-1, 2, 2), (0, 2, 3), (1, 2, 2)],
+    meta: meta(
+        "sierra",
+        "Sierra",
+        "Three-row Sierra kernel.",
+        &[SERP_T, STRENGTH],
+    ),
+    table: &[
+        (1, 0, 5),
+        (2, 0, 3),
+        (-2, 1, 2),
+        (-1, 1, 4),
+        (0, 1, 5),
+        (1, 1, 4),
+        (2, 1, 2),
+        (-1, 2, 2),
+        (0, 2, 3),
+        (1, 2, 2),
+    ],
     divisor: 32.0,
     strength_key: "errorStrength",
     strength_scale: 0.01,
 };
 pub static SIERRA_LITE: Classic = Classic {
-    meta: meta("sierra-lite", "Sierra Lite", "Minimal 3-tap Sierra kernel.", &[SERP_T, STRENGTH]),
+    meta: meta(
+        "sierra-lite",
+        "Sierra Lite",
+        "Minimal 3-tap Sierra kernel.",
+        &[SERP_T, STRENGTH],
+    ),
     table: &[(1, 0, 2), (-1, 1, 1), (0, 1, 1)],
     divisor: 4.0,
     strength_key: "errorStrength",
     strength_scale: 0.01,
 };
 pub static TWO_ROW_SIERRA: Classic = Classic {
-    meta: meta("two-row-sierra", "Two-Row Sierra", "Two-row Sierra kernel.", &[SERP_T, STRENGTH]),
-    table: &[(1, 0, 4), (2, 0, 3), (-2, 1, 1), (-1, 1, 2), (0, 1, 3), (1, 1, 2), (2, 1, 1)],
+    meta: meta(
+        "two-row-sierra",
+        "Two-Row Sierra",
+        "Two-row Sierra kernel.",
+        &[SERP_T, STRENGTH],
+    ),
+    table: &[
+        (1, 0, 4),
+        (2, 0, 3),
+        (-2, 1, 1),
+        (-1, 1, 2),
+        (0, 1, 3),
+        (1, 1, 2),
+        (2, 1, 1),
+    ],
     divisor: 16.0,
     strength_key: "errorStrength",
     strength_scale: 0.01,
 };
 pub static STUCKI: Classic = Classic {
-    meta: meta("stucki", "Stucki", "12-neighbour kernel, sharper than JJN.", &[SERP_T, STRENGTH]),
+    meta: meta(
+        "stucki",
+        "Stucki",
+        "12-neighbour kernel, sharper than JJN.",
+        &[SERP_T, STRENGTH],
+    ),
     table: &[
         (1, 0, 8),
         (2, 0, 4),
@@ -197,9 +311,12 @@ pub static STUCKI: Classic = Classic {
     strength_scale: 0.01,
 };
 pub static STEVENSON_ARCE: Classic = Classic {
-    meta: meta("stevenson-arce", "Stevenson-Arce", "Hexagonal-grid kernel mapped to a square grid.", &[
-        SERP_T, STRENGTH,
-    ]),
+    meta: meta(
+        "stevenson-arce",
+        "Stevenson-Arce",
+        "Hexagonal-grid kernel mapped to a square grid.",
+        &[SERP_T, STRENGTH],
+    ),
     table: &[
         (2, 0, 32),
         (-3, 1, 12),
@@ -247,14 +364,24 @@ impl KernelSource for OstroSource {
 }
 
 pub struct Ostromukhov;
-static OSTRO_META: EffectMeta =
-    meta("ostromukhov", "Ostromukhov", "Variable coefficients by tone; fewer worm artifacts.", &[SERP_T, STRENGTH]);
+static OSTRO_META: EffectMeta = meta(
+    "ostromukhov",
+    "Ostromukhov",
+    "Variable coefficients by tone; fewer worm artifacts.",
+    &[SERP_T, STRENGTH],
+);
 impl Effect for Ostromukhov {
     fn meta(&self) -> &EffectMeta {
         &OSTRO_META
     }
     fn apply(&self, img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image {
-        diffuse(img, ctx.palette, p.flag("serpentine"), p.num("errorStrength") as f32 * 0.01, &OSTRO_SOURCE)
+        diffuse(
+            img,
+            ctx.palette,
+            p.flag("serpentine"),
+            p.num("errorStrength") as f32 * 0.01,
+            &OSTRO_SOURCE,
+        )
     }
 }
 
@@ -281,7 +408,17 @@ static GAUSSIAN_META: EffectMeta = meta(
     "gaussian",
     "Gaussian",
     "Error spread over a Gaussian-weighted neighbourhood.",
-    &[slider("distributionSpread", "Distribution Spread", 1.0, 20.0, 1.0, 1.0), STRENGTH],
+    &[
+        slider(
+            "distributionSpread",
+            "Distribution Spread",
+            1.0,
+            20.0,
+            1.0,
+            1.0,
+        ),
+        STRENGTH,
+    ],
 );
 impl Effect for Gaussian {
     fn meta(&self) -> &EffectMeta {
@@ -306,7 +443,11 @@ struct CrackSource {
 impl KernelSource for CrackSource {
     fn taps(&self, x: u32, y: u32, _lum: f32, out: &mut Vec<Tap>) {
         let n = util::fbm(x as f32 / 24.0, y as f32 / 24.0, self.seed, 3);
-        let k = if (n - 0.5).abs() < 0.035 { 1.0 - self.amount } else { 1.0 };
+        let k = if (n - 0.5).abs() < 0.035 {
+            1.0 - self.amount
+        } else {
+            1.0
+        };
         out.extend(FS_TAPS.iter().map(|&(dx, dy, w)| (dx, dy, w * k)));
     }
 }
@@ -323,7 +464,16 @@ impl Effect for Cracked {
         &CRACKED_META
     }
     fn apply(&self, img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image {
-        diffuse(img, ctx.palette, false, 1.0, &CrackSource { amount: p.num("cracked") as f32 / 100.0, seed: ctx.seed })
+        diffuse(
+            img,
+            ctx.palette,
+            false,
+            1.0,
+            &CrackSource {
+                amount: p.num("cracked") as f32 / 100.0,
+                seed: ctx.seed,
+            },
+        )
     }
 }
 
@@ -340,7 +490,12 @@ impl KernelSource for FractalSource {
         }
         let start = out.len();
         for (i, &(dx, dy, w)) in FS_TAPS.iter().enumerate() {
-            let n = util::fbm(x as f32 / 16.0, y as f32 / 16.0, self.seed.wrapping_add(i as u64 * 7919), 4);
+            let n = util::fbm(
+                x as f32 / 16.0,
+                y as f32 / 16.0,
+                self.seed.wrapping_add(i as u64 * 7919),
+                4,
+            );
             out.push((dx, dy, w * (1.0 + self.strength * (n - 0.5) * 4.0).max(0.0)));
         }
         let sum: f32 = out[start..].iter().map(|t| t.2).sum();
@@ -364,7 +519,16 @@ impl Effect for Fractal {
         &FRACTAL_META
     }
     fn apply(&self, img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image {
-        diffuse(img, ctx.palette, false, 1.0, &FractalSource { strength: p.num("strength") as f32 / 100.0, seed: ctx.seed })
+        diffuse(
+            img,
+            ctx.palette,
+            false,
+            1.0,
+            &FractalSource {
+                strength: p.num("strength") as f32 / 100.0,
+                seed: ctx.seed,
+            },
+        )
     }
 }
 
@@ -390,9 +554,13 @@ impl KernelSource for VortexSource {
         let (s, c) = th.sin_cos();
         for &(tx, ty, w) in &FS_TAPS {
             let (vx, vy) = (tx as f32 * c - ty as f32 * s, tx as f32 * s + ty as f32 * c);
-            let score =
-                |f: &(i32, i32)| (f.0 as f32 * vx + f.1 as f32 * vy) / ((f.0 * f.0 + f.1 * f.1) as f32).sqrt();
-            let best = FORWARD.iter().max_by(|a, b| score(a).total_cmp(&score(b))).expect("non-empty");
+            let score = |f: &(i32, i32)| {
+                (f.0 as f32 * vx + f.1 as f32 * vy) / ((f.0 * f.0 + f.1 * f.1) as f32).sqrt()
+            };
+            let best = FORWARD
+                .iter()
+                .max_by(|a, b| score(a).total_cmp(&score(b)))
+                .expect("non-empty");
             out.push((best.0, best.1, w));
         }
     }
@@ -440,21 +608,39 @@ mod tests {
 
     #[test]
     fn floyd_on_mid_gray_is_half_white() {
-        let out = diffuse(&gray(128, 64, 64), &bw(), false, 1.0, &Fixed(FS_TAPS.to_vec()));
+        let out = diffuse(
+            &gray(128, 64, 64),
+            &bw(),
+            false,
+            1.0,
+            &Fixed(FS_TAPS.to_vec()),
+        );
         let r = white_ratio(&out);
         assert!((0.45..0.56).contains(&r), "ratio {r}");
     }
 
     #[test]
     fn floyd_preserves_gray_level_proportionally() {
-        let out = diffuse(&gray(64, 64, 64), &bw(), true, 1.0, &Fixed(FS_TAPS.to_vec()));
+        let out = diffuse(
+            &gray(64, 64, 64),
+            &bw(),
+            true,
+            1.0,
+            &Fixed(FS_TAPS.to_vec()),
+        );
         let r = white_ratio(&out);
         assert!((0.20..0.30).contains(&r), "ratio {r}");
     }
 
     #[test]
     fn zero_strength_equals_plain_quantization() {
-        let out = diffuse(&gray(100, 16, 16), &bw(), false, 0.0, &Fixed(FS_TAPS.to_vec()));
+        let out = diffuse(
+            &gray(100, 16, 16),
+            &bw(),
+            false,
+            0.0,
+            &Fixed(FS_TAPS.to_vec()),
+        );
         assert!(out.pixels().all(|p| p[0] == 0));
     }
 
@@ -474,7 +660,11 @@ mod tests {
             let k = Fixed::from_table(c.table, c.divisor);
             let sum: f32 = k.0.iter().map(|t| t.2).sum();
             assert!((sum - 1.0).abs() < 1e-5, "{} sums to {sum}", c.meta.id);
-            assert!(k.0.iter().all(|t| t.1 > 0 || (t.1 == 0 && t.0 > 0)), "{} has a backward tap", c.meta.id);
+            assert!(
+                k.0.iter().all(|t| t.1 > 0 || (t.1 == 0 && t.0 > 0)),
+                "{} has a backward tap",
+                c.meta.id
+            );
         }
         let a = Fixed::from_table(ATKINSON.table, ATKINSON.divisor);
         assert!((a.0.iter().map(|t| t.2).sum::<f32>() - 0.75).abs() < 1e-5);
@@ -484,7 +674,15 @@ mod tests {
     use gc_core::params::defaults;
 
     fn run_id(e: &dyn Effect, img: &Image, p: &ParamMap) -> Image {
-        crate::run(e, img, &EffectSettings { palette: bw(), ..Default::default() }, p)
+        crate::run(
+            e,
+            img,
+            &EffectSettings {
+                palette: bw(),
+                ..Default::default()
+            },
+            p,
+        )
     }
 
     #[test]
@@ -501,10 +699,22 @@ mod tests {
     #[test]
     fn vortex_without_twist_equals_floyd() {
         let img = gray(90, 40, 30);
-        let v = run_id(&VortexDiffusion, &img, &defaults(VortexDiffusion.meta().controls));
-        let f = run_id(&FLOYD_STEINBERG, &img, &defaults(FLOYD_STEINBERG.meta().controls));
+        let v = run_id(
+            &VortexDiffusion,
+            &img,
+            &defaults(VortexDiffusion.meta().controls),
+        );
+        let f = run_id(
+            &FLOYD_STEINBERG,
+            &img,
+            &defaults(FLOYD_STEINBERG.meta().controls),
+        );
         assert!(v == f);
-        let twisted = run_id(&VortexDiffusion, &img, &ParamMap::new().with("twistStrength", 80.0));
+        let twisted = run_id(
+            &VortexDiffusion,
+            &img,
+            &ParamMap::new().with("twistStrength", 80.0),
+        );
         assert!(twisted != f);
     }
 
