@@ -189,3 +189,58 @@ fn adjustments_match_cpu() {
         assert!(d <= tol, "{name}: max diff {d}");
     }
 }
+
+#[test]
+fn post_fx_match_cpu() {
+    let Some(acc) = accel() else { return };
+    use gc_algos::Accel;
+    use gc_algos::postfx::{chromatic, epsilon_glow, tint};
+    use gc_core::{BlendMode, Chromatic, EpsilonGlow, Tint};
+    let src = common::fixture(200, 140);
+    for mode in BlendMode::ALL {
+        let t = Tint {
+            enabled: true,
+            color: gc_palette::Rgb(30, 200, 120),
+            blend: mode,
+            opacity: 70.0,
+        };
+        let d = max_diff(&tint(&src, &t), &acc.tint(&src, &t).unwrap());
+        assert!(d <= 1, "tint {mode:?}: {d}");
+    }
+    let c = Chromatic {
+        enabled: true,
+        max_displace: 9.0,
+        red: 100.0,
+        green: 20.0,
+        blue: 65.0,
+    };
+    assert_eq!(chromatic(&src, &c), acc.chromatic(&src, &c).unwrap());
+    let glows = [
+        EpsilonGlow {
+            enabled: true,
+            ..Default::default()
+        },
+        EpsilonGlow {
+            enabled: true,
+            radius: 120.0,
+            aspect: 350.0,
+            direction: 40.0,
+            threshold_smoothing: 0.0,
+            radius_compensation: false,
+            ..Default::default()
+        },
+        EpsilonGlow {
+            enabled: true,
+            radius: 3.0,
+            falloff: 50.0,
+            epsilon: 0.0,
+            distance_scale: 20.0,
+            intensity: 1000.0,
+            ..Default::default()
+        },
+    ];
+    for (i, gl) in glows.iter().enumerate() {
+        let d = max_diff(&epsilon_glow(&src, gl), &acc.glow(&src, gl).unwrap());
+        assert!(d <= 2, "glow #{i}: {d}");
+    }
+}

@@ -1,7 +1,7 @@
 //! Реалізація `gc_algos::Accel` на GPU.
 use crate::{Gpu, Uniforms, groups};
 use gc_algos::Accel;
-use gc_core::{Adjustments, BlendMode, Image, Mask};
+use gc_core::{Adjustments, BlendMode, Chromatic, EpsilonGlow, Image, Mask, Tint};
 use gc_palette::Palette;
 use std::sync::Arc;
 
@@ -26,6 +26,19 @@ fn palette_buf(pal: &Palette) -> Vec<[f32; 4]> {
 }
 
 const ADJUST: &str = include_str!("shaders/adjust.wgsl");
+const BLEND: &str = concat!(
+    include_str!("shaders/blend_fns.wgsl"),
+    include_str!("shaders/blend.wgsl")
+);
+const TINT: &str = concat!(
+    include_str!("shaders/blend_fns.wgsl"),
+    include_str!("shaders/tint.wgsl")
+);
+const GLOW: &str = include_str!("shaders/glow.wgsl");
+
+fn mode_index(mode: BlendMode) -> u32 {
+    BlendMode::ALL.iter().position(|&b| b == mode).unwrap_or(0) as u32
+}
 
 /// Uniform-параметри ядра корекцій; похідні величини рахуються тут, як у CPU-коді.
 fn adjust_uniforms(w: u32, h: u32, op: u32, r: u32, amount: f32, a: &Adjustments) -> Uniforms {
@@ -106,7 +119,110 @@ impl AdjustRun<'_> {
     }
 }
 
+impl GpuAccel {
+    /// Ядро tint/chromatic: один прохід `src → dst`.
+    fn tint_pass(&self, img: &Image, u: Uniforms) -> Option<Image> {
+        let (w, h) = img.dimensions();
+        if w == 0 || h == 0 {
+            return None;
+        }
+        let g = &self.gpu;
+        let src = g.image(img)?;
+        let dst = g.scratch(w as u64 * h as u64 * 4)?;
+        let pl = g.pipeline("tint", TINT)?;
+        let mut job = g.job();
+        job.dispatch(&pl, &u, &[&src, &dst], groups(w, h));
+        job.read_image(&dst, w, h)
+    }
+}
+
 impl Accel for GpuAccel {
+    fn tint(&self, img: &Image, t: &Tint) -> Option<Image> {
+        let k = (t.opacity / 100.0).clamp(0.0, 1.0);
+        if !t.enabled || k == 0.0 {
+            return Some(img.clone());
+        }
+        let c = t.color.to_f32();
+        let (w, h) = img.dimensions();
+        let u = Uniforms::new()
+            .u(w)
+            .u(h)
+            .u(0)
+            .u(mode_index(t.blend))
+            .f(k)
+            .f(c[0])
+            .f(c[1])
+            .f(c[2])
+            .i(0)
+            .i(0)
+            .i(0);
+        self.tint_pass(img, u)
+    }
+
+    fn chromatic(&self, img: &Image, c: &Chromatic) -> Option<Image> {
+        let sh =
+            [c.red, c.green, c.blue].map(|v| ((v - 50.0) / 50.0 * c.max_displace).round() as i32);
+        if !c.enabled || sh == [0; 3] {
+            return Some(img.clone());
+        }
+        let (w, h) = img.dimensions();
+        let u = Uniforms::new()
+            .u(w)
+            .u(h)
+            .u(1)
+            .u(0)
+            .f(0.0)
+            .f(0.0)
+            .f(0.0)
+            .f(0.0)
+            .i(sh[0])
+            .i(sh[1])
+            .i(sh[2]);
+        self.tint_pass(img, u)
+    }
+
+    fn glow(&self, img: &Image, eg: &EpsilonGlow) -> Option<Image> {
+        let (w, h) = img.dimensions();
+        let Some(plan) = gc_algos::postfx::glow_plan(eg, w, h) else {
+            return Some(img.clone());
+        };
+        let g = &self.gpu;
+        let taps: Vec<[f32; 4]> = plan
+            .taps
+            .iter()
+            .map(|&(x, y, wt)| [x as f32, y as f32, wt, 0.0])
+            .collect();
+        let src = g.image(img)?;
+        let tb = g.data(&taps)?;
+        let cells = plan.sw as u64 * plan.sh as u64 * 16;
+        let small = g.scratch(cells)?;
+        let glow = g.scratch(cells)?;
+        let dst = g.scratch(w as u64 * h as u64 * 4)?;
+        let pl = g.pipeline("glow", GLOW)?;
+        let mut job = g.job();
+        for op in 0..3u32 {
+            let u = Uniforms::new()
+                .u(w)
+                .u(h)
+                .u(plan.sw)
+                .u(plan.sh)
+                .u(plan.f)
+                .u(op)
+                .u(taps.len() as u32)
+                .f(plan.t0)
+                .f(plan.t1)
+                .f(plan.norm)
+                .f(plan.gain);
+            let grid = if op == 2 {
+                groups(w, h)
+            } else {
+                groups(plan.sw, plan.sh)
+            };
+            job.dispatch(&pl, &u, &[&src, &tb, &small, &glow, &dst], grid);
+        }
+        job.read_image(&dst, w, h)
+    }
+
     fn adjust(&self, img: &Image, a: &Adjustments) -> Option<Image> {
         if a.is_identity() {
             return Some(img.clone());
@@ -176,14 +292,14 @@ impl Accel for GpuAccel {
             None => g.scratch(16)?,
         };
         let dst = g.scratch(w as u64 * h as u64 * 4)?;
-        let mode_ix = BlendMode::ALL.iter().position(|&b| b == mode)? as u32;
+        let mode_ix = mode_index(mode);
         let u = Uniforms::new()
             .u(w)
             .u(h)
             .u(mode_ix)
             .f(opacity)
             .u(mask.is_some() as u32);
-        let pl = g.pipeline("blend", include_str!("shaders/blend.wgsl"))?;
+        let pl = g.pipeline("blend", BLEND)?;
         let mut job = g.job();
         job.dispatch(&pl, &u, &[&a, &o, &m, &dst], groups(w, h));
         job.read_image(&dst, w, h)

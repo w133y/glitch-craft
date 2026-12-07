@@ -167,42 +167,32 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Свічення яскравих ділянок: еліптичне ядро `1/(ε + (d/s)^p)` на зменшеній копії, screen поверх.
-pub fn epsilon_glow(img: &Image, g: &EpsilonGlow) -> Image {
-    if !g.enabled || g.intensity <= 0.0 || img.width() == 0 || img.height() == 0 {
-        return img.clone();
+/// Параметри свічення, спільні для CPU і GPU: зменшення `f`, розмір сітки, поріг,
+/// тапи еліптичного ядра `(dx, dy, вага)`, нормування і підсилення.
+pub struct GlowPlan {
+    pub f: u32,
+    pub sw: u32,
+    pub sh: u32,
+    pub t0: f32,
+    pub t1: f32,
+    pub taps: Vec<(i32, i32, f32)>,
+    pub norm: f32,
+    pub gain: f32,
+}
+
+/// `None`, якщо свічення вимкнене або нічого не змінить.
+pub fn glow_plan(g: &EpsilonGlow, w: u32, h: u32) -> Option<GlowPlan> {
+    if !g.enabled || g.intensity <= 0.0 || w == 0 || h == 0 {
+        return None;
     }
-    let (w, h) = img.dimensions();
     let (t, s) = (g.threshold / 100.0, g.threshold_smoothing / 100.0);
-    let src = to_f32_buf(img);
     let radius = g.radius.clamp(1.0, 200.0);
     let aspect = (g.aspect / 100.0).clamp(0.25, 4.0);
     // Найдовша піввісь еліпса ядра; зменшення підбирається так, щоб вона була ≤ 12 клітинок.
     let reach = radius * aspect.max(1.0);
     let f = (reach / 12.0).ceil().max(1.0) as u32;
-    let (sw, sh) = (w.div_ceil(f), h.div_ceil(f));
-    // Яскраві пікселі, зменшені box-фільтром у f разів.
-    let small: Vec<[f32; 3]> = (0..sw * sh)
-        .into_par_iter()
-        .map(|i| {
-            let (cx, cy) = (i % sw, i / sw);
-            let (mut acc, mut n) = ([0.0f32; 3], 0.0f32);
-            for y in cy * f..((cy + 1) * f).min(h) {
-                for x in cx * f..((cx + 1) * f).min(w) {
-                    let c = src[(y * w + x) as usize];
-                    let m = smoothstep(t - s / 2.0, t + s / 2.0, luma(c));
-                    for k in 0..3 {
-                        acc[k] += c[k] * m;
-                    }
-                    n += 1.0;
-                }
-            }
-            acc.map(|v| v / n)
-        })
-        .collect();
-    // Еліптичне ядро на зменшеній сітці.
     let r = (radius / f as f32).max(0.5);
-    let ri = (r * aspect.max(1.0)).ceil() as i64;
+    let ri = (r * aspect.max(1.0)).ceil() as i32;
     let (sn, cs) = g.direction.to_radians().sin_cos();
     let eps = 0.01 + g.epsilon / 100.0;
     let p = g.falloff.clamp(10.0, 50.0) / 10.0;
@@ -225,7 +215,55 @@ pub fn epsilon_glow(img: &Image, g: &EpsilonGlow) -> Image {
     } else {
         total * (25.0 / radius).powi(2)
     };
-    let (swi, shi) = (sw as i64, sh as i64);
+    Some(GlowPlan {
+        f,
+        sw: w.div_ceil(f),
+        sh: h.div_ceil(f),
+        t0: t - s / 2.0,
+        t1: t + s / 2.0,
+        taps,
+        norm,
+        gain: g.intensity / 250.0,
+    })
+}
+
+/// Свічення яскравих ділянок: еліптичне ядро `1/(ε + (d/s)^p)` на зменшеній копії, screen поверх.
+pub fn epsilon_glow(img: &Image, g: &EpsilonGlow) -> Image {
+    let (w, h) = img.dimensions();
+    let Some(GlowPlan {
+        f,
+        sw,
+        sh,
+        t0,
+        t1,
+        taps,
+        norm,
+        gain,
+    }) = glow_plan(g, w, h)
+    else {
+        return img.clone();
+    };
+    let src = to_f32_buf(img);
+    // Яскраві пікселі, зменшені box-фільтром у f разів.
+    let small: Vec<[f32; 3]> = (0..sw * sh)
+        .into_par_iter()
+        .map(|i| {
+            let (cx, cy) = (i % sw, i / sw);
+            let (mut acc, mut n) = ([0.0f32; 3], 0.0f32);
+            for y in cy * f..((cy + 1) * f).min(h) {
+                for x in cx * f..((cx + 1) * f).min(w) {
+                    let c = src[(y * w + x) as usize];
+                    let m = smoothstep(t0, t1, luma(c));
+                    for k in 0..3 {
+                        acc[k] += c[k] * m;
+                    }
+                    n += 1.0;
+                }
+            }
+            acc.map(|v| v / n)
+        })
+        .collect();
+    let (swi, shi) = (sw as i32, sh as i32);
     let glow: Vec<[f32; 3]> = (0..swi * shi)
         .into_par_iter()
         .map(|i| {
@@ -244,7 +282,6 @@ pub fn epsilon_glow(img: &Image, g: &EpsilonGlow) -> Image {
         })
         .collect();
     // Білінійне збільшення + screen.
-    let gain = g.intensity / 250.0;
     let fs = f as f32;
     let buf: Vec<[f32; 3]> = (0..w * h)
         .into_par_iter()
