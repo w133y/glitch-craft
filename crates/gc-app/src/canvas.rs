@@ -18,6 +18,9 @@ pub struct View {
     pub pan: Vec2,
     /// Вмістити при наступному кадрі (коли відомий розмір полотна).
     pub fit_pending: bool,
+    /// Розмір полотна, під який зображення вписано; поки вид не змінювали вручну, зміна
+    /// розміру полотна (нова панель, інша розкладка) вписує зображення заново.
+    pub fitted_to: Option<Vec2>,
 }
 
 impl Default for View {
@@ -26,6 +29,7 @@ impl Default for View {
             zoom: 1.0,
             pan: Vec2::ZERO,
             fit_pending: true,
+            fitted_to: None,
         }
     }
 }
@@ -41,9 +45,11 @@ impl View {
             .clamp(ZOOM_MIN, ZOOM_MAX);
         self.pan = Vec2::ZERO;
         self.fit_pending = false;
+        self.fitted_to = Some(canvas.size());
     }
 
     pub fn actual_pixels(&mut self) {
+        self.fitted_to = None;
         self.zoom = 1.0;
         self.pan = Vec2::ZERO;
     }
@@ -55,6 +61,7 @@ impl View {
     /// Масштабувати, утримуючи точку `at` (екранну) на місці.
     pub fn zoom_at(&mut self, new_zoom: f32, at: Pos2, canvas: Rect) {
         let new_zoom = new_zoom.clamp(ZOOM_MIN, ZOOM_MAX);
+        self.fitted_to = None;
         let center = canvas.center() + self.pan;
         let local = (at - center) / self.zoom;
         let new_center = at - local * new_zoom;
@@ -130,7 +137,10 @@ pub fn show(
     let (canvas, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
     let painter = ui.painter_at(canvas);
     painter.rect_filled(canvas, 0.0, theme::CANVAS);
-    if view.fit_pending && canvas.width() > 1.0 {
+    let resized = view
+        .fitted_to
+        .is_some_and(|sz| (sz - canvas.size()).length() > 0.5);
+    if (view.fit_pending || resized) && canvas.width() > 1.0 {
         view.fit(canvas, img_size);
     }
     // Навігація: колесо — масштаб до курсора; перетягування середньою кнопкою або в режимі руки — зсув.
@@ -146,6 +156,9 @@ pub fn show(
     let middle = ui.input(|i| i.pointer.middle_down());
     if resp.dragged() && (input.pan_mode || middle) {
         view.pan += resp.drag_delta();
+        if resp.drag_delta() != Vec2::ZERO {
+            view.fitted_to = None;
+        }
     }
     let r = view.image_rect(canvas, img_size);
     // Шахівниця: клітинка 8 екранних пікселів.
@@ -219,5 +232,18 @@ mod tests {
         assert_eq!(v.step(false), 0.6667);
         v.zoom = 0.7;
         assert_eq!(v.step(true), 1.0);
+    }
+
+    #[test]
+    fn fitted_view_refits_until_changed_by_hand() {
+        let mut v = View::default();
+        let img = vec2(400.0, 300.0);
+        v.fit(canvas(), img);
+        assert_eq!(v.fitted_to, Some(canvas().size()));
+        v.zoom_at(2.0, canvas().center(), canvas());
+        assert_eq!(v.fitted_to, None);
+        v.fit(canvas(), img);
+        v.actual_pixels();
+        assert_eq!(v.fitted_to, None);
     }
 }

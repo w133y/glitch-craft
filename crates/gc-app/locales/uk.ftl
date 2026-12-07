@@ -462,3 +462,6 @@ dlg-palette = Палітра
 msg-palette-failed = Палітра: { $err }
 hist-palette = Палітра
 menu-palettes = Палітри…
+panel-canvas = Полотно
+panel-timeline = Таймлайн
+tl-no-video = Таймлайн з'являється для відео: відкрийте MP4, MOV, WebM, GIF…

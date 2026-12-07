@@ -460,3 +460,6 @@ dlg-palette = Palette
 msg-palette-failed = Palette: { $err }
 hist-palette = Palette
 menu-palettes = Palettes…
+panel-canvas = Canvas
+panel-timeline = Timeline
+tl-no-video = The timeline works with video: open an MP4, MOV, WebM, GIF…
