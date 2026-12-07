@@ -104,3 +104,29 @@ fn registry_ids_are_unique() {
         assert!(ids.insert(e.meta().id), "duplicate id {}", e.meta().id);
     }
 }
+
+/// Registry ids and feature flags must match spec Appendix A exactly (73 rows) plus `halftone`.
+#[test]
+fn registry_matches_spec_appendix_a() {
+    let spec =
+        include_str!("../../../docs/superpowers/specs/2026-12-07-glitch-craft-stage1-design.md");
+    let appendix = &spec[spec.find("## Додаток A").expect("appendix A")..];
+    let mut expected = std::collections::BTreeMap::new();
+    for line in appendix.lines() {
+        let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+        if cells.len() < 6 || cells[1] == "id" || cells[1].starts_with("---") {
+            continue;
+        }
+        let flags: Vec<bool> = cells[4].chars().map(|c| c == '✓').collect();
+        expected.insert(cells[1].to_string(), flags);
+    }
+    assert_eq!(expected.len(), 73, "spec table rows");
+    let mut actual = std::collections::BTreeMap::new();
+    for e in all() {
+        let m = e.meta();
+        let f = m.features;
+        actual.insert(m.id.to_string(), vec![f.palette, f.depth, f.dpi, f.lum]);
+    }
+    assert!(actual.remove("halftone").is_some(), "halftone missing");
+    assert_eq!(actual, expected);
+}

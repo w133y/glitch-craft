@@ -80,7 +80,13 @@ effect!(ArtifactModulationGlitch, AMG_META, |img, ctx, p| {
         img,
         ctx.palette,
         &o,
-        |_, a, _| if util::hash2(0, a, seed) < 0.15 { 1.4 } else { 1.0 },
+        |_, a, _| {
+            if util::hash2(0, a, seed) < 0.15 {
+                1.4
+            } else {
+                1.0
+            }
+        },
         no_bias,
     )
 });
@@ -105,7 +111,14 @@ static ALM_META: EffectMeta = meta(
     "Atkinson diffusion with sine-modulated strength per scanline.",
     NO_LUM,
     &[
-        slider("modulationStrength", "Modulation Strength", 1.0, 10.0, 1.0, 5.0),
+        slider(
+            "modulationStrength",
+            "Modulation Strength",
+            1.0,
+            10.0,
+            1.0,
+            5.0,
+        ),
         slider("horizontalBias", "Horizontal Bias", 1.0, 10.0, 1.0, 5.0),
     ],
 );
@@ -126,7 +139,12 @@ impl KernelSource for VhsSource {
         if self.glitch_rows[y as usize] {
             out.extend_from_slice(&[(1, 0, 0.66), (2, 0, 0.33)]);
         } else {
-            out.extend(ATKINSON.table.iter().map(|&(dx, dy, w)| (dx, dy, w as f32 / 8.0)));
+            out.extend(
+                ATKINSON
+                    .table
+                    .iter()
+                    .map(|&(dx, dy, w)| (dx, dy, w as f32 / 8.0)),
+            );
         }
     }
 }
@@ -145,16 +163,29 @@ effect!(AtkinsonVhs, VHS_META, |img, ctx, p| {
         let y0 = (util::hash2(i, 1, ctx.seed) * h as f32) as u32;
         let hgt = 2 + (util::hash2(i, 2, ctx.seed) * 8.0) as u32;
         let mag = 4.0 + util::hash2(i, 3, ctx.seed) * 36.0;
-        let s = if util::hash2(i, 4, ctx.seed) < 0.5 { -mag } else { mag } as i64;
+        let s = if util::hash2(i, 4, ctx.seed) < 0.5 {
+            -mag
+        } else {
+            mag
+        } as i64;
         for y in y0..(y0 + hgt).min(h) {
             shift[y as usize] = s;
             rows[y as usize] = true;
         }
     }
     let shifted = Image::from_fn(w, h, |x, y| {
-        *img.get_pixel(((x as i64 - shift[y as usize]).rem_euclid(w as i64)) as u32, y)
+        *img.get_pixel(
+            ((x as i64 - shift[y as usize]).rem_euclid(w as i64)) as u32,
+            y,
+        )
     });
-    let mut out = diffuse(&shifted, ctx.palette, false, 1.0, &VhsSource { glitch_rows: rows });
+    let mut out = diffuse(
+        &shifted,
+        ctx.palette,
+        false,
+        1.0,
+        &VhsSource { glitch_rows: rows },
+    );
     for (o, s) in out.pixels_mut().zip(img.pixels()) {
         o[3] = s[3];
     }
@@ -189,7 +220,11 @@ fn contrast_aware(img: &Image, ctx: &EffectCtx, p: &ParamMap, vertical: bool) ->
         ctx.palette,
         &o,
         |along, across, _| {
-            let (x, y) = if vertical { (across, along) } else { (along, across) };
+            let (x, y) = if vertical {
+                (across, along)
+            } else {
+                (along, across)
+            };
             1.0 - (g[(y * w + x) as usize] * 4.0).min(1.0)
         },
         no_bias,
@@ -202,7 +237,9 @@ static CAX_META: EffectMeta = meta(
     Features::ALL,
     &[LS20],
 );
-effect!(ContrastAwareX, CAX_META, |img, ctx, p| contrast_aware(img, ctx, p, true));
+effect!(ContrastAwareX, CAX_META, |img, ctx, p| contrast_aware(
+    img, ctx, p, true
+));
 static CAY_META: EffectMeta = meta(
     "contrast-aware-y",
     "Contrast Aware Y",
@@ -210,7 +247,9 @@ static CAY_META: EffectMeta = meta(
     Features::ALL,
     &[LS20],
 );
-effect!(ContrastAwareY, CAY_META, |img, ctx, p| contrast_aware(img, ctx, p, false));
+effect!(ContrastAwareY, CAY_META, |img, ctx, p| contrast_aware(
+    img, ctx, p, false
+));
 
 // ---------- Glitch (digital corruption) ----------
 /// Пошкоджує зображення `ops` детермінованими операціями: зсув смуг, RGB-розщеплення, повтор блоків.
@@ -270,7 +309,14 @@ static GLITCH_META: EffectMeta = meta(
     "Glitch",
     "Digital corruption (band shifts, RGB splits, repeated blocks) followed by Floyd-Steinberg.",
     Features::ALL,
-    &[slider("glitchIntensity", "Glitch Intensity", 1.0, 20.0, 1.0, 1.0)],
+    &[slider(
+        "glitchIntensity",
+        "Glitch Intensity",
+        1.0,
+        20.0,
+        1.0,
+        1.0,
+    )],
 );
 effect!(Glitch, GLITCH_META, |img, ctx, p| {
     let broken = corrupt(img, p.num("glitchIntensity") as u32 * 3, ctx.seed);
@@ -285,7 +331,9 @@ static MDX_META: EffectMeta = meta(
     Features::ALL,
     &[LS20],
 );
-effect!(ModulatedDiffuseX, MDX_META, |img, ctx, p| plain_line(img, ctx, p, true));
+effect!(ModulatedDiffuseX, MDX_META, |img, ctx, p| plain_line(
+    img, ctx, p, true
+));
 static MDY_META: EffectMeta = meta(
     "modulated-diffuse-y",
     "Modulated Diffuse Y",
@@ -293,7 +341,9 @@ static MDY_META: EffectMeta = meta(
     Features::ALL,
     &[LS20],
 );
-effect!(ModulatedDiffuseY, MDY_META, |img, ctx, p| plain_line(img, ctx, p, false));
+effect!(ModulatedDiffuseY, MDY_META, |img, ctx, p| plain_line(
+    img, ctx, p, false
+));
 
 // ---------- Ordered Modulation ----------
 const B8: [f32; 8] = [0.0, 4.0, 2.0, 6.0, 1.0, 5.0, 3.0, 7.0];
@@ -310,10 +360,17 @@ effect!(OrderedModulation, OM_META, |img, ctx, p| {
         serpentine: true,
         ..Default::default()
     };
-    line_diffuse(img, ctx.palette, &o, |_, _, _| 1.0, |x, y| {
-        let i = (x as i64 + ((y as f32 * 0.15).sin() * ls).round() as i64).rem_euclid(8) as usize;
-        ((B8[i] + 0.5) / 8.0 - 0.5) * (0.3 + 0.03 * ls)
-    })
+    line_diffuse(
+        img,
+        ctx.palette,
+        &o,
+        |_, _, _| 1.0,
+        |x, y| {
+            let i =
+                (x as i64 + ((y as f32 * 0.15).sin() * ls).round() as i64).rem_euclid(8) as usize;
+            ((B8[i] + 0.5) / 8.0 - 0.5) * (0.3 + 0.03 * ls)
+        },
+    )
 });
 
 // ---------- Smooth Diffuse ----------
@@ -322,7 +379,10 @@ static SD_META: EffectMeta = meta(
     "Smooth Diffuse",
     "Horizontal 1D diffusion with smoothed, attenuated error.",
     Features::ALL,
-    &[LS10, slider("smoothness", "Smoothness", 1.0, 10.0, 1.0, 5.0)],
+    &[
+        LS10,
+        slider("smoothness", "Smoothness", 1.0, 10.0, 1.0, 5.0),
+    ],
 );
 effect!(SmoothDiffuse, SD_META, |img, ctx, p| {
     let sm = p.num("smoothness") as f32;
@@ -340,7 +400,11 @@ pub fn stucki_lines_kernel(emphasis: f32) -> Fixed {
         .table
         .iter()
         .map(|&(dx, dy, w)| {
-            let k = if dy == 0 { (emphasis / 5.0).powi(2) } else { 5.0 / emphasis };
+            let k = if dy == 0 {
+                (emphasis / 5.0).powi(2)
+            } else {
+                5.0 / emphasis
+            };
             (dx, dy, w as f32 * k)
         })
         .collect();
@@ -355,7 +419,13 @@ static SDL_META: EffectMeta = meta(
     &[slider("lineEmphasis", "Line Emphasis", 1.0, 10.0, 1.0, 5.0)],
 );
 effect!(StuckiDiffusionLines, SDL_META, |img, ctx, p| {
-    diffuse(img, ctx.palette, false, 1.0, &stucki_lines_kernel(p.num("lineEmphasis") as f32))
+    diffuse(
+        img,
+        ctx.palette,
+        false,
+        1.0,
+        &stucki_lines_kernel(p.num("lineEmphasis") as f32),
+    )
 });
 
 // ---------- Uniform Modulation X / Y ----------
@@ -386,7 +456,9 @@ static UMX_META: EffectMeta = meta(
     Features::ALL,
     UM_CONTROLS,
 );
-effect!(UniformModulationX, UMX_META, |img, ctx, p| uniform_mod(img, ctx, p, true));
+effect!(UniformModulationX, UMX_META, |img, ctx, p| uniform_mod(
+    img, ctx, p, true
+));
 static UMY_META: EffectMeta = meta(
     "uniform-modulation-y",
     "Uniform Modulation Y",
@@ -394,7 +466,9 @@ static UMY_META: EffectMeta = meta(
     Features::ALL,
     UM_CONTROLS,
 );
-effect!(UniformModulationY, UMY_META, |img, ctx, p| uniform_mod(img, ctx, p, false));
+effect!(UniformModulationY, UMY_META, |img, ctx, p| uniform_mod(
+    img, ctx, p, false
+));
 
 // ---------- Wave Modulation X / Y ----------
 const WM_CONTROLS: &[ControlDef] = &[
@@ -423,7 +497,9 @@ static WMX_META: EffectMeta = meta(
     Features::ALL,
     WM_CONTROLS,
 );
-effect!(WaveModulationX, WMX_META, |img, ctx, p| wave_mod(img, ctx, p, true));
+effect!(WaveModulationX, WMX_META, |img, ctx, p| wave_mod(
+    img, ctx, p, true
+));
 static WMY_META: EffectMeta = meta(
     "wave-modulation-y",
     "Wave Modulation Y",
@@ -431,7 +507,9 @@ static WMY_META: EffectMeta = meta(
     Features::ALL,
     WM_CONTROLS,
 );
-effect!(WaveModulationY, WMY_META, |img, ctx, p| wave_mod(img, ctx, p, false));
+effect!(WaveModulationY, WMY_META, |img, ctx, p| wave_mod(
+    img, ctx, p, false
+));
 
 // ---------- Waveform / Waveform Alt ----------
 /// Фаза з частотною модуляцією яскравістю: накопичується вниз по кожному стовпцю.
@@ -455,15 +533,29 @@ static WF_META: EffectMeta = meta(
 );
 effect!(Waveform, WF_META, |img, ctx, p| {
     let (w, h) = img.dimensions();
-    let ph = fm_phase(&util::luma_buf(img), w, h, 0.6 + 0.25 * p.num("waveDensity") as f32);
-    threshold(img, ctx, |x, y| (0.5 + 0.5 * ph[(y * w + x) as usize].sin()).min(0.999))
+    let ph = fm_phase(
+        &util::luma_buf(img),
+        w,
+        h,
+        0.6 + 0.25 * p.num("waveDensity") as f32,
+    );
+    threshold(img, ctx, |x, y| {
+        (0.5 + 0.5 * ph[(y * w + x) as usize].sin()).min(0.999)
+    })
 });
 static WFA_META: EffectMeta = meta(
     "waveform-alt",
     "Waveform Alt",
     "Blend of frequency-modulated and gradient amplitude-modulated waves.",
     Features::ALL,
-    &[slider("modulationBlend", "Modulation Blend", 1.0, 20.0, 1.0, 1.0)],
+    &[slider(
+        "modulationBlend",
+        "Modulation Blend",
+        1.0,
+        20.0,
+        1.0,
+        1.0,
+    )],
 );
 effect!(WaveformAlt, WFA_META, |img, ctx, p| {
     let (w, h) = img.dimensions();
@@ -496,7 +588,9 @@ mod tests {
 
     #[test]
     fn corrupt_is_deterministic_and_changes_image() {
-        let img = Image::from_fn(64, 64, |x, y| Rgba([(x * 4) as u8, (y * 4) as u8, 128, 255]));
+        let img = Image::from_fn(64, 64, |x, y| {
+            Rgba([(x * 4) as u8, (y * 4) as u8, 128, 255])
+        });
         assert!(corrupt(&img, 9, 1) == corrupt(&img, 9, 1));
         assert!(corrupt(&img, 9, 1) != img);
         assert!(corrupt(&img, 0, 1) == img);

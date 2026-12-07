@@ -1,0 +1,187 @@
+//! Special: структурні ефекти — соти, контури Собеля, зміщені контурні лінії, топографія.
+use crate::ordered::{bayer, ordered_pick, threshold};
+use crate::polygon::hex_key;
+use crate::{Category, Effect, EffectCtx, EffectMeta, Features, util};
+use gc_core::params::slider;
+use gc_core::{ControlDef, Image, ParamMap};
+
+const fn meta(
+    id: &'static str,
+    name: &'static str,
+    description: &'static str,
+    controls: &'static [ControlDef],
+) -> EffectMeta {
+    EffectMeta {
+        id,
+        name,
+        category: Category::Special,
+        description,
+        features: Features::ALL,
+        controls,
+    }
+}
+
+macro_rules! effect {
+    ($ty:ident, $meta:ident, |$img:ident, $ctx:ident, $p:ident| $body:expr) => {
+        pub struct $ty;
+        impl Effect for $ty {
+            fn meta(&self) -> &EffectMeta {
+                &$meta
+            }
+            fn apply(&self, $img: &Image, $ctx: &EffectCtx, $p: &ParamMap) -> Image {
+                $body
+            }
+        }
+    };
+}
+
+static BEEHIVE_META: EffectMeta = meta(
+    "beehive",
+    "Beehive",
+    "Hexagonal cells averaged, then scattered with a Bayer pattern: honeycomb dithering.",
+    &[slider("cellSize", "Cell Size", 2.0, 40.0, 1.0, 8.0)],
+);
+effect!(Beehive, BEEHIVE_META, |img, ctx, p| {
+    let r = p.num("cellSize") as f32 * 0.6 + 1.0;
+    let means = util::mean_cells(img, |x, y| hex_key(x, y, r));
+    let m = bayer(4);
+    threshold(&means, ctx, |x, y| m[(y as usize % 4) * 4 + x as usize % 4])
+});
+
+static DIAGONAL_META: EffectMeta = meta(
+    "diagonal",
+    "Diagonal",
+    "Sobel edge wireframe over diagonal hatching.",
+    &[slider(
+        "edgeSensitivity",
+        "Edge Sensitivity",
+        1.0,
+        20.0,
+        1.0,
+        1.0,
+    )],
+);
+effect!(Diagonal, DIAGONAL_META, |img, ctx, p| {
+    let (w, h) = img.dimensions();
+    let g = util::sobel(&util::luma_buf(img), w, h);
+    let es = p.num("edgeSensitivity") as f32;
+    let bg = util::darkest_lightest(ctx.palette).0;
+    util::map_pixels(img, |x, y, c| {
+        if g[(y * w + x) as usize] * es * 0.6 > 0.25 {
+            ctx.palette.nearest(c)
+        } else if (x + y) % 4 == 0 {
+            ordered_pick(ctx.palette, c, 0.5)
+        } else {
+            bg
+        }
+    })
+});
+
+static CONTOUR_META: EffectMeta = meta(
+    "displace-contour",
+    "Displace Contour",
+    "Horizontal lines displaced by brightness: topographic ridge-line look.",
+    &[
+        slider(
+            "contourThreshold",
+            "Contour Threshold",
+            0.0,
+            100.0,
+            5.0,
+            50.0,
+        ),
+        slider("lineMode", "Line Mode", 1.0, 3.0, 1.0, 1.0),
+        slider("smoothing", "Smoothing", 0.0, 5.0, 1.0, 0.0),
+        slider("lineSpacing", "Line Spacing", 1.0, 5.0, 1.0, 1.0),
+    ],
+);
+effect!(DisplaceContour, CONTOUR_META, |img, ctx, p| {
+    let (w, h) = img.dimensions();
+    let l = util::box_blur(&util::luma_buf(img), w, h, p.num("smoothing") as u32);
+    let disp = p.num("contourThreshold") as f32 / 100.0 * 12.0;
+    let period = 4.0 * p.num("lineSpacing") as f32 + 3.0;
+    let thick = p.num("lineMode") as f32;
+    let bg = util::darkest_lightest(ctx.palette).0;
+    util::map_pixels(img, |x, y, c| {
+        let yy = y as f32 + l[(y * w + x) as usize] * disp;
+        if yy.rem_euclid(period) < thick {
+            ctx.palette
+                .nearest([c[0] * 0.65 + 0.35, c[1] * 0.65 + 0.35, c[2] * 0.65 + 0.35])
+        } else {
+            bg
+        }
+    })
+});
+
+static TOPO_META: EffectMeta = meta(
+    "topography",
+    "Topography",
+    "Contour-map lines over posterized tones, with analog noise warping.",
+    &[slider(
+        "warpIntensity",
+        "Warp Intensity",
+        1.0,
+        20.0,
+        1.0,
+        1.0,
+    )],
+);
+effect!(Topography, TOPO_META, |img, ctx, p| {
+    let (w, h) = img.dimensions();
+    let l = util::box_blur(&util::luma_buf(img), w, h, 2);
+    let warp = p.num("warpIntensity") as f32 * 0.03;
+    let (dark, light) = util::darkest_lightest(ctx.palette);
+    let m = bayer(4);
+    let seed = ctx.seed;
+    util::map_pixels(img, |x, y, c| {
+        let base = l[(y * w + x) as usize];
+        let lw = base + (util::fbm(x as f32 / 40.0, y as f32 / 40.0, seed, 3) - 0.5) * warp;
+        if (lw * 12.0).rem_euclid(1.0) < 0.12 {
+            if base < 0.35 { light } else { dark }
+        } else {
+            ordered_pick(ctx.palette, c, m[(y as usize % 4) * 4 + x as usize % 4])
+        }
+    })
+});
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::EffectSettings;
+    use gc_core::params::defaults;
+    use gc_palette::Palette;
+    use image::Rgba;
+
+    #[test]
+    fn diagonal_draws_edges_on_step() {
+        let img = Image::from_fn(40, 40, |x, _| {
+            if x < 20 {
+                Rgba([0, 0, 0, 255])
+            } else {
+                Rgba([255, 255, 255, 255])
+            }
+        });
+        let s = EffectSettings {
+            palette: Palette::from_hex_list("BW", "T", "#000000 #ffffff"),
+            ..Default::default()
+        };
+        let out = crate::run(&Diagonal, &img, &s, &defaults(Diagonal.meta().controls));
+        // ребро біля x=19/20 — біле (колір джерела справа), далеко від ребра зліва — фон
+        assert_eq!(out.get_pixel(20, 10)[0], 255);
+        assert_eq!(out.get_pixel(5, 10)[0], 0);
+    }
+
+    #[test]
+    fn contour_on_flat_image_gives_regular_lines() {
+        let img = Image::from_pixel(30, 30, Rgba([128, 128, 128, 255]));
+        let s = EffectSettings {
+            palette: Palette::from_hex_list("BW", "T", "#000000 #ffffff"),
+            ..Default::default()
+        };
+        let p = defaults(DisplaceContour.meta().controls).with("contourThreshold", 0.0);
+        let out = crate::run(&DisplaceContour, &img, &s, &p);
+        // період 7, товщина 1 px → рівно 1 рядок з 7 білий
+        let white_rows: Vec<u32> = (0..30).filter(|&y| out.get_pixel(0, y)[0] == 255).collect();
+        assert_eq!(white_rows, vec![0, 7, 14, 21, 28]);
+    }
+}
