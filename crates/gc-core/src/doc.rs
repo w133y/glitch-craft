@@ -309,6 +309,30 @@ impl Document {
     }
 }
 
+/// Розібрати шари по одному: шар, що не парситься, пропускається з попередженням.
+pub fn parse_layers(values: Vec<serde_json::Value>, warnings: &mut Vec<String>) -> Vec<Layer> {
+    values
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, v)| {
+            let name = v
+                .get("name")
+                .and_then(|n| n.as_str())
+                .map_or_else(|| format!("#{}", i + 1), |n| format!("'{n}'"));
+            serde_json::from_value::<Layer>(v)
+                .map_err(|e| warnings.push(format!("layer {name} skipped: {e}")))
+                .ok()
+        })
+        .collect()
+}
+
+/// Видати нові id усім шарам (напр. для вставленого пресета).
+pub fn reassign_ids(layers: &mut [Layer], alloc: &mut dyn FnMut() -> LayerId) {
+    for l in layers {
+        l.walk_mut(&mut |x| x.id = alloc());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -367,6 +391,28 @@ mod tests {
         let m = back.find(2).unwrap().mask.as_ref().unwrap();
         assert_eq!((m.width, m.height, m.data.len()), (4, 3, 0));
         assert_eq!(back.find(1), d.find(1));
+    }
+
+    #[test]
+    fn parse_layers_skips_broken_ones() {
+        let vals: Vec<serde_json::Value> = serde_json::from_str(
+            r#"[{"id":1,"name":"ok","kind":{"type":"adjustment"}},
+                {"id":2,"name":"bad","kind":{"type":"adjustment","hue":"red"}},
+                {"id":3,"name":"x","kind":{"type":"warp-drive"}}]"#,
+        )
+        .unwrap();
+        let mut w = Vec::new();
+        let ls = parse_layers(vals, &mut w);
+        assert_eq!(ls.len(), 1);
+        assert_eq!(w.len(), 2);
+        assert!(w[0].contains("'bad'"), "{w:?}");
+        let mut d = doc();
+        let mut n = 100;
+        reassign_ids(&mut d.layers, &mut || {
+            n += 1;
+            n
+        });
+        assert_eq!(d.locate(103), Some((Some(102), 0)));
     }
 
     #[test]

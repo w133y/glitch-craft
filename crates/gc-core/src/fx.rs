@@ -261,6 +261,58 @@ impl Default for PostFx {
     }
 }
 
+fn cl(v: &mut f32, lo: f32, hi: f32, def: f32) {
+    *v = if v.is_finite() { v.clamp(lo, hi) } else { def };
+}
+
+impl Adjustments {
+    /// Затиснути значення в межі UI (NaN → значення за замовчуванням).
+    pub fn clamp(&mut self) {
+        cl(&mut self.brightness, 0.0, 200.0, 100.0);
+        cl(&mut self.contrast, 0.0, 200.0, 100.0);
+        cl(&mut self.saturation, 0.0, 200.0, 100.0);
+        cl(&mut self.hue, 0.0, 360.0, 0.0);
+        cl(&mut self.gamma, 10.0, 300.0, 100.0);
+        cl(&mut self.shadows, 0.0, 100.0, 50.0);
+        cl(&mut self.midtones, 0.0, 100.0, 50.0);
+        cl(&mut self.highlights, 0.0, 100.0, 50.0);
+        cl(&mut self.blur, 0.0, 200.0, 0.0);
+        cl(&mut self.sharpen, 0.0, 100.0, 0.0);
+        cl(&mut self.denoise, 0.0, 100.0, 0.0);
+        cl(&mut self.threshold_level, 0.0, 100.0, 50.0);
+        cl(&mut self.threshold_smoothing, 0.0, 100.0, 0.0);
+    }
+}
+
+impl PostFx {
+    pub fn clamp(&mut self) {
+        self.adjust.clamp();
+        cl(&mut self.tint.opacity, 0.0, 100.0, 50.0);
+        let c = &mut self.chromatic;
+        cl(&mut c.max_displace, 0.0, 20.0, 0.0);
+        for v in [&mut c.red, &mut c.green, &mut c.blue] {
+            cl(v, 0.0, 100.0, 50.0);
+        }
+        let j = &mut self.jpeg;
+        cl(&mut j.block_shift, 0.0, 20.0, 0.0);
+        cl(&mut j.block_scramble, 0.0, 20.0, 0.0);
+        cl(&mut j.channel_swap, 0.0, 100.0, 0.0);
+        cl(&mut j.interlace, 0.0, 100.0, 0.0);
+        cl(&mut j.scanline_offset, 0.0, 100.0, 0.0);
+        cl(&mut j.quality, 1.0, 100.0, 100.0);
+        let g = &mut self.glow;
+        cl(&mut g.threshold, 0.0, 100.0, 25.0);
+        cl(&mut g.threshold_smoothing, 0.0, 100.0, 25.0);
+        cl(&mut g.radius, 1.0, 200.0, 25.0);
+        cl(&mut g.intensity, 0.0, 1000.0, 500.0);
+        cl(&mut g.aspect, 25.0, 400.0, 100.0);
+        cl(&mut g.direction, 0.0, 360.0, 0.0);
+        cl(&mut g.falloff, 10.0, 50.0, 10.0);
+        cl(&mut g.epsilon, 0.0, 100.0, 50.0);
+        cl(&mut g.distance_scale, 1.0, 500.0, 150.0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -273,6 +325,28 @@ mod tests {
         let p: PostFx = serde_json::from_str(r#"{"tint":{"opacity":20}}"#).unwrap();
         assert_eq!(p.tint.opacity, 20.0);
         assert_eq!(p.tint.color, Rgb(255, 0, 255));
+    }
+
+    #[test]
+    fn clamp_limits_values() {
+        let mut p = PostFx::default();
+        p.adjust.brightness = 900.0;
+        p.adjust.gamma = f32::NAN;
+        p.glow.aspect = 1.0;
+        p.jpeg.quality = 0.0;
+        p.clamp();
+        assert_eq!(
+            (
+                p.adjust.brightness,
+                p.adjust.gamma,
+                p.glow.aspect,
+                p.jpeg.quality
+            ),
+            (200.0, 100.0, 25.0, 1.0)
+        );
+        let mut d = PostFx::default();
+        d.clamp();
+        assert_eq!(d, PostFx::default());
     }
 
     #[test]
