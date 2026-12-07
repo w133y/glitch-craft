@@ -53,15 +53,7 @@ pub fn menu(ui: &mut egui::Ui, s: &mut Shell) {
                 s.paste();
             }
         });
-        ui.menu_button(s.tr("menu-image"), |ui| {
-            let text = s.tab().map_or_else(String::new, |t| {
-                s.i18n.tr_args(
-                    "image-size",
-                    &[("w", t.doc.width.into()), ("h", t.doc.height.into())],
-                )
-            });
-            ui.add_enabled(false, egui::Button::new(text));
-        });
+        ui.menu_button(s.tr("menu-image"), |ui| super::image_menu::menu(ui, s));
         ui.menu_button(s.tr("menu-layer"), |ui| layer_menu(ui, s));
         ui.menu_button(s.tr("menu-effects"), |ui| {
             for cat in CATEGORIES {

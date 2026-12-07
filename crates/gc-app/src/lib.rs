@@ -121,6 +121,8 @@ pub struct Shell {
     pub effects_filter: String,
     pub space_down: bool,
     pub show_about: bool,
+    /// Відкрите вікно «Розмір зображення».
+    pub resize_dialog: Option<ui::image_menu::ResizeDialog>,
     pub reset_layout: bool,
     accel: Option<Arc<dyn gc_algos::Accel>>,
     worker: RenderWorker,
@@ -183,6 +185,7 @@ impl Shell {
             effects_filter: String::new(),
             space_down: false,
             show_about: false,
+            resize_dialog: None,
             reset_layout: false,
             thumbs: thumbs::ThumbWorker::new(repaint.clone()),
             thumb_tex: HashMap::new(),

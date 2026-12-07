@@ -121,26 +121,78 @@ impl DocTab {
 
     pub fn undo(&mut self) {
         self.commit_edit();
+        let dims = (self.doc.width, self.doc.height);
         if self.history.undo(&mut self.doc).unwrap_or(false) {
             self.changed();
             self.fix_selection();
+            self.refit_if_resized(dims);
         }
     }
 
     pub fn redo(&mut self) {
         self.commit_edit();
+        let dims = (self.doc.width, self.doc.height);
         if self.history.redo(&mut self.doc).unwrap_or(false) {
             self.changed();
             self.fix_selection();
+            self.refit_if_resized(dims);
         }
     }
 
     pub fn jump(&mut self, n: usize) {
         self.commit_edit();
+        let dims = (self.doc.width, self.doc.height);
         if self.history.jump(n, &mut self.doc).is_ok() {
             self.changed();
             self.fix_selection();
+            self.refit_if_resized(dims);
         }
+    }
+
+    /// Розмір документа змінився (трансформація / її скасування) — вписати заново.
+    fn refit_if_resized(&mut self, before: (u32, u32)) {
+        if before != (self.doc.width, self.doc.height) {
+            self.view.fit_pending = true;
+            self.selection = None;
+        }
+    }
+
+    /// Повернути, віддзеркалити, обрізати чи змінити розмір документа (один крок історії).
+    /// Для відео недоступно: кадри приходять у вихідному розмірі.
+    pub fn transform(&mut self, t: gc_core::transform::Transform, label: &str) -> bool {
+        if self.video.is_some() {
+            return false;
+        }
+        self.commit_edit();
+        let dims = (self.doc.width, self.doc.height);
+        let doc = self.doc.transformed(t);
+        let ok = self.push(Box::new(gc_core::transform::ReplaceDocument {
+            doc,
+            label: label.into(),
+        }));
+        if ok {
+            self.refit_if_resized(dims);
+            self.view.fit_pending = true;
+        }
+        ok
+    }
+
+    /// Межі виділення (x, y, ширина, висота) у пікселях документа.
+    pub fn selection_bounds(&self) -> Option<(u32, u32, u32, u32)> {
+        let m = self
+            .selection
+            .as_ref()?
+            .mask(self.doc.width, self.doc.height);
+        let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
+        for y in 0..m.height {
+            for x in 0..m.width {
+                if m.get(x, y) > 127 {
+                    (x0, y0) = (x0.min(x), y0.min(y));
+                    (x1, y1) = (x1.max(x), y1.max(y));
+                }
+            }
+        }
+        (x0 <= x1).then(|| (x0, y0, x1 - x0 + 1, y1 - y0 + 1))
     }
 
     /// Викликати перед живою зміною шару `id` з UI: перший виклик серії запам'ятовує стан
@@ -696,6 +748,36 @@ mod tests {
         assert_ne!(group.children().unwrap()[0].id, a);
         t.undo();
         assert!(t.doc.find(g).is_none());
+    }
+
+    #[test]
+    fn transforms_are_single_steps_and_refit() {
+        use crate::selection::{Selection, Shape};
+        use gc_core::transform::Transform;
+        let mut t = DocTab::new(Document::new(Image::new(40, 30)), "t");
+        t.add_effect("atkinson");
+        let steps = t.history.position();
+        t.view.fit_pending = false;
+        assert!(t.transform(Transform::Rot90, "Rotate"));
+        assert_eq!((t.doc.width, t.doc.height), (30, 40));
+        assert!(t.view.fit_pending);
+        assert_eq!(t.history.position(), steps + 1);
+        t.undo();
+        assert_eq!((t.doc.width, t.doc.height), (40, 30));
+        assert_eq!(t.doc.layers.len(), 1);
+        // Обрізання по межах виділення.
+        t.selection = Some(Selection::new(
+            Shape::Rect {
+                a: [5.0, 4.0],
+                b: [25.0, 14.0],
+            },
+            0.0,
+        ));
+        let (x, y, w, h) = t.selection_bounds().unwrap();
+        assert!(t.transform(Transform::Crop { x, y, w, h }, "Crop"));
+        assert_eq!((t.doc.width, t.doc.height), (w, h));
+        assert!((19..=21).contains(&w) && (9..=11).contains(&h), "{w}x{h}");
+        assert!(t.selection.is_none());
     }
 
     #[test]
