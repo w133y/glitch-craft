@@ -3,6 +3,7 @@
 use crate::selection::{Selection, Shape};
 use crate::{Shell, Tool, theme};
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, pos2};
+use gc_core::LayerKind;
 use std::time::Duration;
 
 fn img_rect(s: &Shell, canvas: Rect) -> Option<(Rect, f32)> {
@@ -85,6 +86,7 @@ pub fn canvas(ui: &mut egui::Ui, s: &mut Shell, resp: &egui::Response, pan_mode:
                     s.with_tab(|t| t.selection = None);
                 }
             }
+            Tool::Move => move_image(ui, s, resp, r, zoom, pointer),
             Tool::Brush | Tool::Eraser => {
                 let on_canvas = resp.is_pointer_button_down_on() && primary_down;
                 if on_canvas && let Some(p) = pointer {
@@ -110,6 +112,79 @@ pub fn canvas(ui: &mut egui::Ui, s: &mut Shell, resp: &egui::Response, pan_mode:
         s.with_tab(|t| t.end_stroke());
     }
     overlays(ui, s, canvas, r, zoom, pointer, pan_mode);
+}
+
+/// «Переміщення»: тягнути вибраний шар-зображення (один крок історії), рамка навколо нього.
+fn move_image(
+    ui: &egui::Ui,
+    s: &mut Shell,
+    resp: &egui::Response,
+    r: Rect,
+    zoom: f32,
+    pointer: Option<Pos2>,
+) {
+    let image = s.tab().and_then(|t| {
+        let l = t.doc.find(t.selected?)?;
+        match &l.kind {
+            LayerKind::Image(im) => Some((l.id, im.x, im.y, im.image.width(), im.image.height())),
+            _ => None,
+        }
+    });
+    if resp.drag_started_by(egui::PointerButton::Primary) {
+        let origin = ui
+            .input(|i| i.pointer.press_origin())
+            .or(resp.interact_pointer_pos())
+            .map(|p| to_doc(p, r, zoom));
+        match (image, origin) {
+            (Some((id, x, y, ..)), Some(o)) => {
+                let locked = s.tab_mut().is_some_and(|t| t.check_locked(id));
+                if !locked {
+                    s.move_drag = Some((id, [x, y], o));
+                }
+            }
+            _ => {
+                let msg = s.tr("msg-move-image-only");
+                s.notify(msg, false);
+            }
+        }
+    }
+    if let (Some((id, start, origin)), Some(p), Some((cur, x, y, ..))) =
+        (s.move_drag, pointer, image)
+        && cur == id
+        && resp.dragged()
+    {
+        let q = to_doc(p, r, zoom);
+        let want = [
+            start[0] + (q[0] - origin[0]).round() as i32,
+            start[1] + (q[1] - origin[1]).round() as i32,
+        ];
+        if want != [x, y] {
+            s.with_tab(|t| {
+                t.nudge(want[0] - x, want[1] - y);
+            });
+        }
+    }
+    if resp.drag_stopped() && s.move_drag.take().is_some() {
+        s.with_tab(|t| t.commit_edit());
+    }
+    // Рамка шару (позиція — вже після зсуву цього кадру).
+    let image = s.tab().and_then(|t| match &t.doc.find(t.selected?)?.kind {
+        LayerKind::Image(im) => Some((im.x, im.y, im.image.width(), im.image.height())),
+        _ => None,
+    });
+    if let Some((x, y, w, h)) = image {
+        let a = to_screen([x as f32, y as f32], r, zoom);
+        let b = to_screen([(x + w as i32) as f32, (y + h as i32) as f32], r, zoom);
+        ui.painter_at(resp.rect).rect_stroke(
+            Rect::from_two_pos(a, b),
+            0.0,
+            Stroke::new(1.0, theme::ACCENT),
+            egui::StrokeKind::Outside,
+        );
+        if resp.hovered() {
+            resp.clone().on_hover_cursor(egui::CursorIcon::Move);
+        }
+    }
 }
 
 fn overlays(

@@ -816,3 +816,77 @@ fn layers_panel_select_drag_menu_rename() {
     // Експорт відео тепер Ctrl+Alt+E, і для фото він нічого не відкриває.
     assert!(!h.state().shell.export.open);
 }
+
+#[test]
+fn image_layer_place_move_and_nudge() {
+    use egui::{Key, Modifiers};
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    // Зображення-наліпка 200×120 із прозорим кругом.
+    let png = out_dir().join("test-sticker.png");
+    Image::from_fn(200, 120, |x, y| {
+        let d = ((x as f32 - 100.0).powi(2) + (y as f32 - 60.0).powi(2)).sqrt();
+        let a = if d < 55.0 { 255 } else { 0 };
+        image::Rgba([250, (x + y) as u8, 60, a])
+    })
+    .save(&png)
+    .unwrap();
+    h.state_mut().shell.place_image_path(&png);
+    h.run_steps(1);
+    let pos = |h: &Harness<'static, GlitchApp>| {
+        let t = h.state().shell.tab().unwrap();
+        let l = t.doc.find(t.selected.unwrap()).unwrap();
+        match &l.kind {
+            gc_core::LayerKind::Image(im) => (l.name.clone(), im.x, im.y),
+            _ => panic!("not an image layer"),
+        }
+    };
+    assert_eq!(pos(&h), ("test-sticker".into(), 380, 260));
+
+    // «Переміщення»: перетягування мишею — один крок історії.
+    h.state_mut().shell.tool = gc_app::Tool::Move;
+    h.run_steps(1);
+    let rect = h
+        .ctx
+        .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("canvas-rect")))
+        .expect("canvas");
+    let zoom = h.state().shell.tab().unwrap().view.zoom;
+    let steps = h.state().shell.tab().unwrap().history.position();
+    let c = rect.center();
+    drag(&mut h, c, c + egui::vec2(100.0, -50.0) * zoom);
+    let (_, x, y) = pos(&h);
+    assert!((x - 480).abs() <= 1 && (y - 210).abs() <= 1, "{x},{y}");
+    assert_eq!(h.state().shell.tab().unwrap().history.position(), steps + 1);
+    // Стрілки: 1 px, з Shift — 10 px.
+    h.key_press(Key::ArrowRight);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::ArrowDown);
+    h.run_steps(2);
+    assert_eq!(pos(&h), ("test-sticker".into(), x + 1, y + 10));
+    settle(&mut h);
+    snap(&mut h, "16-image-layer");
+
+    // Alt+перетягування файлу — ще один шар у той самий документ, без нової вкладки.
+    let n = h.state().shell.tab().unwrap().doc.layers.len();
+    #[derive(Debug)]
+    struct Dropped(std::path::PathBuf);
+    impl egui::DroppedFile for Dropped {
+        fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+        fn bytes(&self) -> Result<Vec<u8>, String> {
+            std::fs::read(&self.0).map_err(|e| e.to_string())
+        }
+    }
+    h.event(egui::Event::ModifiersChanged(Modifiers::ALT));
+    h.input_mut()
+        .dropped_files
+        .push(Arc::new(Dropped(png.clone())));
+    h.run_steps(1);
+    h.event(egui::Event::ModifiersChanged(Modifiers::NONE));
+    h.run_steps(1);
+    assert_eq!(h.state().shell.tabs.len(), 1);
+    assert_eq!(h.state().shell.tab().unwrap().doc.layers.len(), n + 1);
+    std::fs::remove_file(&png).ok();
+}

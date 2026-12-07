@@ -91,6 +91,15 @@ pub struct TryOn {
     pub addition: state::Addition,
 }
 
+/// Розширення зображень, які можна помістити шаром.
+pub const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff"];
+
+fn is_image_path(p: &std::path::Path) -> bool {
+    p.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| IMAGE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
 pub struct Message {
     pub text: String,
     pub error: bool,
@@ -128,6 +137,9 @@ pub struct Shell {
     pub feather: f32,
     /// Точки виділення, яке зараз тягнуть (координати документа).
     pub sel_drag: Option<Vec<[f32; 2]>>,
+    /// Перетягування шару-зображення інструментом «Переміщення»:
+    /// (шар, його позиція на початку, точка натискання в координатах документа).
+    pub move_drag: Option<(LayerId, [i32; 2], [f32; 2])>,
     mask_tex: Option<((u64, LayerId, u64), TextureHandle)>,
     /// Останні готові мініатюри шарів (uid вкладки, шар).
     layer_thumbs: HashMap<(u64, LayerId), TextureHandle>,
@@ -177,6 +189,7 @@ impl Shell {
             brush: mask_paint::Brush::default(),
             feather: 0.0,
             sel_drag: None,
+            move_drag: None,
             mask_tex: None,
             layer_thumbs: HashMap::new(),
             layer_src: None,
@@ -969,6 +982,7 @@ impl Shell {
         }
         self.space_down = !typing && ctx.input(|i| i.key_down(Key::Space));
         if !typing {
+            self.nudge_keys(ctx);
             self.video_keys(ctx);
         }
     }
@@ -1078,8 +1092,81 @@ impl Shell {
                 .filter(|p| !p.as_os_str().is_empty())
                 .collect()
         });
+        // Alt+перетягування зображення — новим шаром у відкритий документ.
+        let alt = ctx.input(|i| i.modifiers.alt);
         for p in files {
-            self.open(p);
+            if alt && self.tab().is_some() && is_image_path(&p) {
+                self.place_image_path(&p);
+            } else {
+                self.open(p);
+            }
+        }
+    }
+
+    /// «Шар → Помістити зображення…».
+    pub fn place_image_dialog(&mut self) {
+        if self.tab().is_none() {
+            return;
+        }
+        let picked = rfd::FileDialog::new()
+            .add_filter(self.tr("dlg-images"), IMAGE_EXTENSIONS)
+            .pick_file();
+        if let Some(p) = picked {
+            self.place_image_path(&p);
+        }
+    }
+
+    /// Додати зображення з файлу шаром над вибраним (по центру документа).
+    pub fn place_image_path(&mut self, path: &std::path::Path) {
+        match image::open(path) {
+            Ok(img) => {
+                let name = path
+                    .file_stem()
+                    .map_or_else(|| "image".into(), |n| n.to_string_lossy().to_string());
+                let img = img.to_rgba8();
+                self.with_tab(|t| {
+                    t.place_image(img, &name);
+                });
+            }
+            Err(e) => {
+                let file = path.display().to_string();
+                let text = self.i18n.tr_args(
+                    "msg-open-failed",
+                    &[("file", file.into()), ("err", e.to_string().into())],
+                );
+                self.notify(text, true);
+            }
+        }
+    }
+
+    /// Зсунути вибраний шар-зображення стрілками (інструмент «Переміщення»; Shift — по 10 px).
+    fn nudge_keys(&mut self, ctx: &egui::Context) {
+        use egui::{Key, Modifiers};
+        let movable = self.tool == Tool::Move
+            && self.tab().is_some_and(|t| {
+                t.selected
+                    .and_then(|id| t.doc.find(id))
+                    .is_some_and(|l| matches!(l.kind, gc_core::LayerKind::Image(_)))
+            });
+        if !movable {
+            return;
+        }
+        let n = if ctx.input(|i| i.modifiers.shift) {
+            10
+        } else {
+            1
+        };
+        for (k, dx, dy) in [
+            (Key::ArrowLeft, -n, 0),
+            (Key::ArrowRight, n, 0),
+            (Key::ArrowUp, 0, -n),
+            (Key::ArrowDown, 0, n),
+        ] {
+            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, k)) {
+                self.with_tab(|t| {
+                    t.nudge(dx, dy);
+                });
+            }
         }
     }
 

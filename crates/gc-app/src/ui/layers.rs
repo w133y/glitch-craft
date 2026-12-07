@@ -32,6 +32,7 @@ impl Rename {
 /// Дії над шарами — спільні для контекстного меню, меню «Шар» і гарячих клавіш.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
+    PlaceImage,
     NewEffect,
     NewAdjust,
     Group,
@@ -50,6 +51,7 @@ pub enum Act {
 impl Act {
     fn key(self, s: &Shell) -> &'static str {
         match self {
+            Act::PlaceImage => "layer-place-image",
             Act::NewEffect => "layer-new-effect",
             Act::NewAdjust => "layer-new-adjust",
             Act::Group => "layer-group",
@@ -91,7 +93,7 @@ impl Act {
             Act::Lock => "Ctrl+/",
             Act::MergeDown => "Ctrl+E",
             Act::Flatten => "Ctrl+Shift+E",
-            Act::NewEffect | Act::NewAdjust | Act::Rasterize => "",
+            Act::PlaceImage | Act::NewEffect | Act::NewAdjust | Act::Rasterize => "",
         }
     }
 }
@@ -100,7 +102,7 @@ pub fn enabled(s: &Shell, a: Act) -> bool {
     let Some(t) = s.tab() else { return false };
     let sel = t.selected.filter(|&id| t.doc.find(id).is_some());
     match a {
-        Act::NewEffect | Act::NewAdjust => true,
+        Act::PlaceImage | Act::NewEffect | Act::NewAdjust => true,
         Act::Group | Act::Duplicate | Act::Delete | Act::Lock | Act::Rename => sel.is_some(),
         Act::Up | Act::Down => sel.is_some(),
         Act::Ungroup => t
@@ -115,6 +117,7 @@ pub fn enabled(s: &Shell, a: Act) -> bool {
 
 pub fn run(s: &mut Shell, a: Act) {
     match a {
+        Act::PlaceImage => s.place_image_dialog(),
         Act::NewEffect => s.with_tab(|t| {
             t.add_effect("floyd-steinberg");
         }),
