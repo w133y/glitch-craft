@@ -3,6 +3,7 @@ pub mod canvas;
 pub mod export;
 pub mod i18n;
 pub mod layer_ops;
+mod layer_thumbs;
 pub mod mask_paint;
 pub mod palettes;
 pub mod presets;
@@ -128,6 +129,13 @@ pub struct Shell {
     /// Точки виділення, яке зараз тягнуть (координати документа).
     pub sel_drag: Option<Vec<[f32; 2]>>,
     mask_tex: Option<((u64, LayerId, u64), TextureHandle)>,
+    /// Останні готові мініатюри шарів (uid вкладки, шар).
+    layer_thumbs: HashMap<(u64, LayerId), TextureHandle>,
+    /// Зменшене джерело для мініатюр шарів: (uid, покоління джерела, масштаб, зображення).
+    layer_src: Option<(u64, u64, u64, Arc<Image>)>,
+    mask_thumbs: HashMap<(u64, LayerId), (u64, TextureHandle)>,
+    /// Перейменування шару на місці (панель «Шари», F2).
+    pub layer_rename: Option<ui::layers::Rename>,
     repaint: Option<egui::Context>,
     /// FFmpeg: `None` — ще не шукали; `Some(None)` — не знайдено.
     video_tools: Option<Option<Arc<gc_video::Tools>>>,
@@ -170,6 +178,10 @@ impl Shell {
             feather: 0.0,
             sel_drag: None,
             mask_tex: None,
+            layer_thumbs: HashMap::new(),
+            layer_src: None,
+            mask_thumbs: HashMap::new(),
+            layer_rename: None,
             worker: RenderWorker::new(accel.clone(), repaint.clone()),
             repaint,
             video_tools: None,
@@ -244,6 +256,8 @@ impl Shell {
             let t = self.tabs.remove(i);
             self.renders.remove(&t.uid);
             self.thumb_src.retain(|k, _| k.0 != t.uid);
+            self.layer_thumbs.retain(|k, _| k.0 != t.uid);
+            self.mask_thumbs.retain(|k, _| k.0 != t.uid);
             if self.active >= self.tabs.len() {
                 self.active = self.tabs.len().saturating_sub(1);
             }
@@ -835,7 +849,7 @@ impl Shell {
         if pressed(sc(cmd, Key::O)) {
             self.open_dialog();
         }
-        if pressed(sc(cmd_shift, Key::E)) {
+        if pressed(sc(Modifiers::COMMAND | Modifiers::ALT, Key::E)) {
             self.open_export();
         }
         if pressed(sc(cmd_shift, Key::S)) {
@@ -854,12 +868,23 @@ impl Shell {
             if pressed(sc(cmd, Key::Z)) {
                 self.with_tab(DocTab::undo);
             }
-            if pressed(sc(cmd, Key::J)) {
-                let suffix = self.tr("layer-name-copy");
-                self.with_tab(|t| t.duplicate_targets(&suffix));
-            }
-            if pressed(sc(Modifiers::NONE, Key::Delete)) {
-                self.with_tab(DocTab::delete_targets);
+            use ui::layers::{Act, run};
+            // Спершу довші комбінації: consume_shortcut не перевіряє зайві Shift / Alt.
+            for (m, k, a) in [
+                (cmd_shift, Key::G, Act::Ungroup),
+                (cmd, Key::G, Act::Group),
+                (cmd, Key::J, Act::Duplicate),
+                (cmd_shift, Key::E, Act::Flatten),
+                (cmd, Key::E, Act::MergeDown),
+                (cmd, Key::CloseBracket, Act::Up),
+                (cmd, Key::OpenBracket, Act::Down),
+                (cmd, Key::Slash, Act::Lock),
+                (Modifiers::NONE, Key::F2, Act::Rename),
+                (Modifiers::NONE, Key::Delete, Act::Delete),
+            ] {
+                if pressed(sc(m, k)) && ui::layers::enabled(self, a) {
+                    run(self, a);
+                }
             }
         }
         if !typing && self.try_on.is_some() {

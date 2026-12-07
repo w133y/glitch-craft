@@ -50,6 +50,8 @@ pub struct DocTab {
     pub view: View,
     /// Збільшується при кожній зміні документа (для фонового рендеру).
     pub generation: u64,
+    /// Збільшується при зміні джерела (кадр відео).
+    pub source_gen: u64,
     pub edit: EditSession,
     /// Активне виділення (область для наступного ефекту / маски).
     pub selection: Option<Selection>,
@@ -75,6 +77,7 @@ impl DocTab {
             notice: None,
             view: View::default(),
             generation: 1,
+            source_gen: 1,
             edit: EditSession::default(),
             selection: None,
             stroke: None,
@@ -92,6 +95,7 @@ impl DocTab {
     pub fn set_source(&mut self, img: gc_core::Image) {
         self.doc.source = img;
         self.generation += 1;
+        self.source_gen += 1;
     }
 
     pub(crate) fn fix_selection(&mut self) {

@@ -25,6 +25,10 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         _ => None,
     };
     let t18 = &s.i18n;
+    if t.is_locked(id) {
+        ui.label(RichText::new(t18.tr("props-locked")).color(theme::WARN));
+        ui.disable();
+    }
     grid(ui, "props-head", |ui| {
         ui.label(t18.tr("props-name"));
         ui.add(egui::TextEdit::singleline(&mut name).desired_width(f32::INFINITY));

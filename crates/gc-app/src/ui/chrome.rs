@@ -13,7 +13,6 @@ fn item(ui: &mut egui::Ui, text: String, shortcut: &str, enabled: bool) -> bool 
 
 pub fn menu(ui: &mut egui::Ui, s: &mut Shell) {
     let has_doc = s.tab().is_some();
-    let sel = s.tab().and_then(|t| t.selected).is_some();
     let (can_undo, can_redo) = s.tab().map_or((false, false), |t| {
         (t.history.can_undo(), t.history.can_redo())
     });
@@ -29,7 +28,7 @@ pub fn menu(ui: &mut egui::Ui, s: &mut Shell) {
                 s.save(true);
             }
             let has_video = s.tab().is_some_and(|t| t.video.is_some());
-            if item(ui, s.tr("menu-export-video"), "Ctrl+Shift+E", has_video) {
+            if item(ui, s.tr("menu-export-video"), "Ctrl+Alt+E", has_video) {
                 s.open_export();
             }
             if item(ui, s.tr("file-close"), "Ctrl+W", has_doc) {
@@ -57,7 +56,7 @@ pub fn menu(ui: &mut egui::Ui, s: &mut Shell) {
             });
             ui.add_enabled(false, egui::Button::new(text));
         });
-        ui.menu_button(s.tr("menu-layer"), |ui| layer_menu(ui, s, has_doc, sel));
+        ui.menu_button(s.tr("menu-layer"), |ui| layer_menu(ui, s));
         ui.menu_button(s.tr("menu-effects"), |ui| {
             for cat in CATEGORIES {
                 ui.add_enabled_ui(has_doc, |ui| {
@@ -126,37 +125,19 @@ pub fn menu(ui: &mut egui::Ui, s: &mut Shell) {
     });
 }
 
-fn layer_menu(ui: &mut egui::Ui, s: &mut Shell, has_doc: bool, sel: bool) {
-    if item(ui, s.tr("layer-new-effect"), "", has_doc) {
-        s.with_tab(|t| {
-            t.add_effect("floyd-steinberg");
-        });
-    }
-    if item(ui, s.tr("layer-new-adjust"), "", has_doc) {
-        let name = s.tr("layer-name-adjust");
-        s.with_tab(|t| {
-            t.add_adjustment(&name);
-        });
-    }
-    if item(ui, s.tr("layer-new-group"), "", sel) {
-        let name = s.tr("layer-name-group");
-        s.with_tab(|t| t.group_targets(&name));
-    }
-    ui.separator();
-    if item(ui, s.tr("layer-duplicate"), "Ctrl+J", sel) {
-        let suffix = s.tr("layer-name-copy");
-        s.with_tab(|t| t.duplicate_targets(&suffix));
-    }
-    if item(ui, s.tr("layer-delete"), "Delete", sel) {
-        s.with_tab(DocTab::delete_targets);
-    }
-    ui.separator();
-    if item(ui, s.tr("layer-up"), "", sel) {
-        s.with_tab(|t| t.move_selected(true));
-    }
-    if item(ui, s.tr("layer-down"), "", sel) {
-        s.with_tab(|t| t.move_selected(false));
-    }
+fn layer_menu(ui: &mut egui::Ui, s: &mut Shell) {
+    use super::layers::{Act, menu_items};
+    menu_items(
+        ui,
+        s,
+        &[
+            &[Act::NewEffect, Act::NewAdjust],
+            &[Act::Group, Act::Ungroup, Act::Duplicate, Act::Delete],
+            &[Act::Up, Act::Down],
+            &[Act::Rename, Act::Lock],
+            &[Act::Rasterize, Act::MergeDown, Act::Flatten],
+        ],
+    );
 }
 
 fn tool_key(t: Tool) -> &'static str {

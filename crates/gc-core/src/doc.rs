@@ -218,6 +218,17 @@ impl Document {
     /// Вхід групи — те, що під нею, тож рівні вкладеності зводяться в один список:
     /// шари під кожною батьківською групою, далі сусіди під `id` і сам `id`.
     pub fn upto(&self, id: LayerId) -> Option<Document> {
+        self.upto_layers(id).map(|layers| Document {
+            width: self.width,
+            height: self.height,
+            source: self.source.clone(),
+            layers,
+            next_id: self.next_id,
+        })
+    }
+
+    /// Шари документа `upto(id)` (без копіювання джерела).
+    pub fn upto_layers(&self, id: LayerId) -> Option<Vec<Layer>> {
         fn go(ls: &[Layer], id: LayerId, out: &mut Vec<Layer>) -> bool {
             for l in ls {
                 if l.id == id {
@@ -236,13 +247,7 @@ impl Document {
             false
         }
         let mut layers = Vec::new();
-        go(&self.layers, id, &mut layers).then(|| Document {
-            width: self.width,
-            height: self.height,
-            source: self.source.clone(),
-            layers,
-            next_id: self.next_id,
-        })
+        go(&self.layers, id, &mut layers).then_some(layers)
     }
 
     pub fn alloc_id(&mut self) -> LayerId {

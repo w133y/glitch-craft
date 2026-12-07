@@ -3,7 +3,7 @@ mod chrome;
 mod effects;
 mod export;
 mod history;
-mod layers;
+pub mod layers;
 mod palettes;
 mod postfx;
 mod presets;

@@ -10,6 +10,8 @@ struct Job {
     key: String,
     source: Arc<Image>,
     layers: Vec<Layer>,
+    /// Зменшити маски / Image-шари в стільки разів (джерело вже зменшене).
+    scale: f64,
 }
 
 #[derive(Default)]
@@ -57,11 +59,15 @@ impl ThumbWorker {
                             g = cv.wait(g).expect("queue");
                         }
                     };
+                    let mut layers = job.layers;
+                    if job.scale < 1.0 {
+                        crate::preview::scale_layers(&mut layers, job.scale);
+                    }
                     let doc = Document {
                         width: job.source.width(),
                         height: job.source.height(),
                         source: (*job.source).clone(),
-                        layers: job.layers,
+                        layers,
                         next_id: 1,
                     };
                     let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -90,6 +96,17 @@ impl ThumbWorker {
 
     /// Поставити в чергу, якщо ще не в роботі.
     pub fn request(&mut self, key: &str, source: Arc<Image>, layers: Vec<Layer>) {
+        self.request_scaled(key, source, layers, 1.0);
+    }
+
+    /// Як `request`, але маски й Image-шари зменшуються в потоці в `scale` разів.
+    pub fn request_scaled(
+        &mut self,
+        key: &str,
+        source: Arc<Image>,
+        layers: Vec<Layer>,
+        scale: f64,
+    ) {
         if !self.pending.insert(key.to_string()) {
             return;
         }
@@ -98,6 +115,7 @@ impl ThumbWorker {
             key: key.to_string(),
             source,
             layers,
+            scale,
         });
         cv.notify_one();
     }
