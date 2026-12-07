@@ -1,0 +1,198 @@
+//! Полотно: масштаб/зсув, шахівниця під прозорістю, зображення документа.
+use crate::theme;
+use eframe::egui::{
+    self, Color32, Pos2, Rect, Sense, TextureHandle, TextureOptions, Vec2, pos2, vec2,
+};
+
+pub const ZOOM_MIN: f32 = 0.01;
+pub const ZOOM_MAX: f32 = 64.0;
+const PRESETS: [f32; 18] = [
+    0.03125, 0.0625, 0.125, 0.25, 0.3333, 0.5, 0.6667, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0,
+    16.0, 32.0, 64.0,
+];
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct View {
+    pub zoom: f32,
+    /// Зсув центру зображення від центру полотна, екранні пікселі.
+    pub pan: Vec2,
+    /// Вмістити при наступному кадрі (коли відомий розмір полотна).
+    pub fit_pending: bool,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        Self {
+            zoom: 1.0,
+            pan: Vec2::ZERO,
+            fit_pending: true,
+        }
+    }
+}
+
+impl View {
+    pub fn fit(&mut self, canvas: Rect, img: Vec2) {
+        if img.x <= 0.0 || img.y <= 0.0 {
+            return;
+        }
+        let avail = canvas.size() - vec2(32.0, 32.0);
+        self.zoom = (avail.x / img.x)
+            .min(avail.y / img.y)
+            .clamp(ZOOM_MIN, ZOOM_MAX);
+        self.pan = Vec2::ZERO;
+        self.fit_pending = false;
+    }
+
+    pub fn actual_pixels(&mut self) {
+        self.zoom = 1.0;
+        self.pan = Vec2::ZERO;
+    }
+
+    pub fn image_rect(&self, canvas: Rect, img: Vec2) -> Rect {
+        Rect::from_center_size(canvas.center() + self.pan, img * self.zoom)
+    }
+
+    /// Масштабувати, утримуючи точку `at` (екранну) на місці.
+    pub fn zoom_at(&mut self, new_zoom: f32, at: Pos2, canvas: Rect) {
+        let new_zoom = new_zoom.clamp(ZOOM_MIN, ZOOM_MAX);
+        let center = canvas.center() + self.pan;
+        let local = (at - center) / self.zoom;
+        let new_center = at - local * new_zoom;
+        self.pan = new_center - canvas.center();
+        self.zoom = new_zoom;
+    }
+
+    /// Наступний/попередній «рівний» масштаб.
+    pub fn step(&self, up: bool) -> f32 {
+        if up {
+            PRESETS
+                .iter()
+                .copied()
+                .find(|&z| z > self.zoom * 1.001)
+                .unwrap_or(ZOOM_MAX)
+        } else {
+            PRESETS
+                .iter()
+                .rev()
+                .copied()
+                .find(|&z| z < self.zoom * 0.999)
+                .unwrap_or(ZOOM_MIN)
+        }
+    }
+
+    /// Екранна точка → координати зображення (пікселі).
+    pub fn to_image(&self, p: Pos2, canvas: Rect, img: Vec2) -> Pos2 {
+        let r = self.image_rect(canvas, img);
+        pos2((p.x - r.min.x) / self.zoom, (p.y - r.min.y) / self.zoom)
+    }
+}
+
+pub fn checker_texture(ctx: &egui::Context) -> TextureHandle {
+    let (a, b) = (Color32::from_gray(0x9c), Color32::from_gray(0x6c));
+    let img = egui::ColorImage::new([2, 2], vec![a, b, b, a]);
+    ctx.load_texture(
+        "checker",
+        img,
+        TextureOptions {
+            magnification: egui::TextureFilter::Nearest,
+            minification: egui::TextureFilter::Nearest,
+            wrap_mode: egui::TextureWrapMode::Repeat,
+            mipmap_mode: None,
+        },
+    )
+}
+
+pub struct CanvasInput {
+    pub pan_mode: bool,
+}
+
+/// Намалювати полотно й обробити навігацію. Повертає відповідь області полотна.
+pub fn show(
+    ui: &mut egui::Ui,
+    view: &mut View,
+    img_size: Vec2,
+    texture: Option<&TextureHandle>,
+    checker: &TextureHandle,
+    input: CanvasInput,
+) -> egui::Response {
+    let (canvas, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+    let painter = ui.painter_at(canvas);
+    painter.rect_filled(canvas, 0.0, theme::CANVAS);
+    if view.fit_pending && canvas.width() > 1.0 {
+        view.fit(canvas, img_size);
+    }
+    // Навігація: колесо — масштаб до курсора; перетягування середньою кнопкою або в режимі руки — зсув.
+    if resp.hovered() {
+        let (scroll, pointer) = ui.input(|i| (i.smooth_scroll_delta.y, i.pointer.hover_pos()));
+        if scroll != 0.0
+            && let Some(p) = pointer
+        {
+            let factor = (scroll / 200.0).exp();
+            view.zoom_at(view.zoom * factor, p, canvas);
+        }
+    }
+    let middle = ui.input(|i| i.pointer.middle_down());
+    if resp.dragged() && (input.pan_mode || middle) {
+        view.pan += resp.drag_delta();
+    }
+    let r = view.image_rect(canvas, img_size);
+    // Шахівниця: клітинка 8 екранних пікселів.
+    let uv = Rect::from_min_size(Pos2::ZERO, r.size() / 16.0);
+    painter.image(checker.id(), r, uv, Color32::WHITE);
+    if let Some(t) = texture {
+        painter.image(
+            t.id(),
+            r,
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+            Color32::WHITE,
+        );
+    }
+    painter.rect_stroke(
+        r,
+        0.0,
+        egui::Stroke::new(1.0, theme::BORDER),
+        egui::StrokeKind::Outside,
+    );
+    resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn canvas() -> Rect {
+        Rect::from_min_size(pos2(100.0, 50.0), vec2(832.0, 632.0))
+    }
+
+    #[test]
+    fn fit_and_rect() {
+        let mut v = View::default();
+        v.fit(canvas(), vec2(1600.0, 600.0));
+        assert!((v.zoom - 0.5).abs() < 1e-6);
+        let r = v.image_rect(canvas(), vec2(1600.0, 600.0));
+        assert_eq!(r.center(), canvas().center());
+        assert!(!v.fit_pending);
+    }
+
+    #[test]
+    fn zoom_keeps_point_under_cursor() {
+        let mut v = View::default();
+        let img = vec2(400.0, 300.0);
+        let at = pos2(300.0, 200.0);
+        let before = v.to_image(at, canvas(), img);
+        v.zoom_at(3.7, at, canvas());
+        let after = v.to_image(at, canvas(), img);
+        assert!((before - after).length() < 1e-3);
+        v.zoom_at(1e9, at, canvas());
+        assert_eq!(v.zoom, ZOOM_MAX);
+    }
+
+    #[test]
+    fn zoom_steps() {
+        let mut v = View::default();
+        assert_eq!(v.step(true), 1.5);
+        assert_eq!(v.step(false), 0.6667);
+        v.zoom = 0.7;
+        assert_eq!(v.step(true), 1.0);
+    }
+}
