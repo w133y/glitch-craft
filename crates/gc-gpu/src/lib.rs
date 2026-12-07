@@ -43,8 +43,10 @@ impl Uniforms {
         self
     }
     fn bytes(&self) -> Vec<u8> {
+        // Буфер не менший за 128 байт: якщо викликач передав менше полів, ніж у WGSL-структурі,
+        // решта читається як нулі замість помилки валідації (найбільша структура — 112 байт).
         let mut w = self.0.clone();
-        while w.is_empty() || !w.len().is_multiple_of(4) {
+        while w.len() < 32 || !w.len().is_multiple_of(4) {
             w.push(0);
         }
         bytemuck::cast_slice(&w).to_vec()
@@ -251,6 +253,9 @@ impl Job<'_> {
         };
         let oom = pollster::block_on(o.pop());
         let val = pollster::block_on(v.pop());
+        for e in oom.iter().chain(val.iter()) {
+            eprintln!("gc-gpu: job failed: {e}");
+        }
         oom.is_none() && val.is_none()
     }
 
