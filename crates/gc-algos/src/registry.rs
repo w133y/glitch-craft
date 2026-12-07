@@ -1,4 +1,4 @@
-use crate::{Effect, basic, diffusion, ordered, patterned};
+use crate::{Effect, basic, diffusion, ordered, patterned, shapes};
 
 static ALL: &[&dyn Effect] = &[
     &basic::ColorSeparation,
@@ -31,6 +31,11 @@ static ALL: &[&dyn Effect] = &[
     &patterned::Gridlock,
     &patterned::PrintPattern,
     &patterned::Stippling,
+    &shapes::CircleGrid,
+    &shapes::DiamondGrid,
+    &shapes::HeartGrid,
+    &shapes::PopTone,
+    &shapes::SquareMosaic,
 ];
 
 pub fn all() -> &'static [&'static dyn Effect] {

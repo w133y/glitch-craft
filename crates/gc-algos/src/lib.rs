@@ -5,6 +5,7 @@ pub mod ordered;
 pub mod patterned;
 pub mod pipeline;
 pub mod registry;
+pub mod shapes;
 pub mod util;
 
 pub use effect::{Category, Effect, EffectCtx, EffectMeta, Features};
