@@ -110,7 +110,7 @@ pub struct ImageLayer {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum LayerKind {
-    Effect(EffectInstance),
+    Effect(Box<EffectInstance>),
     Adjustment(Adjustments),
     Image(ImageLayer),
     Group { children: Vec<Layer> },
@@ -319,7 +319,7 @@ mod tests {
         d.layers.push(Layer::new(
             a,
             "fx",
-            LayerKind::Effect(EffectInstance::new("atkinson")),
+            LayerKind::Effect(Box::new(EffectInstance::new("atkinson"))),
         ));
         let mut grp = Layer::new(g, "group", LayerKind::Group { children: vec![] });
         grp.children_mut().unwrap().push(Layer::new(
