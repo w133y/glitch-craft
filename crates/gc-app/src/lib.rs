@@ -1,5 +1,6 @@
 //! Застосунок Glitch Craft: Photoshop-подібна оболонка над gc-core / gc-algos / gc-gpu.
 pub mod canvas;
+mod clipboard;
 pub mod export;
 pub mod i18n;
 pub mod image_export;
@@ -925,6 +926,12 @@ impl Shell {
             if pressed(sc(cmd, Key::Z)) {
                 self.with_tab(DocTab::undo);
             }
+            if pressed(sc(cmd_shift, Key::C)) {
+                self.copy_result();
+            }
+            if pressed(sc(cmd, Key::V)) {
+                self.paste();
+            }
             use ui::layers::{Act, run};
             // Спершу довші комбінації: consume_shortcut не перевіряє зайві Shift / Alt.
             for (m, k, a) in [
@@ -1145,6 +1152,55 @@ impl Shell {
             } else {
                 self.open(p);
             }
+        }
+    }
+
+    /// Скопіювати результат (повний рендер) у буфер обміну.
+    pub fn copy_result(&mut self) {
+        let Some(t) = self.tabs.get_mut(self.active) else {
+            return;
+        };
+        t.commit_edit();
+        let img = self.render_now(&self.tabs[self.active].doc);
+        match clipboard::copy_image(&img) {
+            Ok(()) => {
+                let text = self.tr("msg-copied");
+                self.notify(text, false);
+            }
+            Err(e) => {
+                let text = self.tr1("msg-clipboard-failed", "err", e);
+                self.notify(text, true);
+            }
+        }
+    }
+
+    /// Вставити зображення з буфера: шаром у відкритий документ або новим документом.
+    pub fn paste(&mut self) {
+        match clipboard::paste_image() {
+            Ok(Some((img, name))) => self.paste_image(img, name),
+            Ok(None) => {
+                let text = self.tr("msg-clipboard-empty");
+                self.notify(text, false);
+            }
+            Err(e) => {
+                let text = self.tr1("msg-clipboard-failed", "err", e);
+                self.notify(text, true);
+            }
+        }
+    }
+
+    /// Вставлене зображення: шаром у відкритий документ, без документа — новий документ.
+    pub fn paste_image(&mut self, img: Image, name: Option<String>) {
+        let name = name.unwrap_or_else(|| self.tr("layer-pasted"));
+        if self.tab().is_some() {
+            self.with_tab(|t| {
+                t.place_image(img, &name);
+            });
+        } else {
+            self.add_tab(DocTab::new(
+                gc_core::Document::new(img),
+                &format!("{name}.png"),
+            ));
         }
     }
 

@@ -45,6 +45,13 @@ pub fn menu(ui: &mut egui::Ui, s: &mut Shell) {
             if item(ui, s.tr("edit-redo"), "Ctrl+Y", can_redo) {
                 s.with_tab(DocTab::redo);
             }
+            ui.separator();
+            if item(ui, s.tr("edit-copy-result"), "Ctrl+Shift+C", has_doc) {
+                s.copy_result();
+            }
+            if item(ui, s.tr("edit-paste"), "Ctrl+V", true) {
+                s.paste();
+            }
         });
         ui.menu_button(s.tr("menu-image"), |ui| {
             let text = s.tab().map_or_else(String::new, |t| {
