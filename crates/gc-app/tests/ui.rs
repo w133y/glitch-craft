@@ -925,3 +925,18 @@ fn image_export_window_and_file() {
     assert_eq!((img.width(), img.height()), (480, 320));
     std::fs::remove_file(&out).ok();
 }
+
+#[test]
+fn paste_image_makes_document_or_layer() {
+    let mut h = harness();
+    // Без документа — новий документ; з документом — шар у нього.
+    h.state_mut().shell.paste_image(Image::new(30, 20), None);
+    assert_eq!(h.state().shell.tabs.len(), 1);
+    assert_eq!(h.state().shell.tab().unwrap().doc.width, 30);
+    h.state_mut()
+        .shell
+        .paste_image(Image::new(10, 10), Some("logo".into()));
+    let t = h.state().shell.tab().unwrap();
+    assert_eq!(h.state().shell.tabs.len(), 1);
+    assert_eq!(t.doc.layers.last().unwrap().name, "logo");
+}

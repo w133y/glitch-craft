@@ -27,6 +27,7 @@ egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }
 fluent-bundle = "0.16"
 unic-langid = { version = "0.9", features = ["macros"] }
 rfd = "0.18"
+arboard = "3.7"
 pollster = "0.4"
 bytemuck = { version = "1", features = ["derive"] }
 zip = { version = "9.9", default-features = false, features = ["deflate"] }
