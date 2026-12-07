@@ -642,8 +642,11 @@ impl Shell {
         let dragging = tab.edit.is_open() && ctx.input(|i| i.pointer.any_down());
         let playing = tab.video.as_ref().is_some_and(|v| v.playing());
         let interactive = dragging || playing;
+        // Зменшене прев'ю — лише для відтворення відео: дизеринг залежить від роздільності,
+        // тож зменшена копія фото мала б інший візерунок, і після відпускання картинка
+        // «стрибала» б. Перетягування фото рахує повну роздільність (останнє значення).
         // Зменшувати має сенс, лише якщо виграш відчутний (1080p рендериться повністю).
-        let big = tab.doc.width as u64 * tab.doc.height as u64 > PREVIEW_PX * 3 / 2;
+        let big = playing && tab.doc.width as u64 * tab.doc.height as u64 > PREVIEW_PX * 3 / 2;
         let r = self.renders.entry(tab.uid).or_default();
         if let Some((g, fin)) = r.requested
             && g == tab.generation
@@ -670,8 +673,6 @@ impl Shell {
                 return;
             }
             if big { Mode::Preview } else { Mode::Full }
-        } else if big && r.preview {
-            Mode::PreviewThenFull
         } else {
             Mode::Full
         };
