@@ -159,3 +159,53 @@ pub fn map_palette(
 ) -> Image {
     map_pixels(img, |x, y, c| pal.nearest(f(x, y, c)))
 }
+
+/// Яскравість кожного пікселя (0..1), row-major.
+pub fn luma_buf(img: &Image) -> Vec<f32> {
+    img.pixels().map(|p| luma(px_f32(p))).collect()
+}
+
+/// Модуль градієнта Собеля (≈0..1 для різких країв), межі — clamp.
+pub fn sobel(l: &[f32], w: u32, h: u32) -> Vec<f32> {
+    let (wi, hi) = (w as i64, h as i64);
+    let at = |x: i64, y: i64| l[(y.clamp(0, hi - 1) * wi + x.clamp(0, wi - 1)) as usize];
+    (0..wi * hi)
+        .map(|i| {
+            let (x, y) = (i % wi, i / wi);
+            let gx = at(x + 1, y - 1) + 2.0 * at(x + 1, y) + at(x + 1, y + 1)
+                - at(x - 1, y - 1)
+                - 2.0 * at(x - 1, y)
+                - at(x - 1, y + 1);
+            let gy = at(x - 1, y + 1) + 2.0 * at(x, y + 1) + at(x + 1, y + 1)
+                - at(x - 1, y - 1)
+                - 2.0 * at(x, y - 1)
+                - at(x + 1, y - 1);
+            (gx * gx + gy * gy).sqrt() / 4.0
+        })
+        .collect()
+}
+
+/// Сепарабельне box-розмиття радіуса `r` (r = 0 — копія).
+pub fn box_blur(l: &[f32], w: u32, h: u32, r: u32) -> Vec<f32> {
+    if r == 0 {
+        return l.to_vec();
+    }
+    let (w, h, r) = (w as i64, h as i64, r as i64);
+    let pass = |src: &[f32], horizontal: bool| -> Vec<f32> {
+        (0..w * h)
+            .map(|i| {
+                let (x, y) = (i % w, i / w);
+                let (mut s, mut n) = (0.0, 0.0);
+                for d in -r..=r {
+                    let (sx, sy) = if horizontal { (x + d, y) } else { (x, y + d) };
+                    if sx >= 0 && sx < w && sy >= 0 && sy < h {
+                        s += src[(sy * w + sx) as usize];
+                        n += 1.0;
+                    }
+                }
+                s / n
+            })
+            .collect()
+    };
+    pass(&pass(l, true), false)
+}
