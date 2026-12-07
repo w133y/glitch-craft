@@ -77,3 +77,48 @@ fn every_effect_matches_cpu() {
         "GPU path must be used by threshold effects, got {calls}"
     );
 }
+
+/// Максимальна різниця на канал (RGBA).
+fn max_diff(a: &Image, b: &Image) -> u8 {
+    assert_eq!(a.dimensions(), b.dimensions());
+    a.as_raw()
+        .iter()
+        .zip(b.as_raw())
+        .map(|(x, y)| x.abs_diff(*y))
+        .max()
+        .unwrap_or(0)
+}
+
+fn second_image(w: u32, h: u32) -> Image {
+    Image::from_fn(w, h, |x, y| {
+        let v = ((x * 7 + y * 3) % 256) as u8;
+        image::Rgba([v, 255 - v, ((x * y) % 256) as u8, ((x + 2 * y) % 256) as u8])
+    })
+}
+
+#[test]
+fn blend_modes_match_cpu() {
+    let Some(acc) = accel() else { return };
+    use gc_algos::Accel;
+    let (a, b) = (common::fixture(128, 96), second_image(128, 96));
+    let mut m = gc_core::Mask::filled(128, 96, 0);
+    for y in 0..96 {
+        for x in 0..128 {
+            m.set(x, y, (x * 2) as u8);
+        }
+    }
+    for mode in gc_core::BlendMode::ALL {
+        for opacity in [0.35, 1.0] {
+            for mask in [None, Some(&m)] {
+                let cpu = gc_algos::blend::mix_layer(&a, &b, mode, opacity, mask);
+                let gpu = acc.mix(&a, &b, mode, opacity, mask).expect("gpu mix");
+                let d = max_diff(&cpu, &gpu);
+                assert!(
+                    d <= 1,
+                    "{mode:?} op={opacity} mask={}: max diff {d}",
+                    mask.is_some()
+                );
+            }
+        }
+    }
+}
