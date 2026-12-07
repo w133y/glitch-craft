@@ -161,7 +161,12 @@ pub fn adjustments(ui: &mut egui::Ui, id: &str, t: &I18n, a: &mut Adjustments) {
     grid(ui, id, |ui| {
         check(ui, &t.tr("adj-enabled"), &mut a.enabled);
     });
-    ui.add_enabled_ui(a.enabled, |ui| {
+    ui.add_enabled_ui(a.enabled, |ui| adjustment_values(ui, id, t, a));
+}
+
+/// Повзунки корекції без перемикача «Увімкнено».
+pub fn adjustment_values(ui: &mut egui::Ui, id: &str, t: &I18n, a: &mut Adjustments) {
+    {
         grid(ui, (id, "values"), |ui| {
             slider(
                 ui,
@@ -212,7 +217,7 @@ pub fn adjustments(ui: &mut egui::Ui, id: &str, t: &I18n, a: &mut Adjustments) {
                 );
             }
         });
-    });
+    }
 }
 
 /// Смужка кольорів палітри.

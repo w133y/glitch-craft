@@ -5,7 +5,7 @@ use crate::i18n::I18n;
 use crate::state::default_params;
 use crate::{Shell, theme};
 use eframe::egui::{self, RichText};
-use gc_core::{Control, EffectInstance, LayerKind, ParamValue, PostFx};
+use gc_core::{Control, EffectInstance, LayerKind, ParamValue};
 
 pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     let none = s.tr("props-none");
@@ -31,8 +31,9 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         ui.end_row();
     });
     let mut replace = None;
+    let mut open_post = false;
     match (&mut kind, &layer.kind) {
-        (Some(LayerKind::Effect(e)), _) => replace = effect(ui, t18, e),
+        (Some(LayerKind::Effect(e)), _) => replace = effect(ui, t18, e, &mut open_post),
         (Some(LayerKind::Adjustment(a)), _) => {
             ui.separator();
             widgets::adjustments(ui, "adj-layer", t18, a);
@@ -65,6 +66,9 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     if let Some(algo) = replace {
         s.with_tab(|t| t.replace_algorithm(algo));
     }
+    if open_post {
+        s.focus_panel = Some(super::Panel::PostFx);
+    }
 }
 
 fn random_seed() -> u64 {
@@ -79,9 +83,25 @@ fn random_seed() -> u64 {
 }
 
 /// Повертає новий алгоритм, якщо його вибрано в списку.
-fn effect(ui: &mut egui::Ui, t: &I18n, e: &mut EffectInstance) -> Option<&'static str> {
+fn effect(
+    ui: &mut egui::Ui,
+    t: &I18n,
+    e: &mut EffectInstance,
+    open_post: &mut bool,
+) -> Option<&'static str> {
     let meta = gc_algos::get(&e.algo_id).map(|x| x.meta());
     let mut replace = None;
+    // Постобробка — у власній панелі; посилання вгорі, щоб її не доводилося шукати.
+    let n = super::postfx::enabled_count(&e.post);
+    let text = t.tr_args("props-post-link", &[("n", n.into())]);
+    let color = if n > 0 { theme::ACCENT } else { theme::TEXT };
+    if ui
+        .add(egui::Button::new(RichText::new(text).color(color)).right_text("⏵"))
+        .on_hover_text(t.tr("post-hint"))
+        .clicked()
+    {
+        *open_post = true;
+    }
     grid(ui, "props-effect", |ui| {
         ui.label(t.tr("props-algorithm"));
         let current = meta.map_or(e.algo_id.as_str(), |m| m.name);
@@ -230,138 +250,5 @@ fn effect(ui: &mut egui::Ui, t: &I18n, e: &mut EffectInstance) -> Option<&'stati
     egui::CollapsingHeader::new(RichText::new(t.tr("props-pre")).strong())
         .id_salt("pre")
         .show(ui, |ui| widgets::adjustments(ui, "pre", t, &mut e.pre));
-    egui::CollapsingHeader::new(RichText::new(t.tr("props-post")).strong())
-        .id_salt("post")
-        .show(ui, |ui| post_fx(ui, t, &mut e.post));
     replace
-}
-
-fn section(ui: &mut egui::Ui, title: String, enabled: bool, body: impl FnOnce(&mut egui::Ui)) {
-    let title = if enabled {
-        RichText::new(format!("• {title}")).color(theme::ACCENT)
-    } else {
-        RichText::new(format!("○ {title}"))
-    };
-    egui::CollapsingHeader::new(title).show(ui, body);
-}
-
-fn post_fx(ui: &mut egui::Ui, t: &I18n, p: &mut PostFx) {
-    section(ui, t.tr("fx-adjust"), p.adjust.enabled, |ui| {
-        widgets::adjustments(ui, "post-adj", t, &mut p.adjust);
-    });
-    let tint = &mut p.tint;
-    section(ui, t.tr("fx-tint"), tint.enabled, |ui| {
-        grid(ui, "tint", |ui| {
-            widgets::check(ui, &t.tr("adj-enabled"), &mut tint.enabled);
-            widgets::color(ui, &t.tr("fx-color"), &mut tint.color);
-            ui.label(t.tr("fx-blend"));
-            widgets::blend_combo(ui, "tint-blend", t, &mut tint.blend);
-            ui.end_row();
-            widgets::slider(ui, &t.tr("fx-opacity"), &mut tint.opacity, 0.0..=100.0, 1.0);
-        });
-    });
-    let c = &mut p.chromatic;
-    section(ui, t.tr("fx-chromatic"), c.enabled, |ui| {
-        grid(ui, "chromatic", |ui| {
-            widgets::check(ui, &t.tr("adj-enabled"), &mut c.enabled);
-            widgets::slider(
-                ui,
-                &t.tr("fx-max-displace"),
-                &mut c.max_displace,
-                0.0..=20.0,
-                0.1,
-            );
-            widgets::slider(ui, &t.tr("fx-red"), &mut c.red, 0.0..=100.0, 1.0);
-            widgets::slider(ui, &t.tr("fx-green"), &mut c.green, 0.0..=100.0, 1.0);
-            widgets::slider(ui, &t.tr("fx-blue"), &mut c.blue, 0.0..=100.0, 1.0);
-        });
-    });
-    let j = &mut p.jpeg;
-    section(ui, t.tr("fx-jpeg"), j.enabled, |ui| {
-        grid(ui, "jpeg", |ui| {
-            widgets::check(ui, &t.tr("adj-enabled"), &mut j.enabled);
-            widgets::slider(
-                ui,
-                &t.tr("jpeg-block-shift"),
-                &mut j.block_shift,
-                0.0..=20.0,
-                0.1,
-            );
-            widgets::slider(
-                ui,
-                &t.tr("jpeg-block-scramble"),
-                &mut j.block_scramble,
-                0.0..=20.0,
-                0.1,
-            );
-            widgets::slider(
-                ui,
-                &t.tr("jpeg-channel-swap"),
-                &mut j.channel_swap,
-                0.0..=100.0,
-                1.0,
-            );
-            widgets::slider(
-                ui,
-                &t.tr("jpeg-interlace"),
-                &mut j.interlace,
-                0.0..=100.0,
-                1.0,
-            );
-            widgets::slider(
-                ui,
-                &t.tr("jpeg-scanline"),
-                &mut j.scanline_offset,
-                0.0..=100.0,
-                1.0,
-            );
-            widgets::slider(ui, &t.tr("jpeg-quality"), &mut j.quality, 1.0..=100.0, 1.0);
-        });
-    });
-    let g = &mut p.glow;
-    section(ui, t.tr("fx-glow"), g.enabled, |ui| {
-        grid(ui, "glow", |ui| {
-            widgets::check(ui, &t.tr("adj-enabled"), &mut g.enabled);
-            widgets::slider(
-                ui,
-                &t.tr("glow-threshold"),
-                &mut g.threshold,
-                0.0..=100.0,
-                1.0,
-            );
-            widgets::slider(
-                ui,
-                &t.tr("glow-smoothing"),
-                &mut g.threshold_smoothing,
-                0.0..=100.0,
-                1.0,
-            );
-            widgets::slider(ui, &t.tr("glow-radius"), &mut g.radius, 1.0..=200.0, 1.0);
-            widgets::check(ui, &t.tr("glow-compensation"), &mut g.radius_compensation);
-            widgets::slider(
-                ui,
-                &t.tr("glow-intensity"),
-                &mut g.intensity,
-                0.0..=1000.0,
-                1.0,
-            );
-            widgets::slider(ui, &t.tr("glow-aspect"), &mut g.aspect, 25.0..=400.0, 1.0);
-            widgets::slider(
-                ui,
-                &t.tr("glow-direction"),
-                &mut g.direction,
-                0.0..=360.0,
-                1.0,
-            );
-            widgets::slider(ui, &t.tr("glow-falloff"), &mut g.falloff, 10.0..=50.0, 0.5);
-            widgets::slider(ui, &t.tr("glow-epsilon"), &mut g.epsilon, 0.0..=100.0, 1.0);
-            widgets::slider(
-                ui,
-                &t.tr("glow-distance"),
-                &mut g.distance_scale,
-                1.0..=500.0,
-                1.0,
-            );
-        });
-    });
 }

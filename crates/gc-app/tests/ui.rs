@@ -553,3 +553,45 @@ fn try_on_then_apply_or_cancel() {
     h.run_steps(2);
     assert!(h.state().shell.try_on.is_none());
 }
+
+#[test]
+fn postfx_panel() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    // Посилання у «Властивостях» відкриває панель «Постобробка».
+    h.get_by_label("Постобробка: увімкнено 1 ⏵").click();
+    h.run_steps(3);
+    h.get_by_label("Постобробка шару «Atkinson»");
+    // Увімкнути тонування карткою.
+    h.get_by_label("Тонування").click();
+    h.run_steps(2);
+    let t = h.state().shell.tab().unwrap();
+    let l = t.doc.find(t.selected.unwrap()).unwrap();
+    let gc_core::LayerKind::Effect(e) = &l.kind else {
+        panic!()
+    };
+    assert!(e.post.tint.enabled && e.post.chromatic.enabled);
+    settle(&mut h);
+    snap(&mut h, "12-postfx");
+}
+
+/// Кожен символ перекладів є в шрифтах egui (інакше — паніка під час малювання підказки).
+#[test]
+fn every_translation_glyph_exists() {
+    let mut h = harness();
+    h.run_steps(1);
+    let font = egui::FontId::proportional(14.0);
+    for (name, src) in [("uk", gc_app::i18n::UK_FTL), ("en", gc_app::i18n::EN_FTL)] {
+        for line in src.lines().filter(|l| !l.trim_start().starts_with('#')) {
+            for c in line
+                .chars()
+                .filter(|c| !c.is_whitespace() && !c.is_control())
+            {
+                let ok = h.ctx.fonts_mut(|f| f.has_glyph(&font, c));
+                assert!(ok, "{name}: no glyph {c:?} in: {line}");
+            }
+        }
+    }
+}

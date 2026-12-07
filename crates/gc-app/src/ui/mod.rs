@@ -4,6 +4,7 @@ mod effects;
 mod export;
 mod history;
 mod layers;
+mod postfx;
 mod presets;
 mod properties;
 mod timeline;
@@ -19,15 +20,27 @@ pub enum Panel {
     Effects,
     Presets,
     Properties,
+    PostFx,
     Layers,
     History,
+}
+
+/// Зробити панель активною вкладкою (якщо вона є в розкладці).
+pub fn focus_panel(dock: &mut DockState<Panel>, p: Panel) {
+    if let Some(path) = dock.find_tab(&p) {
+        let _ = dock.set_active_tab(path);
+    }
 }
 
 /// Праворуч: Ефекти + Історія зверху, Властивості посередині, Шари знизу.
 pub fn default_dock() -> DockState<Panel> {
     let mut d = DockState::new(vec![Panel::Effects, Panel::Presets, Panel::History]);
     let s = d.main_surface_mut();
-    let [_, rest] = s.split_below(NodeIndex::root(), 0.42, vec![Panel::Properties]);
+    let [_, rest] = s.split_below(
+        NodeIndex::root(),
+        0.42,
+        vec![Panel::Properties, Panel::PostFx],
+    );
     s.split_below(rest, 0.56, vec![Panel::Layers]);
     d
 }
@@ -48,6 +61,20 @@ impl TabViewer for Viewer<'_> {
             Panel::Effects => "panel-effects",
             Panel::Presets => "panel-presets",
             Panel::Properties => "panel-properties",
+            Panel::PostFx => {
+                let n = self.shell.tab().and_then(|t| {
+                    let l = t.doc.find(t.selected?)?;
+                    match &l.kind {
+                        gc_core::LayerKind::Effect(e) => Some(postfx::enabled_count(&e.post)),
+                        _ => None,
+                    }
+                });
+                let title = self.shell.tr("panel-postfx");
+                return match n {
+                    Some(n) if n > 0 => format!("{title} ({n})").into(),
+                    _ => title.into(),
+                };
+            }
             Panel::Layers => "panel-layers",
             Panel::History => "panel-history",
         };
@@ -59,6 +86,7 @@ impl TabViewer for Viewer<'_> {
             Panel::Effects => effects::show(ui, self.shell),
             Panel::Presets => presets::show(ui, self.shell),
             Panel::Properties => properties::show(ui, self.shell),
+            Panel::PostFx => postfx::show(ui, self.shell),
             Panel::Layers => layers::show(ui, self.shell),
             Panel::History => history::show(ui, self.shell),
         }
@@ -75,7 +103,7 @@ impl TabViewer for Viewer<'_> {
     fn scroll_bars(&self, tab: &Panel) -> [bool; 2] {
         // Шари й Ефекти прокручуються самі (щоб кнопки/пошук лишалися на місці).
         match tab {
-            Panel::Properties | Panel::History => [false, true],
+            Panel::Properties | Panel::PostFx | Panel::History => [false, true],
             Panel::Effects | Panel::Presets | Panel::Layers => [false, false],
         }
     }
