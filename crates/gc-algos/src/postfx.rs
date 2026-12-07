@@ -1,5 +1,5 @@
 //! Пост-обробка після ефекту: adjust → tint → chromatic → jpeg glitch → epsilon glow.
-use crate::adjust::{apply_adjustments, write_back};
+use crate::adjust::write_back;
 use crate::blend::blend_px;
 use crate::util::{hash2, luma, to_f32_buf};
 use gc_core::{Chromatic, EpsilonGlow, Image, JpegGlitch, PostFx, Tint};
@@ -308,11 +308,35 @@ pub fn epsilon_glow(img: &Image, g: &EpsilonGlow) -> Image {
 }
 
 pub fn apply_post(img: &Image, p: &PostFx, seed: u64) -> Image {
-    let mut out = apply_adjustments(img, &p.adjust);
-    out = tint(&out, &p.tint);
-    out = chromatic(&out, &p.chromatic);
+    apply_post_with(img, p, seed, None)
+}
+
+/// Пост-обробка з прискорювачем: кожен блок — на GPU, якщо вдалося, інакше CPU.
+/// JPEG glitch завжди на CPU (перекодування й послідовні перестановки блоків).
+pub fn apply_post_with(
+    img: &Image,
+    p: &PostFx,
+    seed: u64,
+    accel: Option<&dyn crate::Accel>,
+) -> Image {
+    let mut out = crate::adjust::apply_adjustments_with(img, &p.adjust, accel);
+    if p.tint.enabled {
+        out = accel
+            .and_then(|a| a.tint(&out, &p.tint))
+            .unwrap_or_else(|| tint(&out, &p.tint));
+    }
+    if p.chromatic.enabled {
+        out = accel
+            .and_then(|a| a.chromatic(&out, &p.chromatic))
+            .unwrap_or_else(|| chromatic(&out, &p.chromatic));
+    }
     out = jpeg_glitch(&out, &p.jpeg, seed);
-    epsilon_glow(&out, &p.glow)
+    if p.glow.enabled {
+        out = accel
+            .and_then(|a| a.glow(&out, &p.glow))
+            .unwrap_or_else(|| epsilon_glow(&out, &p.glow));
+    }
+    out
 }
 
 #[cfg(test)]
