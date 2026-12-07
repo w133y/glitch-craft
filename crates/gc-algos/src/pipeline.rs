@@ -27,6 +27,17 @@ impl Default for EffectSettings {
 }
 
 pub fn run(effect: &dyn Effect, src: &Image, s: &EffectSettings, params: &ParamMap) -> Image {
+    run_with(effect, src, s, params, None)
+}
+
+/// Як `run`, але з прискорювачем для дорогих частин ефекту.
+pub fn run_with(
+    effect: &dyn Effect,
+    src: &Image,
+    s: &EffectSettings,
+    params: &ParamMap,
+    accel: Option<&dyn crate::Accel>,
+) -> Image {
     let m = effect.meta();
     let p = sanitize(m.controls, params);
     let pal = if m.features.depth {
@@ -52,6 +63,7 @@ pub fn run(effect: &dyn Effect, src: &Image, s: &EffectSettings, params: &ParamM
         &EffectCtx {
             palette: &pal,
             seed: s.seed,
+            accel,
         },
         &p,
     );

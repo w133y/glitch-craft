@@ -1,3 +1,4 @@
+pub mod accel;
 pub mod adjust;
 pub mod basic;
 pub mod blend;
@@ -20,8 +21,9 @@ pub mod structure;
 pub mod util;
 pub mod waves;
 
+pub use accel::Accel;
 pub use effect::{Category, Effect, EffectCtx, EffectMeta, Features};
-pub use pipeline::{EffectSettings, run};
+pub use pipeline::{EffectSettings, run, run_with};
 pub use registry::{all, get};
 pub use render::{RenderStats, Rendered, Renderer, apply_effect_instance};
 pub use sanitize::sanitize_layers;
