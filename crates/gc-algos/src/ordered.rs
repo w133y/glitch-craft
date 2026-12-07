@@ -24,6 +24,25 @@ pub fn bayer(n: usize) -> Vec<f32> {
     m.into_iter().map(|r| (r as f32 + 0.5) / total).collect()
 }
 
+/// Clustered-dot матриця s×s: пікселі клітинки ранжуються за `f(dx, dy)` (відстань від центру
+/// в довільній метриці; менше — раніше «запалюється»), значення (rank + 0.5)/s². Ранжування
+/// дає рівномірний розподіл порогів, тож тон відтворюється точно для будь-якої форми точки.
+pub fn cell_matrix(s: u32, f: impl Fn(f32, f32) -> f32) -> Vec<f32> {
+    let h = s as f32 / 2.0;
+    let n = (s * s) as usize;
+    let mut idx: Vec<usize> = (0..n).collect();
+    let key = |i: usize| {
+        let (x, y) = ((i as u32 % s) as f32 + 0.5 - h, (i as u32 / s) as f32 + 0.5 - h);
+        f(x, y)
+    };
+    idx.sort_by(|&a, &b| key(a).total_cmp(&key(b)).then(a.cmp(&b)));
+    let mut m = vec![0f32; n];
+    for (rank, &i) in idx.iter().enumerate() {
+        m[i] = (rank as f32 + 0.5) / n as f32;
+    }
+    m
+}
+
 /// Blue-noise 32×32 («void»-частина алгоритму void-and-cluster, тороїдальна гаусова енергія).
 pub fn blue_noise_32() -> &'static [f32] {
     static M: OnceLock<Vec<f32>> = OnceLock::new();
@@ -174,15 +193,8 @@ impl Effect for BitTone {
     }
     fn apply(&self, img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image {
         let cell = 2 * p.num("dotSize") as u32 + 2;
-        let half = cell as f32 / 2.0;
-        let max_d = half * std::f32::consts::SQRT_2;
-        threshold(img, ctx, |x, y| {
-            let (dx, dy) = (
-                (x % cell) as f32 + 0.5 - half,
-                (y % cell) as f32 + 0.5 - half,
-            );
-            ((dx * dx + dy * dy).sqrt() / max_d).clamp(0.0, 0.999)
-        })
+        let m = cell_matrix(cell, |dx, dy| dx * dx + dy * dy);
+        threshold(img, ctx, |x, y| m[((y % cell) * cell + x % cell) as usize])
     }
 }
 

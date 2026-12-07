@@ -2,6 +2,8 @@ use gc_core::Image;
 use gc_palette::{Palette, Rgb};
 use image::Rgba;
 use rayon::prelude::*;
+use std::collections::HashMap;
+use std::hash::Hash;
 
 pub fn luma(c: [f32; 3]) -> f32 {
     0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
@@ -107,6 +109,39 @@ pub fn map_pixels(img: &Image, f: impl Fn(u32, u32, [f32; 3]) -> Rgb + Sync) -> 
         }
     });
     out
+}
+
+/// Кожен піксель отримує найближчий колір палітри до СЕРЕДНЬОГО кольору своєї клітинки
+/// (клітинку визначає `key`). Альфа зберігається.
+pub fn fill_cells<K: Hash + Eq + Copy>(img: &Image, pal: &Palette, key: impl Fn(u32, u32) -> K) -> Image {
+    let w = img.width();
+    let keys: Vec<K> = (0..img.width() * img.height()).map(|i| key(i % w, i / w)).collect();
+    let mut acc: HashMap<K, ([f32; 3], u32)> = HashMap::new();
+    for (p, k) in img.pixels().zip(&keys) {
+        let e = acc.entry(*k).or_insert(([0.0; 3], 0));
+        let c = px_f32(p);
+        for i in 0..3 {
+            e.0[i] += c[i];
+        }
+        e.1 += 1;
+    }
+    let colors: HashMap<K, Rgb> =
+        acc.into_iter().map(|(k, (s, n))| (k, pal.nearest(s.map(|v| v / n as f32)))).collect();
+    let mut out = img.clone();
+    for (p, k) in out.pixels_mut().zip(&keys) {
+        let c = colors[k];
+        p[0] = c.0;
+        p[1] = c.1;
+        p[2] = c.2;
+    }
+    out
+}
+
+/// Найтемніший і найсвітліший кольори палітри.
+pub fn darkest_lightest(pal: &Palette) -> (Rgb, Rgb) {
+    let mut v = pal.colors.clone();
+    v.sort_by(|a, b| a.luma().total_cmp(&b.luma()));
+    (v[0], v[v.len() - 1])
 }
 
 /// Попіксельне відображення `f(x, y, rgb) -> [f32;3]`, потім найближчий колір палітри.
