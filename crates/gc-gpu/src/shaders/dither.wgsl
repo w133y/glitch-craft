@@ -6,6 +6,8 @@ struct P { w: u32, h: u32, n: u32 }
 @group(0) @binding(2) var<storage, read> pal: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read> thr: array<f32>;
 @group(0) @binding(4) var<storage, read_write> dst: array<u32>;
+// Палітра в спільній пам'яті робочої групи (до 256 кольорів).
+var<workgroup> wpal: array<vec4<f32>, 256>;
 
 fn dist(c: vec3<f32>, q: vec3<f32>) -> f32 {
     let rm = (c.r + q.r) * 0.5;
@@ -17,7 +19,7 @@ fn nearest(c: vec3<f32>) -> u32 {
     var best = 0u;
     var bd = 3.4e38;
     for (var i = 0u; i < p.n; i++) {
-        let d = dist(c, pal[i].rgb);
+        let d = dist(c, wpal[i].rgb);
         if (d < bd) {
             bd = d;
             best = i;
@@ -27,7 +29,11 @@ fn nearest(c: vec3<f32>) -> u32 {
 }
 
 @compute @workgroup_size(16, 16)
-fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+fn main(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invocation_index) li: u32) {
+    for (var k = li; k < p.n; k += 256u) {
+        wpal[k] = pal[k];
+    }
+    workgroupBarrier();
     if (id.x >= p.w || id.y >= p.h) { return; }
     let i = id.y * p.w + id.x;
     let px = unpack(src[i]);
@@ -36,19 +42,19 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     var err = vec3<f32>(0.0);
     for (var k = 0u; k < 16u; k++) {
         let idx = nearest(c + err);
-        err += c - pal[idx].rgb;
+        err += c - wpal[idx].rgb;
         cand[k] = idx;
     }
     // Стабільне сортування вставками за luma (як стабільний sort_by на CPU).
     for (var a = 1u; a < 16u; a++) {
         let key = cand[a];
         var j = a;
-        while (j > 0u && pal[cand[j - 1u]].w > pal[key].w) {
+        while (j > 0u && wpal[cand[j - 1u]].w > wpal[key].w) {
             cand[j] = cand[j - 1u];
             j--;
         }
         cand[j] = key;
     }
     let slot = min(u32(max(thr[i] * 16.0, 0.0)), 15u);
-    dst[i] = pack(vec4<f32>(pal[cand[slot]].rgb, px.a));
+    dst[i] = pack(vec4<f32>(wpal[cand[slot]].rgb, px.a));
 }

@@ -234,11 +234,10 @@ impl Accel for GpuAccel {
         let g = &self.gpu;
         let px = w as u64 * h as u64;
         let src = g.image(img)?;
-        let bufs = [
-            g.scratch(px * 16)?,
-            g.scratch(px * 16)?,
-            g.scratch(px * 16)?,
-        ];
+        let spatial = a.denoise > 0.0 || a.blur > 0.0 || a.sharpen > 0.0;
+        // Проміжні f32-буфери потрібні лише для просторових операцій.
+        let size = if spatial { px * 16 } else { 16 };
+        let bufs = [g.scratch(size)?, g.scratch(size)?, g.scratch(size)?];
         let out = g.scratch(px * 4)?;
         let r = AdjustRun {
             pl: g.pipeline("adjust", ADJUST)?,
@@ -250,6 +249,10 @@ impl Accel for GpuAccel {
             h,
         };
         let mut job = g.job();
+        if !spatial {
+            r.pass(&mut job, 6, 0, 0.0, 0, 1);
+            return job.read_image(&out, w, h);
+        }
         r.pass(&mut job, 0, 0, 0.0, 0, 1);
         // cur — індекс буфера з поточним результатом.
         let mut cur = 0usize;
@@ -307,7 +310,12 @@ impl Accel for GpuAccel {
 
     fn pattern_dither(&self, img: &Image, pal: &Palette, t: &[f32]) -> Option<Image> {
         let (w, h) = img.dimensions();
-        if w == 0 || h == 0 || pal.colors.is_empty() || t.len() != (w * h) as usize {
+        if w == 0
+            || h == 0
+            || pal.colors.is_empty()
+            || pal.colors.len() > 256
+            || t.len() != (w * h) as usize
+        {
             return None;
         }
         let g = &self.gpu;

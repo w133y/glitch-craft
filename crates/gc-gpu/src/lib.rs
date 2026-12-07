@@ -110,21 +110,30 @@ impl Gpu {
 
     /// Storage-буфер з даними (u32/f32/…).
     pub fn data<T: bytemuck::Pod>(&self, data: &[T]) -> Option<wgpu::Buffer> {
-        let mut bytes = bytemuck::cast_slice::<T, u8>(data).to_vec();
-        bytes.resize(Self::padded(bytes.len() as u64) as usize, 0);
-        if !self.fits(bytes.len() as u64) {
+        let raw = bytemuck::cast_slice::<T, u8>(data);
+        let size = Self::padded(raw.len() as u64);
+        if !self.fits(size) {
             return None;
         }
-        Some(
-            self.device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: None,
-                    contents: &bytes,
-                    usage: wgpu::BufferUsages::STORAGE
-                        | wgpu::BufferUsages::COPY_SRC
-                        | wgpu::BufferUsages::COPY_DST,
-                }),
-        )
+        let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        // Без проміжної копії: хвіст (якщо дані не кратні 4 або < 16 байт) дописується окремо.
+        let body = raw.len() / 4 * 4;
+        if body > 0 {
+            self.queue.write_buffer(&buf, 0, &raw[..body]);
+        }
+        if body < size as usize {
+            let mut tail = raw[body..].to_vec();
+            tail.resize(size as usize - body, 0);
+            self.queue.write_buffer(&buf, body as u64, &tail);
+        }
+        Some(buf)
     }
 
     pub fn image(&self, img: &Image) -> Option<wgpu::Buffer> {
