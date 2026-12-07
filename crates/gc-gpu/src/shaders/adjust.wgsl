@@ -1,6 +1,6 @@
 // Корекції (паритет з gc_algos::adjust). Один модуль — кілька ядер, вибір через p.op:
 // 0 unpack (src → a), 1 denoise (a → b), 2 box по рядках, 3 box по стовпцях (a → b),
-// 4 sharpen (a, b → a), 5 point + pack (a, src.alpha → out).
+// 4 sharpen (a, b → a), 5 point + pack (a, src.alpha → out), 6 point прямо з src → out.
 struct P {
     w: u32, h: u32, op: u32, r: u32,
     amount: f32, bright: f32, contrast: f32, gamma: f32,
@@ -86,7 +86,9 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
             a[i] = vec4<f32>(clamp(c + (c - b[i].rgb) * p.amount, vec3<f32>(0.0), vec3<f32>(1.0)), 0.0);
         }
         default: {
-            var c = vec3<f32>(tone(a[i].r), tone(a[i].g), tone(a[i].b));
+            var c0: vec3<f32>;
+            if (p.op == 6u) { c0 = unpack(src[i]).rgb; } else { c0 = a[i].rgb; }
+            var c = vec3<f32>(tone(c0.r), tone(c0.g), tone(c0.b));
             if (p.has_sat != 0u) {
                 let l = luma(c);
                 c = clamp(l + (c - l) * p.sat, vec3<f32>(0.0), vec3<f32>(1.0));
