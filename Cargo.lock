@@ -1409,6 +1409,7 @@ dependencies = [
 name = "gc-app"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "eframe",
  "egui_dock",
  "egui_kittest",
