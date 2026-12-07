@@ -113,20 +113,27 @@ pub fn map_pixels(img: &Image, f: impl Fn(u32, u32, [f32; 3]) -> Rgb + Sync) -> 
 
 /// Кожен піксель отримує найближчий колір палітри до СЕРЕДНЬОГО кольору своєї клітинки
 /// (клітинку визначає `key`). Альфа зберігається.
-pub fn fill_cells<K: Hash + Eq + Copy>(img: &Image, pal: &Palette, key: impl Fn(u32, u32) -> K) -> Image {
+pub fn fill_cells<K: Hash + Eq + Copy>(
+    img: &Image,
+    pal: &Palette,
+    key: impl Fn(u32, u32) -> K,
+) -> Image {
     let w = img.width();
-    let keys: Vec<K> = (0..img.width() * img.height()).map(|i| key(i % w, i / w)).collect();
+    let keys: Vec<K> = (0..img.width() * img.height())
+        .map(|i| key(i % w, i / w))
+        .collect();
     let mut acc: HashMap<K, ([f32; 3], u32)> = HashMap::new();
     for (p, k) in img.pixels().zip(&keys) {
         let e = acc.entry(*k).or_insert(([0.0; 3], 0));
-        let c = px_f32(p);
-        for i in 0..3 {
-            e.0[i] += c[i];
+        for (sum, v) in e.0.iter_mut().zip(px_f32(p)) {
+            *sum += v;
         }
         e.1 += 1;
     }
-    let colors: HashMap<K, Rgb> =
-        acc.into_iter().map(|(k, (s, n))| (k, pal.nearest(s.map(|v| v / n as f32)))).collect();
+    let colors: HashMap<K, Rgb> = acc
+        .into_iter()
+        .map(|(k, (s, n))| (k, pal.nearest(s.map(|v| v / n as f32))))
+        .collect();
     let mut out = img.clone();
     for (p, k) in out.pixels_mut().zip(&keys) {
         let c = colors[k];

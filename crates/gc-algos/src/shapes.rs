@@ -83,7 +83,9 @@ static CIRCLE_META: EffectMeta = meta(
 );
 shape!(CircleGrid, CIRCLE_META, |img, ctx, _p| {
     let bg = util::darkest_lightest(ctx.palette).0;
-    shape_grid(img, ctx, 8.0, 0.0, bg, |u, v, _| u * u + v * v < 0.45 * 0.45)
+    shape_grid(img, ctx, 8.0, 0.0, bg, |u, v, _| {
+        u * u + v * v < 0.45 * 0.45
+    })
 });
 
 static DIAMOND_GRID_META: EffectMeta = meta(
@@ -123,7 +125,9 @@ static SQUARE_META: EffectMeta = meta(
 );
 shape!(SquareMosaic, SQUARE_META, |img, ctx, _p| {
     let bg = util::darkest_lightest(ctx.palette).0;
-    shape_grid(img, ctx, 8.0, 0.0, bg, |u, v, _| u.abs().max(v.abs()) < 0.42)
+    shape_grid(img, ctx, 8.0, 0.0, bg, |u, v, _| {
+        u.abs().max(v.abs()) < 0.42
+    })
 });
 
 static POP_META: EffectMeta = meta(
@@ -138,10 +142,17 @@ static POP_META: EffectMeta = meta(
 shape!(PopTone, POP_META, |img, ctx, p| {
     let cell = 4.0 + (100.0 - p.num("density") as f32) / 5.0;
     let bg = util::darkest_lightest(ctx.palette).1;
-    shape_grid(img, ctx, cell, p.num("variation") as f32, bg, |u, v, tone| {
-        let r = 0.72 * (1.0 - tone).max(0.0).sqrt();
-        u * u + v * v < r * r
-    })
+    shape_grid(
+        img,
+        ctx,
+        cell,
+        p.num("variation") as f32,
+        bg,
+        |u, v, tone| {
+            let r = 0.72 * (1.0 - tone).max(0.0).sqrt();
+            u * u + v * v < r * r
+        },
+    )
 });
 
 #[cfg(test)]
@@ -166,9 +177,19 @@ mod tests {
     #[test]
     fn uniform_input_gives_shape_and_background_only() {
         let img = Image::from_pixel(40, 40, Rgba([230, 20, 20, 255]));
-        for e in [&CircleGrid as &dyn Effect, &DiamondGrid, &HeartGrid, &SquareMosaic] {
+        for e in [
+            &CircleGrid as &dyn Effect,
+            &DiamondGrid,
+            &HeartGrid,
+            &SquareMosaic,
+        ] {
             let out = crate::run(e, &img, &settings(), &defaults(e.meta().controls));
-            assert_eq!(colors(&out), HashSet::from([[0, 0, 0], [255, 0, 0]]), "{}", e.meta().id);
+            assert_eq!(
+                colors(&out),
+                HashSet::from([[0, 0, 0], [255, 0, 0]]),
+                "{}",
+                e.meta().id
+            );
         }
     }
 
@@ -188,7 +209,12 @@ mod tests {
     #[test]
     fn pop_tone_on_white_is_paper_only() {
         let img = Image::from_pixel(40, 40, Rgba([255, 255, 255, 255]));
-        let out = crate::run(&PopTone, &img, &settings(), &defaults(PopTone.meta().controls));
+        let out = crate::run(
+            &PopTone,
+            &img,
+            &settings(),
+            &defaults(PopTone.meta().controls),
+        );
         assert_eq!(colors(&out), HashSet::from([[255, 255, 255]]));
     }
 }

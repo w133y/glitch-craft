@@ -1,6 +1,7 @@
 pub mod basic;
 pub mod diffusion;
 pub mod effect;
+pub mod halftone;
 pub mod ordered;
 pub mod patterned;
 pub mod pipeline;
