@@ -1,0 +1,11 @@
+[package]
+name = "gc-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+image.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
