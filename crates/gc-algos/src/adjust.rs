@@ -117,6 +117,20 @@ fn point(a: &Adjustments, hue: Option<[[f32; 3]; 3]>, c: [f32; 3]) -> [f32; 3] {
     c
 }
 
+/// Корекції через прискорювач, якщо він є і впорався; інакше CPU.
+pub fn apply_adjustments_with(
+    img: &Image,
+    a: &Adjustments,
+    accel: Option<&dyn crate::Accel>,
+) -> Image {
+    if a.is_identity() {
+        return img.clone();
+    }
+    accel
+        .and_then(|x| x.adjust(img, a))
+        .unwrap_or_else(|| apply_adjustments(img, a))
+}
+
 pub fn apply_adjustments(img: &Image, a: &Adjustments) -> Image {
     if a.is_identity() || img.width() == 0 || img.height() == 0 {
         return img.clone();

@@ -244,3 +244,93 @@ fn post_fx_match_cpu() {
         assert!(d <= 2, "glow #{i}: {d}");
     }
 }
+
+/// Демо-стек з усіма типами шарів.
+fn demo_doc() -> gc_core::Document {
+    use gc_core::{
+        Adjustments, BlendMode, Document, EffectInstance, ImageLayer, Layer, LayerKind, Mask,
+    };
+    let src = common::fixture(192, 128);
+    let (w, h) = src.dimensions();
+    let mut d = Document::new(src);
+    let mut fs = EffectInstance::new("atkinson");
+    fs.palette = gc_palette::find_builtin("Synthwave").unwrap().clone();
+    fs.post.glow.enabled = true;
+    fs.post.glow.threshold = 55.0;
+    let base = Layer::new(1, "atkinson", LayerKind::Effect(Box::new(fs)));
+    let mut bayer = EffectInstance::new("bayer-matrix");
+    bayer.pre.enabled = true;
+    bayer.pre.contrast = 130.0;
+    bayer.post.tint.enabled = true;
+    let mut ord = Layer::new(2, "bayer", LayerKind::Effect(Box::new(bayer)));
+    ord.blend = BlendMode::Multiply;
+    let mut m = Mask::filled(w, h, 0);
+    for y in 0..h {
+        for x in 0..w {
+            m.set(x, y, (x * 255 / w) as u8);
+        }
+    }
+    ord.mask = Some(m);
+    let mut wave = EffectInstance::new("vortex");
+    wave.post.chromatic.enabled = true;
+    wave.post.chromatic.max_displace = 5.0;
+    wave.post.chromatic.red = 100.0;
+    let wl = Layer::new(3, "vortex", LayerKind::Effect(Box::new(wave)));
+    let adj = Layer::new(
+        4,
+        "adj",
+        LayerKind::Adjustment(Adjustments {
+            blur: 8.0,
+            hue: 30.0,
+            ..Default::default()
+        }),
+    );
+    let mut grp = Layer::new(
+        5,
+        "grp",
+        LayerKind::Group {
+            children: vec![wl, adj],
+        },
+    );
+    grp.blend = BlendMode::Screen;
+    grp.opacity = 0.5;
+    let pic = Layer::new(
+        6,
+        "pic",
+        LayerKind::Image(ImageLayer {
+            image: Image::from_pixel(20, 20, image::Rgba([255, 255, 0, 140])),
+            x: 10,
+            y: 10,
+        }),
+    );
+    d.layers = vec![base, ord, grp, pic];
+    d.next_id = 7;
+    d
+}
+
+#[test]
+fn renderer_with_gpu_matches_cpu() {
+    let Some(acc) = accel() else { return };
+    let d = demo_doc();
+    let mut cpu_r = gc_algos::Renderer::new(1 << 30);
+    let mut gpu_r = gc_algos::Renderer::with_accel(1 << 30, Arc::new(acc));
+    let cpu = cpu_r.render(&d);
+    let gpu = gpu_r.render(&d);
+    assert!(gpu.errors.is_empty(), "{:?}", gpu.errors);
+    let close = cpu
+        .image
+        .pixels()
+        .zip(gpu.image.pixels())
+        .filter(|(a, b)| (0..4).all(|k| a.0[k].abs_diff(b.0[k]) <= 2))
+        .count() as f64
+        / (cpu.image.width() * cpu.image.height()) as f64;
+    eprintln!("stack: {:.3}% pixels within ±2", close * 100.0);
+    assert!(close >= 0.995, "only {:.3}% close", close * 100.0);
+    assert_eq!(cpu_r.stats().layer_runs, gpu_r.stats().layer_runs);
+    gpu_r.render(&d);
+    assert_eq!(
+        gpu_r.stats().layer_runs,
+        cpu_r.stats().layer_runs,
+        "GPU render is cached too"
+    );
+}

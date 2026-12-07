@@ -3,10 +3,11 @@
 //! Ключі ланцюжкові: `acc₀ = H(source)`, для шару `out = H(acc_in ‖ content)`,
 //! `acc_out = H(out ‖ blend ‖ opacity ‖ mask)`. Тому зміна шару N інвалідує лише N і вище,
 //! а зміна opacity / blend / маски — лише перезмішування (вихід ефекту береться з кешу).
-use crate::adjust::apply_adjustments;
+use crate::Accel;
+use crate::adjust::apply_adjustments_with;
 use crate::blend::{mix_layer, source_over};
-use crate::pipeline::{EffectSettings, run};
-use crate::postfx::apply_post;
+use crate::pipeline::{EffectSettings, run_with};
+use crate::postfx::apply_post_with;
 use crate::registry::get;
 use gc_core::{BlendMode, Document, EffectInstance, Image, Layer, LayerId, LayerKind};
 use std::collections::HashMap;
@@ -18,8 +19,17 @@ type Key = [u8; 32];
 
 /// Застосувати шар-ефект: pre-корекції → алгоритм (з пайплайном) → post-FX.
 pub fn apply_effect_instance(e: &EffectInstance, img: &Image) -> Result<Image, String> {
+    apply_effect_instance_with(e, img, None)
+}
+
+/// Те саме з прискорювачем (GPU) для підтримуваних частин.
+pub fn apply_effect_instance_with(
+    e: &EffectInstance,
+    img: &Image,
+    accel: Option<&dyn Accel>,
+) -> Result<Image, String> {
     let effect = get(&e.algo_id).ok_or_else(|| format!("unknown algorithm '{}'", e.algo_id))?;
-    let pre = apply_adjustments(img, &e.pre);
+    let pre = apply_adjustments_with(img, &e.pre, accel);
     let settings = EffectSettings {
         palette: e.palette.clone(),
         color_depth: e.color_depth,
@@ -27,8 +37,8 @@ pub fn apply_effect_instance(e: &EffectInstance, img: &Image) -> Result<Image, S
         lum_threshold: e.lum_threshold,
         seed: e.seed,
     };
-    let out = run(effect, &pre, &settings, &e.params);
-    Ok(apply_post(&out, &e.post, e.seed))
+    let out = run_with(effect, &pre, &settings, &e.params, accel);
+    Ok(apply_post_with(&out, &e.post, e.seed, accel))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -51,6 +61,7 @@ struct Entry {
 }
 
 pub struct Renderer {
+    accel: Option<Arc<dyn Accel>>,
     cache: HashMap<Key, Entry>,
     failures: HashMap<Key, String>,
     limit: usize,
@@ -115,6 +126,7 @@ fn panic_text(p: Box<dyn std::any::Any + Send>) -> String {
 impl Renderer {
     pub fn new(limit_bytes: usize) -> Self {
         Self {
+            accel: None,
             cache: HashMap::new(),
             failures: HashMap::new(),
             limit: limit_bytes,
@@ -122,6 +134,25 @@ impl Renderer {
             tick: 0,
             stats: RenderStats::default(),
         }
+    }
+
+    /// Рендер із прискорювачем (GPU); непідтримувані операції йдуть CPU-шляхом.
+    pub fn with_accel(limit_bytes: usize, accel: Arc<dyn Accel>) -> Self {
+        Self {
+            accel: Some(accel),
+            ..Self::new(limit_bytes)
+        }
+    }
+
+    /// Увімкнути/вимкнути прискорювач; кеш очищується, бо GPU- і CPU-результати можуть
+    /// відрізнятися на ±1.
+    pub fn set_accel(&mut self, accel: Option<Arc<dyn Accel>>) {
+        self.accel = accel;
+        self.clear();
+    }
+
+    pub fn has_accel(&self) -> bool {
+        self.accel.is_some()
     }
 
     pub fn stats(&self) -> RenderStats {
@@ -271,9 +302,10 @@ impl Renderer {
                         o
                     } else {
                         self.stats.layer_runs += 1;
+                        let accel = self.accel.as_deref();
                         let res = catch_unwind(AssertUnwindSafe(|| match kind {
-                            LayerKind::Effect(e) => apply_effect_instance(e, &acc),
-                            LayerKind::Adjustment(a) => Ok(apply_adjustments(&acc, a)),
+                            LayerKind::Effect(e) => apply_effect_instance_with(e, &acc, accel),
+                            LayerKind::Adjustment(a) => Ok(apply_adjustments_with(&acc, a, accel)),
                             _ => unreachable!("image and group handled above"),
                         }))
                         .unwrap_or_else(|p| Err(panic_text(p)));
@@ -294,7 +326,13 @@ impl Renderer {
                     if l.blend == BlendMode::Normal && l.opacity >= 1.0 && l.mask.is_none() {
                         out
                     } else {
-                        Arc::new(mix_layer(&acc, &out, l.blend, l.opacity, l.mask.as_ref()))
+                        let mask = l.mask.as_ref();
+                        let mixed = self
+                            .accel
+                            .as_deref()
+                            .and_then(|a| a.mix(&acc, &out, l.blend, l.opacity, mask))
+                            .unwrap_or_else(|| mix_layer(&acc, &out, l.blend, l.opacity, mask));
+                        Arc::new(mixed)
                     }
                 }
             };
