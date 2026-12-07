@@ -417,3 +417,67 @@ fn video_export_window_and_file() {
     assert!(h.state().shell.export.running.is_none());
     assert!(h.state().shell.message.as_ref().unwrap().error);
 }
+
+/// Перетягування повзунка на великому документі й відпускання: показане покоління не
+/// зменшується, а перший результат після відпускання — фінальне значення.
+#[test]
+fn slider_release_shows_final_value() {
+    let mut h = harness();
+    let mut t = sample_tab_sized(2600, 1800);
+    let fx = t.add_effect("atkinson");
+    h.state_mut().shell.add_tab(t);
+    settle(&mut h);
+    let status = egui::pos2(700.0, 890.0);
+    h.event(egui::Event::PointerMoved(status));
+    h.event(egui::Event::PointerButton {
+        pos: status,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    let gen_of = |a: &GlitchApp| {
+        let t = a.shell.tab().unwrap();
+        (t.generation, a.shell.renders[&t.uid].shown_generation)
+    };
+    let mut shown = Vec::new();
+    for i in 0..40 {
+        h.state_mut().shell.with_tab(|t| {
+            t.begin_edit(fx);
+            if let gc_core::LayerKind::Effect(e) = &mut t.doc.find_mut(fx).unwrap().kind {
+                e.lum_threshold = i as f32 * 0.01;
+            }
+        });
+        h.run_steps(1);
+        shown.push(gen_of(h.state()).1);
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    h.event(egui::Event::PointerButton {
+        pos: status,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    let (final_gen, before) = gen_of(h.state());
+    let mut after = vec![before];
+    let t0 = std::time::Instant::now();
+    while t0.elapsed() < Duration::from_secs(60) {
+        h.run_steps(1);
+        let (g, s) = gen_of(h.state());
+        assert_eq!(g, final_gen);
+        if *after.last().unwrap() != s {
+            after.push(s);
+        }
+        if s == final_gen && !h.state().shell.rendering() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    eprintln!("during drag: {shown:?}\nafter release: {after:?} final {final_gen}");
+    let all: Vec<u64> = shown.iter().chain(&after).copied().collect();
+    assert!(all.windows(2).all(|w| w[0] <= w[1]), "went back: {all:?}");
+    assert_eq!(
+        after.get(1),
+        Some(&final_gen),
+        "stale result after release: {after:?}"
+    );
+}

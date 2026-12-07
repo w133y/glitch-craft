@@ -415,6 +415,29 @@ fn doc_tabs(ui: &mut egui::Ui, s: &mut Shell) {
     }
 }
 
+/// Мітка в куті полотна, поки показане зображення не остаточне.
+fn rendering_badge(ui: &egui::Ui, s: &Shell, rect: egui::Rect) {
+    let Some(t) = s.tab() else { return };
+    // Під час відтворення кадри завжди «в дорозі» — мітка лише заважала б.
+    if t.video.as_ref().is_some_and(|v| v.playing()) {
+        return;
+    }
+    let pending = s
+        .renders
+        .get(&t.uid)
+        .is_none_or(|r| r.pending(t.generation));
+    if !pending {
+        return;
+    }
+    let painter = ui.painter_at(rect);
+    let text = s.tr("status-rendering");
+    let galley = painter.layout_no_wrap(text, egui::FontId::proportional(12.0), theme::TEXT);
+    let pos = rect.right_top() + egui::vec2(-galley.size().x - 18.0, 8.0);
+    let bg = egui::Rect::from_min_size(pos, galley.size()).expand2(egui::vec2(8.0, 4.0));
+    painter.rect_filled(bg, 4.0, egui::Color32::from_black_alpha(170));
+    painter.galley(pos, galley, theme::TEXT);
+}
+
 pub fn documents(ui: &mut egui::Ui, s: &mut Shell) {
     if s.tabs.is_empty() {
         start_screen(ui, s);
@@ -459,6 +482,7 @@ pub fn documents(ui: &mut egui::Ui, s: &mut Shell) {
         tab.view.zoom_at(z, p, rect);
     }
     super::tools::canvas(ui, s, &resp, pan_mode);
+    rendering_badge(ui, s, rect);
     if pan_mode {
         let icon = if resp.dragged() {
             egui::CursorIcon::Grabbing
