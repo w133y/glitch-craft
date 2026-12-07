@@ -1,5 +1,6 @@
 pub mod doc;
 pub mod fx;
+pub mod history;
 pub mod params;
 
 pub use doc::{DocError, Document, EffectInstance, ImageLayer, Layer, LayerId, LayerKind, Mask};
