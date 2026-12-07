@@ -37,6 +37,7 @@ dependencies = [
  "cfg-if",
  "constant_time_eq",
  "cpufeatures",
+ "rayon-core",
 ]
 
 [[package]]
@@ -196,6 +197,7 @@ dependencies = [
  "gc-palette",
  "image",
  "rayon",
+ "serde_json",
 ]
 
 [[package]]
