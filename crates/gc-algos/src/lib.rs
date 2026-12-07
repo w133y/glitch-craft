@@ -4,6 +4,7 @@ pub mod effect;
 pub mod ordered;
 pub mod patterned;
 pub mod pipeline;
+pub mod polygon;
 pub mod registry;
 pub mod shapes;
 pub mod util;
