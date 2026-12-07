@@ -119,7 +119,14 @@ pub fn slider(
 ) {
     ui.label(label);
     slider_width(ui);
-    ui.add(egui::Slider::new(v, range).step_by(step));
+    // Пишемо назад лише справжню зміну: Slider зі step_by перераховує значення як
+    // min + n·step і без взаємодії (1.7 → 1.7000000000000002) та ще й звітує changed(),
+    // а це зайвий крок історії.
+    let mut x = *v;
+    ui.add(egui::Slider::new(&mut x, range).step_by(step));
+    if (x - *v).abs() > 1e-6 * v.abs().max(1.0) {
+        *v = x;
+    }
     ui.end_row();
 }
 
@@ -133,11 +140,16 @@ pub fn slider_f64(
 ) {
     ui.label(label);
     slider_width(ui);
-    let mut s = egui::Slider::new(v, range).suffix(suffix);
+    // Див. `slider`: лише зміна користувача, без шуму округлення.
+    let mut x = *v;
+    let mut s = egui::Slider::new(&mut x, range).suffix(suffix);
     if step > 0.0 {
         s = s.step_by(step);
     }
     ui.add(s);
+    if (x - *v).abs() > 1e-9 * v.abs().max(1.0) {
+        *v = x;
+    }
     ui.end_row();
 }
 

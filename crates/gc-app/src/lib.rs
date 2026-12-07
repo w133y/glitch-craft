@@ -10,6 +10,7 @@ pub mod mask_paint;
 pub mod palettes;
 pub mod presets;
 pub mod preview;
+pub mod random;
 pub mod selection;
 pub mod state;
 pub mod theme;

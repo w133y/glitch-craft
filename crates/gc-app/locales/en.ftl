@@ -517,3 +517,7 @@ hist-flip = Flip
 hist-crop = Crop
 hist-image-size = Image size
 opt-compare-tip = Before / after: drag the divider. Hold \ to see the original.
+opt-random-tip = Random parameters and palette for the selected effect (a group — all its effects). Ctrl+Z returns the previous ones.
+preset-random = Random style
+preset-random-tip = Builds a new style from 2–4 layers and tries it on. Click again for another one; Apply keeps it.
+hist-randomize = Random parameters

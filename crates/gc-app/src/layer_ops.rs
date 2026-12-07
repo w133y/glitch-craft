@@ -411,6 +411,24 @@ impl DocTab {
         true
     }
 
+    /// «🎲»: ефект — нові випадкові параметри й палітра; група — варіація всіх ефектів у ній.
+    pub fn randomize_selected(&mut self, seed: u64) -> bool {
+        let Some(id) = self.selected else {
+            return false;
+        };
+        let randomizable = self
+            .doc
+            .find(id)
+            .is_some_and(|l| matches!(l.kind, LayerKind::Effect(_) | LayerKind::Group { .. }));
+        if !randomizable || self.check_locked(id) {
+            return false;
+        }
+        let mut layer = self.doc.find(id).expect("found").clone();
+        let mut rng = crate::random::Rng::new(seed);
+        crate::random::vary_layers(std::slice::from_mut(&mut layer), &mut rng);
+        self.push(Box::new(ReplaceLayer::new(layer, "Randomize")))
+    }
+
     fn siblings(&self, parent: Option<LayerId>) -> &[Layer] {
         match parent {
             None => &self.doc.layers,
@@ -686,6 +704,19 @@ mod tests {
         t.select_only(g);
         assert!(t.toggle_lock());
         assert!(!t.is_locked(a));
+    }
+
+    #[test]
+    fn randomize_is_one_step_and_respects_lock() {
+        let (mut t, [a, b, ..]) = four();
+        t.select_only(a);
+        one_step(&mut t, |t| assert!(t.randomize_selected(42)));
+        t.select_only(b);
+        t.toggle_selected(a);
+        t.select_only(b);
+        t.toggle_lock();
+        assert!(!t.randomize_selected(1));
+        assert_eq!(t.notice.take(), Some(LOCKED_NOTICE));
     }
 
     #[test]
