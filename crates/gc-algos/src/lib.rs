@@ -11,6 +11,7 @@ pub mod ordered;
 pub mod patterned;
 pub mod pipeline;
 pub mod polygon;
+pub mod postfx;
 pub mod registry;
 pub mod shapes;
 pub mod structure;
