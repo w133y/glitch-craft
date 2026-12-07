@@ -1,0 +1,372 @@
+//! Відео у вкладці: фоновий потік-читач кадрів (пошук / відтворення) і стан таймлайну.
+use gc_core::Image;
+use gc_video::{FrameReader, Tools, VideoInfo, reader::read_frame};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, SyncSender, TryRecvError, channel, sync_channel};
+use std::time::{Duration, Instant};
+
+enum Cmd {
+    Seek(u64),
+    /// Кадри [from, end); після `end` — знову з `loop_from` або кінець.
+    Play {
+        from: u64,
+        end: u64,
+        loop_from: Option<u64>,
+    },
+    Stop,
+}
+
+enum Msg {
+    Frame {
+        epoch: u64,
+        /// Порядковий номер від початку відтворення (з урахуванням повторів).
+        seq: u64,
+        index: u64,
+        image: Image,
+    },
+    End {
+        epoch: u64,
+        seq: u64,
+    },
+}
+
+/// Потік, що декодує кадри через FFmpeg. Кожна команда має «епоху»: застарілі кадри відкидаються.
+struct Player {
+    tx: Sender<(u64, Cmd)>,
+    rx: Receiver<Msg>,
+    epoch: u64,
+}
+
+impl Player {
+    fn new(
+        tools: Arc<Tools>,
+        path: PathBuf,
+        info: VideoInfo,
+        repaint: Option<eframe::egui::Context>,
+    ) -> Self {
+        let (tx, cmds) = channel::<(u64, Cmd)>();
+        // Невелика черга: декодер випереджає показ на кілька кадрів.
+        let (out, rx) = sync_channel::<Msg>(4);
+        std::thread::Builder::new()
+            .name("gc-video".into())
+            .spawn(move || run(&tools, &path, &info, &cmds, &out, repaint))
+            .expect("spawn video thread");
+        Self { tx, rx, epoch: 0 }
+    }
+
+    fn send(&mut self, cmd: Cmd) {
+        self.epoch += 1;
+        let _ = self.tx.send((self.epoch, cmd));
+        // Звільнити чергу, щоб потік не чекав на заповненому каналі.
+        while self.rx.try_recv().is_ok() {}
+    }
+}
+
+fn run(
+    tools: &Tools,
+    path: &std::path::Path,
+    info: &VideoInfo,
+    cmds: &Receiver<(u64, Cmd)>,
+    out: &SyncSender<Msg>,
+    repaint: Option<eframe::egui::Context>,
+) {
+    let wake = || {
+        if let Some(c) = &repaint {
+            c.request_repaint();
+        }
+    };
+    // (епоха, читач, кінець, звідки повтор, лічильник)
+    let mut playing: Option<(u64, FrameReader, u64, Option<u64>, u64)> = None;
+    loop {
+        let next = if playing.is_some() {
+            match cmds.try_recv() {
+                Ok(c) => Some(c),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => return,
+            }
+        } else {
+            match cmds.recv() {
+                Ok(c) => Some(c),
+                Err(_) => return,
+            }
+        };
+        if let Some((mut epoch, mut cmd)) = next {
+            // Серію пошуків (перетягування плейхеда) згорнути до останнього.
+            while let Ok((e, c)) = cmds.try_recv() {
+                (epoch, cmd) = (e, c);
+            }
+            playing = None;
+            match cmd {
+                Cmd::Seek(k) => {
+                    if let Some(image) = read_frame(tools, path, info, k) {
+                        let _ = out.send(Msg::Frame {
+                            epoch,
+                            seq: 0,
+                            index: k,
+                            image,
+                        });
+                        wake();
+                    }
+                }
+                Cmd::Play {
+                    from,
+                    end,
+                    loop_from,
+                } => {
+                    if let Ok(r) = FrameReader::open(tools, path, info, from) {
+                        playing = Some((epoch, r, end, loop_from, 0));
+                    }
+                }
+                Cmd::Stop => {}
+            }
+            continue;
+        }
+        let Some((epoch, reader, end, loop_from, seq)) = &mut playing else {
+            continue;
+        };
+        let frame = if reader.next_index < *end {
+            let index = reader.next_index;
+            reader.next_frame().map(|f| (index, f))
+        } else {
+            None
+        };
+        match frame {
+            Some((index, image)) => {
+                let m = Msg::Frame {
+                    epoch: *epoch,
+                    seq: *seq,
+                    index,
+                    image,
+                };
+                *seq += 1;
+                if out.send(m).is_err() {
+                    return;
+                }
+                wake();
+            }
+            None => match loop_from.and_then(|l| FrameReader::open(tools, path, info, l).ok()) {
+                Some(r) => *reader = r,
+                None => {
+                    let _ = out.send(Msg::End {
+                        epoch: *epoch,
+                        seq: *seq,
+                    });
+                    wake();
+                    playing = None;
+                }
+            },
+        }
+    }
+}
+
+/// Відео вкладки: джерело, обрізка, поточний кадр, відтворення.
+pub struct VideoTab {
+    pub path: PathBuf,
+    pub info: VideoInfo,
+    pub tools: Arc<Tools>,
+    /// Кадр, що зараз у `doc.source`.
+    pub frame: u64,
+    /// Обрізка: перший і останній кадри (включно).
+    pub in_point: u64,
+    pub out_point: u64,
+    pub looping: bool,
+    pub speed: f32,
+    /// Початок відліку відтворення: (момент, швидкість).
+    clock: Option<(Instant, f32)>,
+    /// Повідомлення, що прийшло раніше свого часу.
+    early: Option<Msg>,
+    /// Останній запитаний кадр пошуку (щоб не дублювати запити).
+    wanted: Option<u64>,
+    player: Player,
+}
+
+impl VideoTab {
+    pub fn new(
+        tools: Arc<Tools>,
+        path: PathBuf,
+        info: VideoInfo,
+        repaint: Option<eframe::egui::Context>,
+    ) -> Self {
+        let player = Player::new(tools.clone(), path.clone(), info.clone(), repaint);
+        Self {
+            out_point: info.frames.saturating_sub(1),
+            path,
+            tools,
+            frame: 0,
+            in_point: 0,
+            looping: true,
+            speed: 1.0,
+            clock: None,
+            early: None,
+            wanted: None,
+            player,
+            info,
+        }
+    }
+
+    pub fn playing(&self) -> bool {
+        self.clock.is_some()
+    }
+
+    pub fn last_frame(&self) -> u64 {
+        self.info.frames.saturating_sub(1)
+    }
+
+    /// Показати кадр `k` (кадр прийде асинхронно; див. [`VideoTab::poll`]).
+    pub fn seek(&mut self, k: u64) {
+        let k = k.min(self.last_frame());
+        self.clock = None;
+        self.early = None;
+        if self.wanted != Some(k) {
+            self.wanted = Some(k);
+            self.player.send(Cmd::Seek(k));
+        }
+    }
+
+    pub fn step(&mut self, d: i64) {
+        let base = self.wanted.unwrap_or(self.frame);
+        self.seek(base.saturating_add_signed(d));
+    }
+
+    pub fn play(&mut self) {
+        if self.playing() {
+            return;
+        }
+        // Із кінця обрізки — знову з початку.
+        let from = if self.frame >= self.out_point || self.frame < self.in_point {
+            self.in_point
+        } else {
+            self.frame + 1
+        };
+        self.wanted = None;
+        self.early = None;
+        self.player.send(Cmd::Play {
+            from,
+            end: self.out_point + 1,
+            loop_from: self.looping.then_some(self.in_point),
+        });
+        self.clock = Some((Instant::now(), self.speed));
+    }
+
+    pub fn pause(&mut self) {
+        if self.playing() {
+            self.clock = None;
+            self.early = None;
+            self.player.send(Cmd::Stop);
+        }
+    }
+
+    pub fn toggle(&mut self) {
+        if self.playing() {
+            self.pause();
+        } else {
+            self.play();
+        }
+    }
+
+    /// Змінити налаштування відтворення «на льоту».
+    pub fn restart_if_playing(&mut self) {
+        if self.playing() {
+            self.pause();
+            self.play();
+        }
+    }
+
+    pub fn set_in(&mut self, k: u64) {
+        self.in_point = k.min(self.out_point);
+        self.restart_if_playing();
+    }
+
+    pub fn set_out(&mut self, k: u64) {
+        self.out_point = k.clamp(self.in_point, self.last_frame());
+        self.restart_if_playing();
+    }
+
+    /// Кадр, який час показати зараз (або `None`), і коли перевірити знову.
+    pub fn poll(&mut self) -> (Option<Image>, Option<Duration>) {
+        let epoch = self.player.epoch;
+        let rate = self.info.fps() * self.clock.map_or(1.0, |c| c.1 as f64);
+        let due = self
+            .clock
+            .map(|(t, _)| (t.elapsed().as_secs_f64() * rate) as u64);
+        let mut show: Option<(u64, Image)> = None;
+        let mut next_in = None;
+        loop {
+            let m = match self.early.take() {
+                Some(m) => m,
+                None => match self.player.rx.try_recv() {
+                    Ok(m) => m,
+                    Err(_) => break,
+                },
+            };
+            let (e, seq) = match &m {
+                Msg::Frame { epoch, seq, .. } | Msg::End { epoch, seq } => (*epoch, *seq),
+            };
+            if e != epoch {
+                continue;
+            }
+            if let (Some(due), Some((t, _))) = (due, self.clock)
+                && seq > due
+            {
+                // Рано: показати вчасно.
+                let at = Duration::from_secs_f64(seq as f64 / rate);
+                next_in = Some(at.saturating_sub(t.elapsed()));
+                self.early = Some(m);
+                break;
+            }
+            match m {
+                Msg::Frame { index, image, .. } => show = Some((index, image)),
+                Msg::End { .. } => self.clock = None,
+            }
+        }
+        if self.playing() && next_in.is_none() {
+            next_in = Some(Duration::from_secs_f64((1.0 / rate).min(0.05)));
+        }
+        let img = show.map(|(index, image)| {
+            self.frame = index;
+            if self.wanted == Some(index) {
+                self.wanted = None;
+            }
+            image
+        });
+        (img, next_in)
+    }
+
+    /// Час кадру `k` як `хв:сс.мс`.
+    pub fn timecode(&self, k: u64) -> String {
+        let t = self.info.frame_time(k);
+        let m = (t / 60.0).floor();
+        format!("{:02}:{:06.3}", m as u64, t - m * 60.0)
+    }
+
+    /// Чекати потрібного кадру (для тестів).
+    pub fn wait_frame(&mut self, timeout: Duration) -> Option<Image> {
+        let t0 = Instant::now();
+        while t0.elapsed() < timeout {
+            if let (Some(img), _) = self.poll()
+                && self.wanted.is_none()
+            {
+                return Some(img);
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        None
+    }
+}
+
+/// Відкрити відео як нову вкладку (перший кадр — джерело документа).
+pub fn open_video(
+    tools: Arc<Tools>,
+    path: &std::path::Path,
+    repaint: Option<eframe::egui::Context>,
+) -> Result<crate::state::DocTab, String> {
+    let info = gc_video::probe(&tools, path)?;
+    let first = read_frame(&tools, path, &info, 0).ok_or("cannot decode the first frame")?;
+    let title = path
+        .file_name()
+        .map_or_else(|| "video".into(), |n| n.to_string_lossy().to_string());
+    let mut tab = crate::state::DocTab::new(gc_core::Document::new(first), &title);
+    tab.video = Some(VideoTab::new(tools, path.to_path_buf(), info, repaint));
+    Ok(tab)
+}

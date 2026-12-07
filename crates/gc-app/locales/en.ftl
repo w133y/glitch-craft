@@ -374,3 +374,45 @@ preset-topo-map = Topo map
 pdesc-topo-map = Topographic map contour lines in sepia.
 preset-low-poly = Low-poly mosaic
 pdesc-low-poly = Triangle mosaic in 16 classic colours.
+
+## Plan 7b: video
+dlg-video = Video
+msg-no-ffmpeg = Video needs FFmpeg: put ffmpeg.exe and ffprobe.exe next to the program (or into an ffmpeg\bin folder) or add them to PATH.
+tl-play = Play (Space)
+tl-pause = Pause (Space)
+tl-prev = Previous frame (←, Shift+← — 10 frames)
+tl-next = Next frame (→, Shift+→ — 10 frames)
+tl-to-in = Go to trim start (Home)
+tl-to-out = Go to trim end (End)
+tl-loop = Loop
+tl-speed = Playback speed
+tl-set-in = In
+tl-set-out = Out
+tl-set-in-tip = Trim the video to start at the current frame (I). Markers on the scale can be dragged.
+tl-set-out-tip = Trim the video to end at the current frame (O). Markers on the scale can be dragged.
+tl-trim = Trim:
+tl-frame = frame { $n } of { $total }
+tl-frames = { $n ->
+    [one] { $n } frame
+   *[other] { $n } frames
+}
+menu-export-video = Export video…
+exp-title = Export video
+exp-format = Format
+exp-quality = Quality
+exp-scale = Scale
+exp-speed = Speed
+exp-audio = Audio
+exp-no-audio = the source has no audio
+exp-gif-fps = GIF frames/s
+exp-range = Will export: { $range }
+exp-hint = Effects and masks of all layers are applied to every frame.
+exp-start = Export…
+exp-cancel = Cancel
+exp-progress = Frame { $done } of { $total }
+exp-close = Close
+msg-exported = Saved { $file }
+msg-export-failed = Export failed: { $err }
+msg-export-errors = Saved { $file }; some layers failed on { $n } frames
+msg-cancelled = Export cancelled
+msg-export-same-file = cannot overwrite the source video — choose another file

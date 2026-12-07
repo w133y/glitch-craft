@@ -274,3 +274,146 @@ fn mouse_selection_then_brush() {
     );
     assert_eq!(m.get(p.x as u32, p.y as u32), 255);
 }
+
+/// Тестове відео 320×240, 10 кадрів/с, 3 с, зі звуком (або `None` без FFmpeg).
+fn test_video(name: &str) -> Option<(Arc<gc_video::Tools>, std::path::PathBuf)> {
+    let Some(t) = gc_video::Tools::locate() else {
+        eprintln!("ffmpeg not found — skipping");
+        return None;
+    };
+    let out = out_dir().join(name);
+    let st = gc_video::ffmpeg::quiet(&t.ffmpeg)
+        .args(["-y", "-v", "error", "-f", "lavfi"])
+        .args(["-i", "testsrc2=size=320x240:rate=10:duration=3"])
+        .args(["-f", "lavfi", "-i", "sine=frequency=440:duration=3"])
+        .args(["-pix_fmt", "yuv420p", "-shortest"])
+        .arg(&out)
+        .status()
+        .unwrap();
+    assert!(st.success());
+    Some((Arc::new(t), out))
+}
+
+/// Крутити кадри, доки умова не справдиться.
+fn run_until(
+    h: &mut Harness<'static, GlitchApp>,
+    secs: u64,
+    mut f: impl FnMut(&GlitchApp) -> bool,
+) -> bool {
+    let t0 = std::time::Instant::now();
+    while t0.elapsed() < Duration::from_secs(secs) {
+        h.run_steps(1);
+        if f(h.state()) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    false
+}
+
+fn video(app: &GlitchApp) -> &gc_app::video::VideoTab {
+    app.shell.tab().unwrap().video.as_ref().unwrap()
+}
+
+#[test]
+fn video_seek_play_and_trim() {
+    let Some((tools, path)) = test_video("test-video.mp4") else {
+        return;
+    };
+    let mut h = harness();
+    h.state_mut().shell.open(path.clone());
+    h.run_steps(2);
+    let info = video(h.state()).info.clone();
+    assert_eq!((info.width, info.height, info.frames), (320, 240, 30));
+    assert!(info.has_audio);
+    h.state_mut().shell.with_tab(|t| {
+        t.add_effect("atkinson");
+    });
+
+    // Кадр 10: джерело документа = 10-й кадр файлу, без позначки «змінено» від кадру.
+    h.state_mut()
+        .shell
+        .with_tab(|t| t.video.as_mut().unwrap().seek(10));
+    assert!(run_until(&mut h, 20, |a| video(a).frame == 10));
+    let want = gc_video::reader::read_frame(&tools, &path, &info, 10).unwrap();
+    assert!(h.state().shell.tab().unwrap().doc.source == want);
+
+    // Клавіші: → +1, Shift+→ +10, I / O — обрізка.
+    h.key_press(egui::Key::ArrowRight);
+    assert!(run_until(&mut h, 20, |a| video(a).frame == 11));
+    h.key_press(egui::Key::I);
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowRight);
+    assert!(run_until(&mut h, 20, |a| video(a).frame == 21));
+    h.key_press(egui::Key::O);
+    h.run_steps(1);
+    assert_eq!(
+        (video(h.state()).in_point, video(h.state()).out_point),
+        (11, 21)
+    );
+
+    // Пробіл — відтворення; кадри йдуть у межах обрізки (з повтором).
+    h.key_press(egui::Key::Space);
+    h.run_steps(1);
+    assert!(video(h.state()).playing());
+    let mut seen = std::collections::BTreeSet::new();
+    run_until(&mut h, 4, |a| {
+        seen.insert(video(a).frame);
+        false
+    });
+    assert!(seen.len() >= 5, "{seen:?}");
+    assert!(seen.iter().all(|k| (11..=21).contains(k)), "{seen:?}");
+    h.key_press(egui::Key::Space);
+    h.run_steps(1);
+    assert!(!video(h.state()).playing());
+
+    h.state_mut()
+        .shell
+        .with_tab(|t| t.video.as_mut().unwrap().seek(15));
+    assert!(run_until(&mut h, 20, |a| video(a).frame == 15));
+    settle(&mut h);
+    let t = h.state().shell.tab().unwrap();
+    let r = &h.state().shell.renders[&t.uid];
+    assert!(r.errors.is_empty());
+    assert_eq!(r.shown_generation, t.generation);
+    snap(&mut h, "09-video-timeline");
+}
+
+#[test]
+fn video_export_window_and_file() {
+    let Some((tools, path)) = test_video("test-video-export.mp4") else {
+        return;
+    };
+    let mut h = harness();
+    h.state_mut().shell.open(path.clone());
+    h.run_steps(2);
+    h.state_mut().shell.with_tab(|t| {
+        t.add_effect("bayer-matrix");
+        let v = t.video.as_mut().unwrap();
+        v.set_in(5);
+        v.set_out(24);
+    });
+    h.key_press_modifiers(
+        egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+        egui::Key::E,
+    );
+    settle(&mut h);
+    assert!(h.state().shell.export.open);
+    snap(&mut h, "10-video-export");
+
+    let out = out_dir().join("test-video-export-out.mp4");
+    let _ = std::fs::remove_file(&out);
+    h.state_mut().shell.export.opts.scale = 0.5;
+    h.state_mut().shell.start_export(out.clone());
+    assert!(run_until(&mut h, 60, |a| a.shell.export.running.is_none()));
+    let m = h.state().shell.message.as_ref().unwrap();
+    assert!(!m.error, "{}", m.text);
+    assert!(!h.state().shell.export.open);
+    let i = gc_video::probe(&tools, &out).unwrap();
+    assert_eq!((i.width, i.height, i.frames), (160, 120, 20));
+    assert!(i.has_audio);
+
+    // Перезаписати джерело не можна.
+    h.state_mut().shell.start_export(path);
+    assert!(h.state().shell.export.running.is_none());
+    assert!(h.state().shell.message.as_ref().unwrap().error);
+}

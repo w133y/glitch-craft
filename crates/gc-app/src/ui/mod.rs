@@ -1,10 +1,12 @@
 //! Розкладка вікна: меню, options bar, тулбар, вкладки документів + полотно, dock-панелі, статус.
 mod chrome;
 mod effects;
+mod export;
 mod history;
 mod layers;
 mod presets;
 mod properties;
+mod timeline;
 mod tools;
 pub mod widgets;
 
@@ -112,8 +114,19 @@ pub fn show(ui: &mut egui::Ui, shell: &mut Shell, dock: &mut DockState<Panel>) {
                 .show_leaf_collapse_buttons(false)
                 .show_inside(ui, &mut Viewer { shell });
         });
+    if shell.tab().is_some_and(|t| t.video.is_some()) {
+        egui::Panel::bottom("timeline")
+            .frame(
+                egui::Frame::new()
+                    .fill(theme::PANEL)
+                    .inner_margin(egui::Margin::symmetric(8, 4))
+                    .stroke(egui::Stroke::new(1.0, theme::BORDER)),
+            )
+            .show(ui, |ui| timeline::show(ui, shell));
+    }
     egui::CentralPanel::default()
         .frame(egui::Frame::new().fill(theme::CANVAS))
         .show(ui, |ui| chrome::documents(ui, shell));
     chrome::about(ui.ctx(), shell);
+    export::window(ui.ctx(), shell);
 }
