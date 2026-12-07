@@ -172,7 +172,7 @@ fn effects_gallery_and_area_effect() {
         },
         24.0,
     ));
-    tab.apply_effect("halftone", false);
+    tab.apply_effect("halftone");
     let masked = tab.selected.unwrap();
     assert!(tab.doc.find(masked).unwrap().mask.is_some());
     tab.selection = Some(Selection::new(
@@ -252,9 +252,9 @@ fn mouse_selection_then_brush() {
     };
     let z = tab.view.zoom;
     assert!(((b[0] - a[0]) - 200.0 / z).abs() < 3.0, "{a:?} {b:?}");
-    h.state_mut()
-        .shell
-        .with_tab(|t| t.apply_effect("bayer-matrix", false));
+    h.state_mut().shell.with_tab(|t| {
+        t.apply_effect("bayer-matrix");
+    });
     let id = h.state().shell.tab().unwrap().selected.unwrap();
     let steps = h.state().shell.tab().unwrap().history.position();
     // Кисть: мазок поза виділенням відкриває ефект і там — один крок історії.
@@ -480,4 +480,76 @@ fn slider_release_shows_final_value() {
         Some(&final_gen),
         "stale result after release: {after:?}"
     );
+}
+
+#[test]
+fn try_on_then_apply_or_cancel() {
+    use gc_app::state::Addition;
+    let mut h = harness();
+    let mut t = sample_tab();
+    let first = t.add_effect("atkinson");
+    t.selected = Some(first);
+    h.state_mut().shell.add_tab(t);
+    settle(&mut h);
+    let layers0 = h.state().shell.tab().unwrap().doc.layers.clone();
+    let undo0 = h.state().shell.tab().unwrap().history.can_undo();
+
+    // Примірка: документ та історія без змін, рендер — з добавкою.
+    h.state_mut().shell.set_try_on(
+        "fx/bayer-matrix",
+        "Bayer Matrix".into(),
+        Addition::Effect("bayer-matrix".into()),
+    );
+    settle(&mut h);
+    {
+        let s = &h.state().shell;
+        let t = s.tab().unwrap();
+        assert_eq!(t.doc.layers, layers0);
+        assert_eq!(t.history.can_undo(), undo0);
+        assert!(s.try_on.is_some());
+        assert_eq!(s.renders[&t.uid].shown_generation, t.generation);
+    }
+    snap(&mut h, "11-try-on");
+
+    // Esc — скасувати.
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert!(h.state().shell.try_on.is_none());
+    assert_eq!(h.state().shell.tab().unwrap().doc.layers, layers0);
+
+    // Знову примірка й Enter — новий шар над вибраним; перший ефект не замінено.
+    h.state_mut().shell.set_try_on(
+        "fx/bayer-matrix",
+        "Bayer Matrix".into(),
+        Addition::Effect("bayer-matrix".into()),
+    );
+    h.run_steps(1);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    let t = h.state().shell.tab().unwrap();
+    assert!(h.state().shell.try_on.is_none());
+    assert_eq!(t.doc.layers.len(), layers0.len() + 1);
+    assert_eq!(
+        t.doc.find(first).unwrap().kind,
+        layers0.iter().find(|l| l.id == first).unwrap().kind
+    );
+    let top = t
+        .doc
+        .layers
+        .iter()
+        .position(|l| l.id == t.selected.unwrap())
+        .unwrap();
+    assert_eq!(
+        top,
+        t.doc.layers.iter().position(|l| l.id == first).unwrap() + 1
+    );
+    assert!(t.dirty);
+
+    // Будь-яка зміна документа знімає примірку.
+    h.state_mut()
+        .shell
+        .set_try_on("preset/x", "X".into(), Addition::Effect("halftone".into()));
+    h.state_mut().shell.with_tab(|t| t.undo());
+    h.run_steps(2);
+    assert!(h.state().shell.try_on.is_none());
 }

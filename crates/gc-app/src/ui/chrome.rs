@@ -415,6 +415,47 @@ fn doc_tabs(ui: &mut egui::Ui, s: &mut Shell) {
     }
 }
 
+/// Смужка примірки над полотном: що примірюється, «Застосувати» / «Скасувати».
+fn try_on_bar(ui: &egui::Ui, s: &mut Shell, rect: egui::Rect) {
+    let Some(label) = s.try_on.as_ref().map(|t| t.label.clone()) else {
+        return;
+    };
+    let (title, apply_t, cancel_t) = (
+        s.tr1("tryon-label", "name", label),
+        s.tr("tryon-apply"),
+        s.tr("tryon-cancel"),
+    );
+    let (mut apply, mut cancel) = (false, false);
+    egui::Area::new(egui::Id::unique("try-on-bar"))
+        .order(egui::Order::Foreground)
+        .pivot(egui::Align2::CENTER_TOP)
+        .fixed_pos(rect.center_top() + egui::vec2(0.0, 10.0))
+        .show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style())
+                .inner_margin(egui::Margin::symmetric(10, 6))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(title).strong());
+                        ui.add_space(8.0);
+                        apply = ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(apply_t).color(egui::Color32::WHITE),
+                                )
+                                .fill(theme::ACCENT),
+                            )
+                            .clicked();
+                        cancel = ui.button(cancel_t).clicked();
+                    });
+                });
+        });
+    if apply {
+        s.apply_try_on();
+    } else if cancel {
+        s.cancel_try_on();
+    }
+}
+
 /// Мітка в куті полотна, поки показане зображення не остаточне.
 fn rendering_badge(ui: &egui::Ui, s: &Shell, rect: egui::Rect) {
     let Some(t) = s.tab() else { return };
@@ -483,6 +524,7 @@ pub fn documents(ui: &mut egui::Ui, s: &mut Shell) {
     }
     super::tools::canvas(ui, s, &resp, pan_mode);
     rendering_badge(ui, s, rect);
+    try_on_bar(ui, s, rect);
     if pan_mode {
         let icon = if resp.dragged() {
             egui::CursorIcon::Grabbing
