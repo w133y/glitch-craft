@@ -191,12 +191,28 @@ pub fn options(ui: &mut egui::Ui, s: &mut Shell) {
         });
         ui.separator();
         tool_options(ui, s);
-        let soon = s.tr("tool-soon");
-        ui.add_enabled(
-            false,
-            egui::Button::new(format!("🎲 {}", s.tr("opt-random"))),
-        )
-        .on_disabled_hover_text(&soon);
+        let can_random = s.tab().is_some_and(|t| {
+            t.selected.and_then(|id| t.doc.find(id)).is_some_and(|l| {
+                matches!(
+                    l.kind,
+                    gc_core::LayerKind::Effect(_) | gc_core::LayerKind::Group { .. }
+                )
+            })
+        });
+        if ui
+            .add_enabled(
+                can_random,
+                egui::Button::new(format!("🎲 {}", s.tr("opt-random"))),
+            )
+            .on_hover_text(s.tr("opt-random-tip"))
+            .on_disabled_hover_text(s.tr("opt-random-tip"))
+            .clicked()
+        {
+            let seed = crate::random::fresh_seed();
+            s.with_tab(|t| {
+                t.randomize_selected(seed);
+            });
+        }
         let on = s.compare.is_some();
         if ui
             .add_enabled(

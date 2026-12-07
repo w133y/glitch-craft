@@ -116,6 +116,23 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
             }
         });
     });
+    if ui
+        .add_enabled(
+            has_doc,
+            egui::Button::new(RichText::new(format!("🎲 {}", s.tr("preset-random"))).strong())
+                .min_size(vec2(ui.available_width(), 26.0)),
+        )
+        .on_hover_text(s.tr("preset-random-tip"))
+        .clicked()
+    {
+        let seed = crate::random::fresh_seed();
+        let name = s.tr("preset-random");
+        let addition = crate::state::Addition::Group {
+            name: name.clone(),
+            layers: crate::random::random_style(seed),
+        };
+        s.set_try_on(&format!("random/{seed}"), name, addition);
+    }
     ui.separator();
     if !has_doc {
         ui.label(RichText::new(s.tr("effects-no-doc")).color(theme::TEXT_DIM));

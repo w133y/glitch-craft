@@ -971,3 +971,41 @@ fn compare_curtain_and_hold() {
     h.run_steps(2);
     assert_eq!(h.state().shell.compare, None);
 }
+
+#[test]
+fn random_style_and_random_params() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    // «🎲 Random» на панелі параметрів — новий крок історії для вибраного ефекту.
+    // Кілька разів: випадкові значення не повинні давати зайвий крок «Edit» від
+    // округлення слайдерів (1.7 → 1.7000000000000002).
+    for i in 1..=6 {
+        let steps = h.state().shell.tab().unwrap().history.position();
+        h.get_by_label_contains("Random").click();
+        h.run_steps(3);
+        let tab = h.state().shell.tab().unwrap();
+        assert_eq!(
+            tab.history.position(),
+            steps + 1,
+            "click {i}: {:?}",
+            tab.history.labels()
+        );
+    }
+    // «Випадковий стиль» у пресетах — примірка; повторний клік — інша.
+    show_panel(&mut h, gc_app::ui::Panel::Presets);
+    h.run_steps(2);
+    h.get_by_label_contains("Random style").click();
+    h.run_steps(2);
+    let first = h.state().shell.try_on.as_ref().map(|t| t.key.clone());
+    assert!(first.as_deref().is_some_and(|k| k.starts_with("random/")));
+    std::thread::sleep(Duration::from_millis(2));
+    h.get_by_label_contains("Random style").click();
+    h.run_steps(2);
+    let second = h.state().shell.try_on.as_ref().map(|t| t.key.clone());
+    assert_ne!(first, second);
+    settle(&mut h);
+    snap(&mut h, "19-random-style");
+}
