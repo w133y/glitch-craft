@@ -70,7 +70,7 @@ pub fn default_dock() -> DockState<Panel> {
     let s = d.main_surface_mut();
     let [_, right] = s.split_right(
         NodeIndex::root(),
-        0.76,
+        0.72,
         vec![Panel::Effects, Panel::Presets, Panel::History],
     );
     let [_, rest] = s.split_below(right, 0.42, vec![Panel::Properties, Panel::PostFx]);
