@@ -393,7 +393,7 @@ fn video_export_window_and_file() {
         v.set_out(24);
     });
     h.key_press_modifiers(
-        egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+        egui::Modifiers::COMMAND | egui::Modifiers::ALT,
         egui::Key::E,
     );
     settle(&mut h);
@@ -680,4 +680,139 @@ fn workspace_layout_toggle_and_persist() {
     );
     settle(&mut h);
     snap(&mut h, "14-custom-layout");
+}
+
+#[test]
+fn layers_panel_select_drag_menu_rename() {
+    use egui::{Event, Key, Modifiers, PointerButton};
+    use egui_kittest::kittest::Queryable;
+    use gc_app::ui::Panel;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    let mut t = sample_tab();
+    // Унікальні назви: «Atkinson» є ще й у галереї ефектів.
+    for (l, n) in t
+        .doc
+        .layers
+        .iter_mut()
+        .zip(["Layer A", "Layer B", "Layer C"])
+    {
+        l.name = n.into();
+    }
+    let [a, b, c] = [0, 1, 2].map(|i| t.doc.layers[i].id);
+    h.state_mut().shell.add_tab(t);
+    // Більше місця для шарів: без «Властивостей» і «Постобробки».
+    for p in [Panel::Properties, Panel::PostFx] {
+        gc_app::ui::close_panel(&mut h.state_mut().dock, p);
+    }
+    settle(&mut h);
+    show_panel(&mut h, Panel::Layers);
+    h.run_steps(2);
+    let tab = |h: &Harness<'static, GlitchApp>| h.state().shell.tab().unwrap().doc.clone();
+    let targets = |h: &Harness<'static, GlitchApp>| h.state().shell.tab().unwrap().targets();
+    let kids = |d: &gc_core::Document, g| {
+        d.find(g)
+            .unwrap()
+            .children()
+            .unwrap()
+            .iter()
+            .map(|l| l.id)
+            .collect::<Vec<_>>()
+    };
+
+    // Клік, Ctrl+клік — два вибрані; Ctrl+G групує їх на місці верхнього.
+    h.get_by_label("Layer A").click();
+    h.run_steps(1);
+    h.get_by_label("Layer C")
+        .click_modifiers(Modifiers::COMMAND);
+    h.run_steps(1);
+    assert_eq!(targets(&h), [a, c]);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::G);
+    h.run_steps(2);
+    let d = tab(&h);
+    let g = d.layers[1].id;
+    assert_eq!((d.layers[0].id, kids(&d, g)), (b, vec![a, c]));
+
+    // Перетягування мишею B на середину рядка групи — всередину, нагору.
+    let from = h.get_by_label("Layer B").rect().center();
+    let to = h.get_by_label("Group").rect().center();
+    h.event(Event::PointerMoved(from));
+    h.event(Event::PointerButton {
+        pos: from,
+        button: PointerButton::Primary,
+        pressed: true,
+        modifiers: Modifiers::NONE,
+    });
+    h.run_steps(1);
+    for k in 1..=6 {
+        h.event(Event::PointerMoved(from.lerp(to, k as f32 / 6.0)));
+        h.run_steps(1);
+    }
+    h.event(Event::PointerButton {
+        pos: to,
+        button: PointerButton::Primary,
+        pressed: false,
+        modifiers: Modifiers::NONE,
+    });
+    h.run_steps(2);
+    let d = tab(&h);
+    assert_eq!(d.layers.len(), 1);
+    assert_eq!(kids(&d, g), [a, c, b]);
+
+    // F2 — перейменування на місці; Enter зберігає.
+    h.get_by_label("Layer B").click();
+    h.run_steps(1);
+    h.key_press(Key::F2);
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.event(Event::Text("Glitch".into()));
+    h.run_steps(1);
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+    assert_eq!(tab(&h).find(b).unwrap().name, "Glitch");
+
+    // Замок: Ctrl+/; видалення заблокованого — пояснення в рядку стану.
+    h.get_by_label("Layer C").click();
+    h.run_steps(1);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Slash);
+    h.run_steps(1);
+    assert!(tab(&h).find(c).unwrap().locked);
+    h.key_press(Key::Delete);
+    h.run_steps(2);
+    assert!(tab(&h).find(c).is_some());
+    let msg = h.state().shell.message.as_ref().map(|m| m.text.clone());
+    assert!(msg.is_some_and(|m| m.contains("locked")));
+    settle(&mut h);
+    snap(&mut h, "15-layers-panel");
+
+    // Контекстне меню групи → «Ungroup».
+    h.get_by_label("Group").click_secondary();
+    h.run_steps(2);
+    h.get_by_label_contains("Ungroup").click();
+    h.run_steps(2);
+    assert_eq!(
+        tab(&h).layers.iter().map(|l| l.id).collect::<Vec<_>>(),
+        [a, c, b]
+    );
+    // Ctrl+E — об'єднати з нижнім (нижній заблокований — ні); після розблокування — так.
+    h.get_by_label("Glitch").click();
+    h.run_steps(1);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::E);
+    h.run_steps(1);
+    assert_eq!(tab(&h).layers.len(), 3);
+    h.get_by_label("Layer C").click();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Slash);
+    h.get_by_label("Glitch").click();
+    h.run_steps(1);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::E);
+    h.run_steps(2);
+    let d = tab(&h);
+    assert_eq!(d.layers.len(), 2);
+    assert!(matches!(d.layers[1].kind, gc_core::LayerKind::Image(_)));
+    // Ctrl+Shift+E — звести все.
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::E);
+    h.run_steps(2);
+    assert_eq!(tab(&h).layers.len(), 1);
+    // Експорт відео тепер Ctrl+Alt+E, і для фото він нічого не відкриває.
+    assert!(!h.state().shell.export.open);
 }

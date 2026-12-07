@@ -50,7 +50,8 @@ fn scale_mask(m: &Mask, s: f64) -> Mask {
     }
 }
 
-fn scale_layers(layers: &mut [Layer], s: f64) {
+/// Зменшити маски й Image-шари (разом із позиціями) у `s` разів.
+pub fn scale_layers(layers: &mut [Layer], s: f64) {
     for l in layers {
         if let Some(m) = &mut l.mask {
             *m = scale_mask(m, s);
