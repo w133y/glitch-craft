@@ -1,0 +1,189 @@
+//! Потребують ffmpeg/ffprobe (GC_FFMPEG, тека програми або PATH); без них тести пропускаються.
+use gc_core::{EffectInstance, Layer, LayerKind};
+use gc_video::encode::Format;
+use gc_video::export::ExportJob;
+use gc_video::ffmpeg::quiet;
+use gc_video::*;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+
+fn tools() -> Option<Tools> {
+    let t = Tools::locate();
+    if t.is_none() {
+        eprintln!("ffmpeg not found — skipping");
+    }
+    t
+}
+
+fn tmp(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join("gc-video-tests");
+    std::fs::create_dir_all(&d).unwrap();
+    d.join(name)
+}
+
+/// 160×120, 10 fps, 3 с (30 кадрів) зі звуком 440 Гц.
+fn sample(t: &Tools, name: &str, audio: bool) -> PathBuf {
+    let out = tmp(name);
+    let mut c = quiet(&t.ffmpeg);
+    c.args(["-y", "-v", "error", "-f", "lavfi"])
+        .args(["-i", "testsrc=size=160x120:rate=10:duration=3"]);
+    if audio {
+        c.args(["-f", "lavfi", "-i", "sine=frequency=440:duration=3"]);
+    }
+    let codec = if t.has_encoder("libx264") {
+        "libx264"
+    } else {
+        "mpeg4"
+    };
+    c.args(["-c:v", codec, "-pix_fmt", "yuv420p"]);
+    if audio {
+        c.args(["-c:a", "aac", "-shortest"]);
+    }
+    let st = c.arg(&out).status().unwrap();
+    assert!(st.success());
+    out
+}
+
+#[test]
+fn probe_reports_size_rate_frames_and_audio() {
+    let Some(t) = tools() else { return };
+    let p = sample(&t, "probe.mp4", true);
+    let i = probe(&t, &p).unwrap();
+    assert_eq!((i.width, i.height), (160, 120));
+    assert!((i.fps() - 10.0).abs() < 1e-6, "{i:?}");
+    assert_eq!(i.frames, 30);
+    assert!(i.has_audio);
+    assert!((i.duration - 3.0).abs() < 0.1);
+    assert!(probe(&t, Path::new("no-such-file.mp4")).is_err());
+}
+
+#[test]
+fn reader_seeks_to_exact_frame() {
+    let Some(t) = tools() else { return };
+    let p = sample(&t, "seek.mp4", false);
+    let i = probe(&t, &p).unwrap();
+    // Послідовне читання від 0 — еталон.
+    let mut r = FrameReader::open(&t, &p, &i, 0).unwrap();
+    let all: Vec<_> = std::iter::from_fn(|| r.next_frame()).collect();
+    assert_eq!(all.len(), 30);
+    assert_ne!(all[0], all[1], "testsrc changes every frame");
+    for k in [1u64, 7, 15, 29] {
+        let f = reader::read_frame(&t, &p, &i, k).unwrap();
+        assert_eq!(f, all[k as usize], "frame {k}");
+    }
+    assert!(reader::read_frame(&t, &p, &i, 40).is_none());
+}
+
+fn dither() -> Vec<Layer> {
+    let fx = EffectInstance::new("bayer-matrix");
+    vec![Layer::new(1, "fx", LayerKind::Effect(Box::new(fx)))]
+}
+
+fn run(t: &Tools, src: &Path, opts: &ExportOptions, range: (u64, u64), out: &str) -> PathBuf {
+    let info = probe(t, src).unwrap();
+    let out = tmp(out);
+    let progress = Progress::default();
+    let layers = dither();
+    let job = ExportJob {
+        source: src,
+        info: &info,
+        range,
+        layers: &layers,
+        opts,
+        out: &out,
+    };
+    export_video(t, &job, None, &progress, &AtomicBool::new(false)).unwrap();
+    let n = range.1 - range.0;
+    assert_eq!(progress.done.load(std::sync::atomic::Ordering::Relaxed), n);
+    out
+}
+
+#[test]
+fn export_mp4_trims_and_keeps_audio() {
+    let Some(t) = tools() else { return };
+    let src = sample(&t, "src.mp4", true);
+    let out = run(&t, &src, &ExportOptions::default(), (5, 25), "out.mp4");
+    let i = probe(&t, &out).unwrap();
+    assert_eq!((i.width, i.height), (160, 120));
+    assert_eq!(i.frames, 20);
+    assert!(i.has_audio);
+    assert!((i.duration - 2.0).abs() < 0.15, "{i:?}");
+}
+
+#[test]
+fn export_webm_double_speed_and_half_scale() {
+    let Some(t) = tools() else { return };
+    if !t.has_encoder("libvpx-vp9") {
+        return;
+    }
+    let src = sample(&t, "src2.mp4", true);
+    let opts = ExportOptions {
+        format: Format::WebM,
+        scale: 0.5,
+        speed: 2.0,
+        ..Default::default()
+    };
+    let out = run(&t, &src, &opts, (0, 30), "out.webm");
+    let i = probe(&t, &out).unwrap();
+    assert_eq!((i.width, i.height), (80, 60));
+    assert!((i.fps() - 20.0).abs() < 0.01, "{i:?}");
+    assert!((i.duration - 1.5).abs() < 0.15, "{i:?}");
+    assert!(i.has_audio);
+}
+
+#[test]
+fn export_gif_without_audio_and_odd_size() {
+    let Some(t) = tools() else { return };
+    let src = sample(&t, "src3.mp4", false);
+    let opts = ExportOptions {
+        format: Format::Gif,
+        scale: 0.33,
+        gif_fps: 5.0,
+        ..Default::default()
+    };
+    let out = run(&t, &src, &opts, (0, 10), "out.gif");
+    let i = probe(&t, &out).unwrap();
+    assert_eq!((i.width, i.height), (52, 39));
+    assert!(!i.has_audio);
+    assert!((4..=6).contains(&i.frames), "{i:?}");
+}
+
+#[test]
+fn odd_mp4_is_padded_to_even() {
+    let Some(t) = tools() else { return };
+    let src = sample(&t, "src4.mp4", false);
+    let opts = ExportOptions {
+        scale: 0.33,
+        ..Default::default()
+    };
+    let out = run(&t, &src, &opts, (0, 3), "odd.mp4");
+    let i = probe(&t, &out).unwrap();
+    assert_eq!((i.width, i.height), (52, 40));
+}
+
+#[test]
+fn cancel_removes_partial_file() {
+    let Some(t) = tools() else { return };
+    let src = sample(&t, "src5.mp4", false);
+    let info = probe(&t, &src).unwrap();
+    let out = tmp("cancel.mp4");
+    let layers = dither();
+    let job = ExportJob {
+        source: &src,
+        info: &info,
+        range: (0, 30),
+        layers: &layers,
+        opts: &ExportOptions::default(),
+        out: &out,
+    };
+    let r = export_video(&t, &job, None, &Progress::default(), &AtomicBool::new(true));
+    assert!(r.is_err());
+    assert!(!out.exists());
+}
+
+#[test]
+fn video_extensions() {
+    assert!(is_video_path(Path::new("a/b.MP4")));
+    assert!(is_video_path(Path::new("x.gif")));
+    assert!(!is_video_path(Path::new("x.png")));
+}

@@ -1,0 +1,192 @@
+//! Пошук `ffmpeg` / `ffprobe` і опис відеофайлу.
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::OnceLock;
+
+#[derive(Debug)]
+pub struct Tools {
+    pub ffmpeg: PathBuf,
+    pub ffprobe: PathBuf,
+    encoders: OnceLock<HashSet<String>>,
+}
+
+fn exe_name(base: &str) -> String {
+    if cfg!(windows) {
+        format!("{base}.exe")
+    } else {
+        base.to_string()
+    }
+}
+
+/// Команда без вікна консолі (GUI-застосунок інакше блимав би чорними вікнами).
+pub fn quiet(program: &Path) -> Command {
+    #[allow(unused_mut)]
+    let mut c = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        c.creation_flags(CREATE_NO_WINDOW);
+    }
+    c.stdin(Stdio::null());
+    c
+}
+
+impl Tools {
+    fn in_dir(dir: &Path) -> Option<Self> {
+        let ffmpeg = dir.join(exe_name("ffmpeg"));
+        let ffprobe = dir.join(exe_name("ffprobe"));
+        (ffmpeg.is_file() && ffprobe.is_file()).then(|| Self {
+            ffmpeg,
+            ffprobe,
+            encoders: OnceLock::new(),
+        })
+    }
+
+    /// Порядок: `GC_FFMPEG` (тека або шлях до ffmpeg), тека програми (і `ffmpeg/bin` у ній), PATH.
+    pub fn locate() -> Option<Self> {
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        if let Some(v) = std::env::var_os("GC_FFMPEG") {
+            let p = PathBuf::from(v);
+            dirs.push(if p.is_file() {
+                p.parent().map(Path::to_path_buf).unwrap_or_default()
+            } else {
+                p
+            });
+        }
+        if let Some(d) = std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent().map(Path::to_path_buf))
+        {
+            dirs.push(d.join("ffmpeg").join("bin"));
+            dirs.push(d.join("ffmpeg"));
+            dirs.push(d);
+        }
+        if let Some(path) = std::env::var_os("PATH") {
+            dirs.extend(std::env::split_paths(&path));
+        }
+        dirs.iter().find_map(|d| Self::in_dir(d))
+    }
+
+    /// Назви доступних кодерів (`ffmpeg -encoders`), кешуються.
+    pub fn encoders(&self) -> &HashSet<String> {
+        self.encoders.get_or_init(|| {
+            let out = quiet(&self.ffmpeg)
+                .args(["-hide_banner", "-encoders"])
+                .output();
+            let Ok(out) = out else {
+                return HashSet::new();
+            };
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .filter_map(|l| {
+                    let mut it = l.split_whitespace();
+                    let flags = it.next()?;
+                    let name = it.next()?;
+                    (flags.len() == 6 && !flags.contains('=')).then(|| name.to_string())
+                })
+                .collect()
+        })
+    }
+
+    pub fn has_encoder(&self, name: &str) -> bool {
+        self.encoders().contains(name)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct VideoInfo {
+    /// Розмір кадру після автоповороту.
+    pub width: u32,
+    pub height: u32,
+    pub fps_num: u32,
+    pub fps_den: u32,
+    /// Кількість кадрів (з контейнера або тривалість × fps).
+    pub frames: u64,
+    pub duration: f64,
+    pub has_audio: bool,
+}
+
+impl VideoInfo {
+    pub fn fps(&self) -> f64 {
+        self.fps_num as f64 / self.fps_den.max(1) as f64
+    }
+
+    pub fn frame_time(&self, frame: u64) -> f64 {
+        frame as f64 / self.fps()
+    }
+}
+
+fn rational(s: &str) -> Option<(u32, u32)> {
+    let (a, b) = s.split_once('/').unwrap_or((s, "1"));
+    let (a, b) = (a.trim().parse::<u32>().ok()?, b.trim().parse::<u32>().ok()?);
+    (a > 0 && b > 0).then_some((a, b))
+}
+
+fn num(v: &serde_json::Value) -> Option<f64> {
+    match v {
+        serde_json::Value::String(s) => s.parse().ok(),
+        serde_json::Value::Number(n) => n.as_f64(),
+        _ => None,
+    }
+}
+
+pub fn probe(tools: &Tools, path: &Path) -> Result<VideoInfo, String> {
+    let out = quiet(&tools.ffprobe)
+        .args([
+            "-v",
+            "error",
+            "-print_format",
+            "json",
+            "-show_streams",
+            "-show_format",
+        ])
+        .arg(path)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    let j: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
+    let streams = j["streams"].as_array().cloned().unwrap_or_default();
+    let v = streams
+        .iter()
+        .find(|s| s["codec_type"] == "video" && s["disposition"]["attached_pic"] != 1)
+        .ok_or("no video stream")?;
+    let (mut width, mut height) = (
+        v["width"].as_u64().ok_or("no width")? as u32,
+        v["height"].as_u64().ok_or("no height")? as u32,
+    );
+    // FFmpeg автоматично повертає кадри — розмір теж.
+    let rotation = v["side_data_list"]
+        .as_array()
+        .and_then(|l| l.iter().find_map(|d| num(&d["rotation"])))
+        .or_else(|| num(&v["tags"]["rotate"]))
+        .unwrap_or(0.0);
+    if (rotation.abs() as i64) % 180 == 90 {
+        std::mem::swap(&mut width, &mut height);
+    }
+    let (fps_num, fps_den) = v["avg_frame_rate"]
+        .as_str()
+        .and_then(rational)
+        .or_else(|| v["r_frame_rate"].as_str().and_then(rational))
+        .unwrap_or((25, 1));
+    let duration = num(&v["duration"])
+        .or_else(|| num(&j["format"]["duration"]))
+        .unwrap_or(0.0);
+    let fps = fps_num as f64 / fps_den as f64;
+    let frames = num(&v["nb_frames"])
+        .filter(|&n| n > 0.0)
+        .map(|n| n as u64)
+        .unwrap_or_else(|| (duration * fps).round().max(1.0) as u64);
+    Ok(VideoInfo {
+        width,
+        height,
+        fps_num,
+        fps_den,
+        frames,
+        duration,
+        has_audio: streams.iter().any(|s| s["codec_type"] == "audio"),
+    })
+}
