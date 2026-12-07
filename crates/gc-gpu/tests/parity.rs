@@ -1,6 +1,5 @@
 //! GPU ≡ CPU: кожна операція прискорювача порівнюється з CPU-еталоном.
 #[path = "../../gc-algos/tests/common/mod.rs"]
-#[allow(dead_code)]
 mod common;
 
 use gc_algos::{EffectSettings, all, run, run_with};
