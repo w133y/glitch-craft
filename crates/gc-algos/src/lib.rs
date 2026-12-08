@@ -4,6 +4,7 @@ pub mod basic;
 pub mod blend;
 pub mod diffusion;
 pub mod effect;
+pub mod falloff;
 pub mod glitch;
 pub mod halftone;
 pub mod line;

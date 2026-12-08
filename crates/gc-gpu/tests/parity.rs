@@ -290,7 +290,7 @@ fn demo_doc() -> gc_core::Document {
     wave.post.chromatic.max_displace = 5.0;
     wave.post.chromatic.red = 100.0;
     let wl = Layer::new(3, "vortex", LayerKind::Effect(Box::new(wave)));
-    let adj = Layer::new(
+    let mut adj = Layer::new(
         4,
         "adj",
         LayerKind::Adjustment(Adjustments {
@@ -299,6 +299,23 @@ fn demo_doc() -> gc_core::Document {
             ..Default::default()
         }),
     );
+    // Розподіл із кольором за відстанню й намальована маска разом.
+    let mut fo = gc_core::Falloff {
+        radius: 0.4,
+        aspect: 1.6,
+        angle: 20.0,
+        ..Default::default()
+    };
+    fo.color.enabled = true;
+    adj.falloff = Some(fo);
+    ord.falloff = Some(gc_core::Falloff {
+        shape: gc_core::Shape::Linear,
+        mirror: true,
+        angle: 90.0,
+        radius: 0.3,
+        invert: true,
+        ..Default::default()
+    });
     let mut grp = Layer::new(
         5,
         "grp",

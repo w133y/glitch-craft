@@ -40,6 +40,9 @@ fn sanitize_in(layers: &mut Vec<Layer>, warnings: &mut Vec<String>) {
             LayerKind::Group { children } => sanitize_in(children, warnings),
             LayerKind::Image(_) => {}
         }
+        if let Some(f) = &mut l.falloff {
+            f.clamp();
+        }
         true
     });
 }
