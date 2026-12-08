@@ -225,6 +225,7 @@ pub(super) fn tool_key(t: Tool) -> &'static str {
         Tool::Lasso => "tool-lasso",
         Tool::Brush => "tool-brush",
         Tool::Eraser => "tool-eraser",
+        Tool::Text => "tool-text",
     }
 }
 
@@ -393,9 +394,65 @@ fn small_slider(
     ui.add(egui::Slider::new(v, range).suffix(suffix).max_decimals(0));
 }
 
+/// «Текст»: шрифт, розмір, колір, Ж / К, вирівнювання вибраного текстового шару
+/// (без нього — підказка). Зміни — один крок історії на серію (`begin_edit`).
+fn text_options(ui: &mut egui::Ui, s: &mut Shell) {
+    use super::text;
+    let sel = s.tab().and_then(|t| {
+        let l = t.doc.find(t.selected?)?;
+        match &l.kind {
+            gc_core::LayerKind::Text(tx) => Some((l.id, (**tx).clone(), t.is_locked(l.id))),
+            _ => None,
+        }
+    });
+    let Some((id, before, locked)) = sel else {
+        ui.label(
+            RichText::new(s.tr("text-tool-hint"))
+                .small()
+                .color(theme::TEXT_DIM),
+        );
+        ui.separator();
+        return;
+    };
+    let mut tx = before.clone();
+    ui.add_enabled_ui(!locked, |ui| {
+        ui.scope(|ui| {
+            ui.set_max_width(170.0);
+            text::font_picker(ui, &s.i18n, "ctx-font", &mut tx.font.family);
+        });
+        ui.add(
+            egui::DragValue::new(&mut tx.size)
+                .range(4.0..=4000.0)
+                .speed(0.5)
+                .max_decimals(0)
+                .suffix(" px"),
+        )
+        .on_hover_text(s.tr("text-size"));
+        if let gc_core::Fill::Solid { color } = &mut tx.fill {
+            let mut a = [color.0, color.1, color.2];
+            if ui.color_edit_button_srgb(&mut a).changed() {
+                *color = gc_palette::Rgb(a[0], a[1], a[2]);
+            }
+        }
+        text::style_toggles(ui, &s.i18n, &mut tx.font.bold, &mut tx.font.italic);
+        ui.separator();
+        text::align_buttons(ui, &s.i18n, &mut tx.align);
+    });
+    ui.separator();
+    if !locked && tx != before {
+        s.with_tab(|t| {
+            t.begin_edit(id);
+            if let Some(gc_core::LayerKind::Text(v)) = t.doc.find_mut(id).map(|l| &mut l.kind) {
+                **v = tx;
+            }
+        });
+    }
+}
+
 /// Параметри поточного інструмента в options bar.
 fn tool_options(ui: &mut egui::Ui, s: &mut Shell) {
     match s.tool {
+        Tool::Text => text_options(ui, s),
         Tool::RectSelect | Tool::EllipseSelect | Tool::Lasso => {
             let mut f = s.feather;
             small_slider(ui, s.tr("opt-feather"), &mut f, 0.0..=200.0, " px");
@@ -458,7 +515,12 @@ pub fn toolbar(ui: &mut egui::Ui, s: &mut Shell) {
         ui.spacing_mut().item_spacing.y = 4.0;
         let size = egui::vec2(30.0, 30.0);
         let groups: [&[(Tool, &str)]; 3] = [
-            &[(Tool::Move, "✚"), (Tool::Hand, "✋"), (Tool::Zoom, "🔍")],
+            &[
+                (Tool::Move, "✚"),
+                (Tool::Text, "Ｔ"),
+                (Tool::Hand, "✋"),
+                (Tool::Zoom, "🔍"),
+            ],
             &[
                 (Tool::RectSelect, "☐"),
                 (Tool::EllipseSelect, "⭕"),

@@ -13,6 +13,7 @@ pub mod library;
 mod palettes;
 mod postfx;
 pub mod text;
+pub mod text_tool;
 mod timeline;
 mod tools;
 pub mod widgets;

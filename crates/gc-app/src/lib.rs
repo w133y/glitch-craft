@@ -57,6 +57,7 @@ pub enum Tool {
     Lasso,
     Brush,
     Eraser,
+    Text,
 }
 
 /// Що показано на полотні для вкладки.
@@ -170,6 +171,10 @@ pub struct Shell {
     pub move_drag: Option<(LayerId, [i32; 2], [f32; 2])>,
     /// Перетягування ручки розподілу на полотні.
     pub falloff_drag: Option<ui::falloff::HandleDrag>,
+    /// Ручки рамки тексту, що тягнуть.
+    pub text_drag: Option<ui::text_tool::TextDrag>,
+    /// Сеанс редагування тексту на полотні (інструмент «Т»).
+    pub text_session: Option<ui::text_tool::TextSession>,
     mask_tex: Option<((u64, LayerId, u64), TextureHandle)>,
     /// Останні готові мініатюри шарів (uid вкладки, шар).
     layer_thumbs: HashMap<(u64, LayerId), TextureHandle>,
@@ -233,6 +238,8 @@ impl Shell {
             sel_drag: None,
             move_drag: None,
             falloff_drag: None,
+            text_drag: None,
+            text_session: None,
             mask_tex: None,
             layer_thumbs: HashMap::new(),
             layer_src: None,
@@ -1194,6 +1201,7 @@ impl Shell {
                         (Key::L, Tool::Lasso),
                         (Key::B, Tool::Brush),
                         (Key::E, Tool::Eraser),
+                        (Key::T, Tool::Text),
                     ] {
                         if i.key_pressed(k) {
                             tool = Some(t);

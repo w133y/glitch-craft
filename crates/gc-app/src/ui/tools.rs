@@ -87,11 +87,14 @@ pub fn canvas(ui: &mut egui::Ui, s: &mut Shell, resp: &egui::Response, pan_mode:
                 }
             }
             Tool::Move => {
-                // Ручки розподілу мають перевагу над переміщенням зображення.
-                if !super::falloff::canvas_handles(ui, s, resp, r, zoom) {
+                // Ручки розподілу й рамки тексту мають перевагу над переміщенням шару.
+                if !super::falloff::canvas_handles(ui, s, resp, r, zoom)
+                    && !super::text_tool::frame_handles(ui, s, resp, r, zoom, false)
+                {
                     move_image(ui, s, resp, r, zoom, pointer);
                 }
             }
+            Tool::Text => super::text_tool::tool(ui, s, resp, r, zoom),
             Tool::Brush | Tool::Eraser => {
                 let on_canvas = resp.is_pointer_button_down_on() && primary_down;
                 if on_canvas && let Some(p) = pointer {
@@ -116,6 +119,7 @@ pub fn canvas(ui: &mut egui::Ui, s: &mut Shell, resp: &egui::Response, pan_mode:
     if !primary_down {
         s.with_tab(|t| t.end_stroke());
     }
+    super::text_tool::session_ui(ui, s, r, zoom);
     overlays(ui, s, canvas, r, zoom, pointer, pan_mode);
 }
 

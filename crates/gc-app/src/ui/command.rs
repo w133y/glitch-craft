@@ -172,6 +172,7 @@ fn entries(s: &Shell) -> Vec<Entry> {
     add(s.tr("help-shortcuts"), "F1", Cmd::Shortcuts, true);
     add(s.tr("menu-palettes"), "", Cmd::Palettes, true);
     for t in [
+        Tool::Text,
         Tool::Move,
         Tool::Hand,
         Tool::Zoom,
