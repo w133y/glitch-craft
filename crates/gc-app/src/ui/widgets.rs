@@ -119,6 +119,7 @@ fn slider_width(ui: &mut egui::Ui) {
     ui.spacing_mut().slider_width = (ui.available_width() - 64.0).max(60.0);
 }
 
+/// Повзунок без типового значення (скидання недоступне).
 pub fn slider(
     ui: &mut egui::Ui,
     label: &str,
@@ -126,17 +127,28 @@ pub fn slider(
     range: std::ops::RangeInclusive<f32>,
     step: f64,
 ) {
-    ui.label(label);
-    slider_width(ui);
-    // Пишемо назад лише справжню зміну: Slider зі step_by перераховує значення як
-    // min + n·step і без взаємодії (1.7 → 1.7000000000000002) та ще й звітує changed(),
-    // а це зайвий крок історії.
-    let mut x = *v;
-    ui.add(egui::Slider::new(&mut x, range).step_by(step));
-    if (x - *v).abs() > 1e-6 * v.abs().max(1.0) {
-        *v = x;
+    let mut x = *v as f64;
+    let r = *range.start() as f64..=*range.end() as f64;
+    if slider_core(ui, label, &mut x, r, step, "", None) {
+        *v = x as f32;
     }
-    ui.end_row();
+}
+
+/// Повзунок із типовим значенням: подвійний клік по ньому або підпису — скинути,
+/// перетягування підпису — змінити (Shift — точно).
+pub fn slider_d(
+    ui: &mut egui::Ui,
+    label: &str,
+    v: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    step: f64,
+    default: f32,
+) {
+    let mut x = *v as f64;
+    let r = *range.start() as f64..=*range.end() as f64;
+    if slider_core(ui, label, &mut x, r, step, "", Some(default as f64)) {
+        *v = x as f32;
+    }
 }
 
 pub fn slider_f64(
@@ -147,19 +159,135 @@ pub fn slider_f64(
     step: f64,
     suffix: &str,
 ) {
-    ui.label(label);
-    slider_width(ui);
-    // Див. `slider`: лише зміна користувача, без шуму округлення.
+    slider_core(ui, label, v, range, step, suffix, None);
+}
+
+pub fn slider_f64_d(
+    ui: &mut egui::Ui,
+    label: &str,
+    v: &mut f64,
+    range: std::ops::RangeInclusive<f64>,
+    step: f64,
+    suffix: &str,
+    default: f64,
+) {
+    slider_core(ui, label, v, range, step, suffix, Some(default));
+}
+
+/// Рядок сітки «підпис — повзунок». Повертає, чи змінилося значення.
+fn slider_core(
+    ui: &mut egui::Ui,
+    label: &str,
+    v: &mut f64,
+    range: std::ops::RangeInclusive<f64>,
+    step: f64,
+    suffix: &str,
+    default: Option<f64>,
+) -> bool {
+    let (lo, hi) = (*range.start(), *range.end());
+    let snap = |x: f64| {
+        let x = x.clamp(lo, hi);
+        if step > 0.0 {
+            (lo + ((x - lo) / step).round() * step).clamp(lo, hi)
+        } else {
+            x
+        }
+    };
     let mut x = *v;
+    let lab = ui.add(egui::Label::new(label).sense(if default.is_some() {
+        egui::Sense::click_and_drag()
+    } else {
+        egui::Sense::hover()
+    }));
+    if let Some(d) = default {
+        let lab = lab
+            .on_hover_cursor(egui::CursorIcon::ResizeHorizontal)
+            .on_hover_text(ui.ctx().data(|m| {
+                m.get_temp::<String>(egui::Id::unique(SLIDER_TIP))
+                    .unwrap_or_default()
+            }));
+        if lab.dragged() {
+            let fine = ui.input(|i| i.modifiers.shift);
+            let k = (hi - lo) / if fine { 2000.0 } else { 200.0 };
+            // Накопичуємо дробову частину, щоб повільний рух теж змінював значення.
+            let id = lab.id.with("scrub");
+            let acc: f64 = ui.data(|m| m.get_temp(id)).unwrap_or(x);
+            let next = (acc + lab.drag_delta().x as f64 * k).clamp(lo, hi);
+            ui.data_mut(|m| m.insert_temp(id, next));
+            x = snap(next);
+        } else if lab.drag_stopped() {
+            ui.data_mut(|m| m.remove::<f64>(lab.id.with("scrub")));
+        }
+        if lab.double_clicked() {
+            x = d;
+        }
+    }
+    slider_width(ui);
     let mut s = egui::Slider::new(&mut x, range).suffix(suffix);
     if step > 0.0 {
         s = s.step_by(step);
     }
-    ui.add(s);
-    if (x - *v).abs() > 1e-9 * v.abs().max(1.0) {
-        *v = x;
+    let resp = ui.add(s);
+    if let Some(d) = default
+        && resp.double_clicked()
+    {
+        x = d;
     }
     ui.end_row();
+    // Пишемо назад лише справжню зміну: Slider зі step_by перераховує значення як
+    // min + n·step і без взаємодії (1.7 → 1.7000000000000002) та ще й звітує changed(),
+    // а це зайвий крок історії.
+    if (x - *v).abs() > 1e-6 * v.abs().max(1.0) {
+        *v = x;
+        true
+    } else {
+        false
+    }
+}
+
+/// Ключ тимчасових даних egui з перекладеною підказкою для підписів повзунків
+/// («Перетягніть — змінити, подвійний клік — скинути»); ставить `ui::show` щокадру.
+pub const SLIDER_TIP: &str = "slider-tip";
+
+/// Значок ℹ з поясненням при наведенні (замість дрібного тексту під полем).
+pub fn info(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    ui.add(
+        egui::Label::new(egui::RichText::new("ℹ").color(crate::theme::TEXT_DIM))
+            .sense(egui::Sense::hover()),
+    )
+    .on_hover_text(text)
+}
+
+/// Розділ Інспектора: заголовок (з ℹ і «⟲ скинути», якщо задано), стан розгортання
+/// пам'ятається за `id`. Повертає `true`, якщо натиснули «⟲».
+pub fn section(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    title: &str,
+    default_open: bool,
+    tip: Option<&str>,
+    reset_tip: Option<&str>,
+    body: impl FnOnce(&mut egui::Ui),
+) -> bool {
+    let id = ui.make_persistent_id(id);
+    let mut reset = false;
+    egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, default_open)
+        .show_header(ui, |ui| {
+            ui.label(egui::RichText::new(title).strong());
+            if let Some(t) = tip {
+                info(ui, t);
+            }
+            if let Some(rt) = reset_tip {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    reset = ui
+                        .add(egui::Button::new("⟲").frame(false))
+                        .on_hover_text(rt)
+                        .clicked();
+                });
+            }
+        })
+        .body(body);
+    reset
 }
 
 pub fn check(ui: &mut egui::Ui, label: &str, v: &mut bool) {
@@ -187,54 +315,102 @@ pub fn adjustments(ui: &mut egui::Ui, id: &str, t: &I18n, a: &mut Adjustments) {
 
 /// Повзунки корекції без перемикача «Увімкнено».
 pub fn adjustment_values(ui: &mut egui::Ui, id: &str, t: &I18n, a: &mut Adjustments) {
+    let d = Adjustments::default();
     {
         grid(ui, (id, "values"), |ui| {
-            slider(
+            slider_d(
                 ui,
                 &t.tr("adj-brightness"),
                 &mut a.brightness,
                 0.0..=200.0,
                 1.0,
+                d.brightness,
             );
-            slider(ui, &t.tr("adj-contrast"), &mut a.contrast, 0.0..=200.0, 1.0);
-            slider(
+            slider_d(
+                ui,
+                &t.tr("adj-contrast"),
+                &mut a.contrast,
+                0.0..=200.0,
+                1.0,
+                d.contrast,
+            );
+            slider_d(
                 ui,
                 &t.tr("adj-saturation"),
                 &mut a.saturation,
                 0.0..=200.0,
                 1.0,
+                d.saturation,
             );
-            slider(ui, &t.tr("adj-hue"), &mut a.hue, 0.0..=360.0, 1.0);
-            slider(ui, &t.tr("adj-gamma"), &mut a.gamma, 10.0..=300.0, 1.0);
-            slider(ui, &t.tr("adj-shadows"), &mut a.shadows, 0.0..=100.0, 1.0);
-            slider(ui, &t.tr("adj-midtones"), &mut a.midtones, 0.0..=100.0, 1.0);
-            slider(
+            slider_d(ui, &t.tr("adj-hue"), &mut a.hue, 0.0..=360.0, 1.0, d.hue);
+            slider_d(
+                ui,
+                &t.tr("adj-gamma"),
+                &mut a.gamma,
+                10.0..=300.0,
+                1.0,
+                d.gamma,
+            );
+            slider_d(
+                ui,
+                &t.tr("adj-shadows"),
+                &mut a.shadows,
+                0.0..=100.0,
+                1.0,
+                d.shadows,
+            );
+            slider_d(
+                ui,
+                &t.tr("adj-midtones"),
+                &mut a.midtones,
+                0.0..=100.0,
+                1.0,
+                d.midtones,
+            );
+            slider_d(
                 ui,
                 &t.tr("adj-highlights"),
                 &mut a.highlights,
                 0.0..=100.0,
                 1.0,
+                d.highlights,
             );
-            slider(ui, &t.tr("adj-blur"), &mut a.blur, 0.0..=200.0, 1.0);
-            slider(ui, &t.tr("adj-sharpen"), &mut a.sharpen, 0.0..=100.0, 1.0);
-            slider(ui, &t.tr("adj-denoise"), &mut a.denoise, 0.0..=100.0, 1.0);
+            slider_d(ui, &t.tr("adj-blur"), &mut a.blur, 0.0..=200.0, 1.0, d.blur);
+            slider_d(
+                ui,
+                &t.tr("adj-sharpen"),
+                &mut a.sharpen,
+                0.0..=100.0,
+                1.0,
+                d.sharpen,
+            );
+            slider_d(
+                ui,
+                &t.tr("adj-denoise"),
+                &mut a.denoise,
+                0.0..=100.0,
+                1.0,
+                d.denoise,
+            );
             check(ui, &t.tr("adj-invert"), &mut a.invert);
             check(ui, &t.tr("adj-grayscale"), &mut a.grayscale);
             check(ui, &t.tr("adj-threshold"), &mut a.threshold);
             if a.threshold {
-                slider(
+                slider_d(
                     ui,
                     &t.tr("adj-threshold-level"),
                     &mut a.threshold_level,
                     0.0..=100.0,
                     1.0,
+                    d.threshold_level,
                 );
-                slider(
+                slider_d(
                     ui,
                     &t.tr("adj-threshold-smoothing"),
                     &mut a.threshold_smoothing,
                     0.0..=100.0,
                     1.0,
+                    d.threshold_smoothing,
                 );
             }
         });

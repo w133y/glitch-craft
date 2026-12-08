@@ -319,14 +319,19 @@ fn effect(
                 }
                 let label = widgets::ctl_label(t, c.label);
                 match c.control {
-                    Control::Slider { min, max, step, .. } => {
+                    Control::Slider {
+                        min,
+                        max,
+                        step,
+                        default,
+                    } => {
                         let mut v = e.params.num(c.id);
-                        widgets::slider_f64(ui, &label, &mut v, min..=max, step, "");
+                        widgets::slider_f64_d(ui, &label, &mut v, min..=max, step, "", default);
                         e.params.set(c.id, v);
                     }
-                    Control::Dial { .. } => {
+                    Control::Dial { default } => {
                         let mut v = e.params.num(c.id);
-                        widgets::slider_f64(ui, &label, &mut v, 0.0..=360.0, 1.0, "°");
+                        widgets::slider_f64_d(ui, &label, &mut v, 0.0..=360.0, 1.0, "°", default);
                         e.params.set(c.id, v);
                     }
                     Control::Toggle { .. } => {
