@@ -142,6 +142,9 @@ pub struct Layer {
     /// Обтравочна маска: вихід шару обмежено альфою найближчого необтравленого шару під ним.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub clip: bool,
+    /// Стиль шару (тіні, світіння, обведення…).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<Box<crate::style::LayerStyle>>,
 }
 
 fn one() -> f32 {
@@ -164,6 +167,7 @@ impl Layer {
             locked: false,
             falloff: None,
             clip: false,
+            style: None,
         }
     }
 

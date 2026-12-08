@@ -113,6 +113,10 @@ fn layers(ls: &mut [Layer], t: Transform, w: u32, h: u32) {
         if let Some(m) = &mut l.mask {
             *m = mask(m, t, w, h);
         }
+        if let (Transform::Resize { w: nw, h: nh }, Some(st)) = (t, &mut l.style) {
+            let k = ((nw as f32 / w as f32) * (nh as f32 / h as f32)).sqrt();
+            **st = st.scaled(k);
+        }
         match &mut l.kind {
             LayerKind::Image(im) => {
                 let (iw, ih) = im.image.dimensions();
