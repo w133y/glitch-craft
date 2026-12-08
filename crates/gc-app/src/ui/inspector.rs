@@ -20,6 +20,8 @@ struct Requests {
     toggle_visible: bool,
     toggle_lock: bool,
     add_effect: bool,
+    open_style: bool,
+    clear_style: bool,
 }
 
 pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
@@ -66,7 +68,22 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         LayerKind::Group { children } => Some(children.len()),
         _ => None,
     };
-    layer_section(ui, t18, id, group, &mut blend, &mut opacity, &mut req);
+    let parts = layer
+        .style
+        .as_deref()
+        .filter(|s| s.is_active())
+        .map(|s| s.enabled_parts())
+        .unwrap_or_default();
+    layer_section(
+        ui,
+        t18,
+        id,
+        group,
+        &parts,
+        &mut blend,
+        &mut opacity,
+        &mut req,
+    );
     match (&mut kind, &layer.kind) {
         (Some(LayerKind::Effect(e)), _) => {
             replace = effect_sections(ui, t18, id, e, &custom, &mut req);
@@ -150,6 +167,14 @@ fn apply(s: &mut Shell, id: gc_core::LayerId, replace: Option<&'static str>, req
     if req.toggle_lock {
         s.with_tab(|t| {
             t.toggle_lock();
+        });
+    }
+    if req.open_style {
+        s.open_style(id, "");
+    }
+    if req.clear_style {
+        s.with_tab(|t| {
+            t.set_style(id, None);
         });
     }
     if req.add_effect {
@@ -236,11 +261,13 @@ fn header(
 }
 
 /// «Шар»: режим накладання й непрозорість; для групи — «Сила» і «🎲 Варіація».
+#[allow(clippy::too_many_arguments)]
 fn layer_section(
     ui: &mut egui::Ui,
     t: &I18n,
     id: gc_core::LayerId,
     group: Option<usize>,
+    style: &[&str],
     blend: &mut BlendMode,
     opacity: &mut f32,
     req: &mut Requests,
@@ -275,6 +302,31 @@ fn layer_section(
                 if pct != before {
                     *opacity = pct / 100.0;
                 }
+                // Стиль шару: кнопка вікна, увімкнені складники, «очистити».
+                ui.label(t.tr("insp-style"));
+                ui.horizontal(|ui| {
+                    req.open_style |= ui
+                        .button(RichText::new("fx").strong())
+                        .on_hover_text(t.tr("layer-style"))
+                        .clicked();
+                    if style.is_empty() {
+                        ui.label(RichText::new(t.tr("insp-style-none")).color(theme::TEXT_DIM));
+                    } else {
+                        let names: Vec<String> = style
+                            .iter()
+                            .map(|p| t.tr(&super::style::part_key(p)))
+                            .collect();
+                        req.clear_style |= ui
+                            .add(
+                                egui::Button::new(RichText::new("✖").color(theme::TEXT_DIM))
+                                    .frame(false),
+                            )
+                            .on_hover_text(t.tr("layer-style-clear"))
+                            .clicked();
+                        ui.add(egui::Label::new(names.join(", ")).truncate());
+                    }
+                });
+                ui.end_row();
             });
             if group.is_some() {
                 ui.horizontal(|ui| {

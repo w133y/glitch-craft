@@ -12,6 +12,7 @@ pub mod layers;
 pub mod library;
 mod palettes;
 mod postfx;
+pub mod style;
 pub mod text;
 pub mod text_tool;
 mod timeline;
@@ -272,6 +273,7 @@ pub fn show(ui: &mut egui::Ui, shell: &mut Shell, dock: &mut DockState<Panel>) {
     chrome::about(ui.ctx(), shell);
     export::window(ui.ctx(), shell);
     palettes::window(ui.ctx(), shell);
+    style::window(ui.ctx(), shell);
     image_menu::resize_window(ui.ctx(), shell);
     help::window(ui.ctx(), shell);
     command::window(ui.ctx(), shell);

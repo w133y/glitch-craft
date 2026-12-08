@@ -39,6 +39,8 @@ pub enum Act {
     NewAdjust,
     NewText,
     Clip,
+    Style,
+    ClearStyle,
     Group,
     Ungroup,
     Duplicate,
@@ -60,6 +62,8 @@ impl Act {
             Act::NewAdjust => "layer-new-adjust",
             Act::NewText => "layer-new-text",
             Act::Clip => "layer-clip",
+            Act::Style => "layer-style",
+            Act::ClearStyle => "layer-style-clear",
             Act::Group => "layer-group",
             Act::Ungroup => "layer-ungroup",
             Act::Duplicate => "layer-duplicate",
@@ -102,6 +106,7 @@ impl Act {
             Act::PlaceImage | Act::NewEffect | Act::NewAdjust | Act::Rasterize => "",
             Act::NewText => "T",
             Act::Clip => "Ctrl+Alt+G",
+            Act::Style | Act::ClearStyle => "",
         }
     }
 }
@@ -112,7 +117,10 @@ pub fn enabled(s: &Shell, a: Act) -> bool {
     match a {
         Act::PlaceImage | Act::NewEffect | Act::NewAdjust | Act::NewText => true,
         Act::Group | Act::Duplicate | Act::Delete | Act::Lock | Act::Rename => sel.is_some(),
-        Act::Clip => sel.is_some(),
+        Act::Clip | Act::Style => sel.is_some(),
+        Act::ClearStyle => sel
+            .and_then(|id| t.doc.find(id))
+            .is_some_and(|l| l.style.is_some()),
         Act::Up | Act::Down => sel.is_some(),
         Act::Ungroup => t
             .targets()
@@ -139,6 +147,12 @@ pub fn run(s: &mut Shell, a: Act) {
         Act::NewText => s.add_text_layer(None),
         Act::Clip => s.with_tab(|t| {
             t.toggle_clip();
+        }),
+        Act::Style => s.open_style_selected(),
+        Act::ClearStyle => s.with_tab(|t| {
+            if let Some(id) = t.selected {
+                t.set_style(id, None);
+            }
         }),
         Act::Group => {
             let n = s.tr("layer-name-group");
@@ -235,6 +249,8 @@ struct Row {
     collapsed: bool,
     /// Обтравлений (є необтравлена основа нижче): рядок зсунутий зі «⤵».
     clip: bool,
+    /// Має активний стиль: значок «fx» (подвійний клік — вікно стилю).
+    fx: bool,
     /// Непрозорість / режим, якщо не за замовчуванням.
     extra: String,
 }
@@ -264,6 +280,7 @@ fn rows(
             children: l.children().map(Vec::len),
             collapsed,
             clip: l.clip && layers[..index].iter().any(|b| !b.clip),
+            fx: l.style.as_deref().is_some_and(|s| s.is_active()),
             extra: [
                 (l.blend != BlendMode::Normal).then(|| tr.tr(&widgets::blend_key(l.blend))),
                 (l.opacity < 1.0).then(|| format!("{:.0}%", l.opacity * 100.0)),
@@ -404,6 +421,8 @@ enum Ev {
     Click(LayerId),
     /// Alt+клік по межі: обтравити / зняти обтравку.
     Clip(LayerId),
+    /// Подвійний клік по «fx».
+    Style(LayerId),
     Eye(LayerId, bool),
     Fold(LayerId),
     Menu(LayerId),
@@ -518,6 +537,18 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                     );
                     right = g.left() - 4.0;
                 }
+                let mut fx_rect = None;
+                if r.fx {
+                    let g = ui.painter().text(
+                        egui::pos2(right, rect.center().y),
+                        egui::Align2::RIGHT_CENTER,
+                        "fx",
+                        egui::FontId::proportional(12.0),
+                        theme::ACCENT,
+                    );
+                    fx_rect = Some(g.expand(3.0));
+                    right = g.left() - 4.0;
+                }
                 if r.falloff {
                     let g = ui.painter().text(
                         egui::pos2(right, rect.center().y),
@@ -589,7 +620,12 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                 resp.widget_info(|| {
                     egui::WidgetInfo::selected(egui::Role::Button, true, selected, &label)
                 });
-                if resp.double_clicked() {
+                let on_fx = fx_rect
+                    .zip(resp.interact_pointer_pos())
+                    .is_some_and(|(f, p)| f.contains(p));
+                if resp.double_clicked() && on_fx {
+                    events.push(Ev::Style(r.id));
+                } else if resp.double_clicked() {
                     events.push(Ev::RenameStart(r.id));
                 } else if resp.clicked() && at_edge {
                     events.push(Ev::Clip(r.id));
@@ -615,6 +651,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                             &[Act::Duplicate, Act::Delete],
                             &[Act::Group, Act::Ungroup],
                             &[Act::Rename, Act::Lock, Act::Clip],
+                            &[Act::Style, Act::ClearStyle],
                         ],
                     );
                     ui.menu_button(s.tr("mask-menu-short"), |ui| mask_menu(ui, s));
@@ -700,6 +737,10 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                         t.select_only(id);
                     }
                 });
+            }
+            Ev::Style(id) => {
+                s.with_tab(|t| t.select_only(id));
+                s.open_style(id, "");
             }
             Ev::Clip(id) => s.with_tab(|t| {
                 let c = t.doc.find(id).is_some_and(|l| l.clip);
