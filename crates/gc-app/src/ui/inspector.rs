@@ -690,8 +690,10 @@ fn control(ui: &mut egui::Ui, t: &I18n, c: &gc_core::ControlDef, e: &mut EffectI
         Control::Dropdown { options, .. } => {
             ui.label(&label);
             let mut v = e.params.text(c.id).to_string();
-            let shapes = std::ptr::eq(options, gc_algos::motion::shapes::SHAPES)
-                || std::ptr::eq(options, gc_algos::motion::shapes::SHAPES_OR_NONE);
+            let shapes = options.len() > 8
+                && options
+                    .iter()
+                    .all(|o| gc_algos::motion::shapes::SHAPES_OR_NONE.contains(o));
             egui::ComboBox::from_id_salt(("dd", c.id))
                 .selected_text(widgets::opt_label(t, &v))
                 .width(ui.available_width())
