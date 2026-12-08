@@ -6,6 +6,7 @@ pub mod history;
 pub mod params;
 pub mod preset;
 pub mod project;
+pub mod style;
 pub mod text;
 pub mod transform;
 
@@ -15,4 +16,5 @@ pub use falloff::{ColorRamp, Falloff, Shape};
 pub use fx::{Adjustments, BlendMode, Chromatic, EpsilonGlow, JpegGlitch, PostFx, Tint};
 pub use image::RgbaImage as Image;
 pub use params::{Control, ControlDef, FileKind, ParamMap, ParamValue};
+pub use style::LayerStyle;
 pub use text::{Fill, FontRef, TextAlign, TextLayer, Warp};

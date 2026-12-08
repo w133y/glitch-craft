@@ -44,6 +44,9 @@ fn sanitize_in(layers: &mut Vec<Layer>, warnings: &mut Vec<String>) {
         if let Some(f) = &mut l.falloff {
             f.clamp();
         }
+        if let Some(s) = &mut l.style {
+            s.sanitize();
+        }
         true
     });
 }
