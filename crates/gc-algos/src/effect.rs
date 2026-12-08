@@ -11,6 +11,8 @@ pub enum Category {
     Glitch,
     Special,
     Halftone,
+    /// Символи й свої форми (ASCII, «Своя форма»).
+    Text,
 }
 
 #[derive(Clone, Copy, Debug)]

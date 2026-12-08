@@ -28,6 +28,8 @@ fluent-bundle = "0.16"
 unic-langid = { version = "0.9", features = ["macros"] }
 rfd = "0.18"
 arboard = "3.7"
+ab_glyph = "0.2"
+epaint_default_fonts = { version = "0.38", features = ["monochrome_emoji_fonts"] }
 pollster = "0.4"
 bytemuck = { version = "1", features = ["derive"] }
 zip = { version = "9.9", default-features = false, features = ["deflate"] }

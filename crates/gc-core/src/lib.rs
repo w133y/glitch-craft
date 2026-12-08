@@ -13,4 +13,4 @@ pub use doc::{DocError, Document, EffectInstance, ImageLayer, Layer, LayerId, La
 pub use falloff::{ColorRamp, Falloff, Shape};
 pub use fx::{Adjustments, BlendMode, Chromatic, EpsilonGlow, JpegGlitch, PostFx, Tint};
 pub use image::RgbaImage as Image;
-pub use params::{Control, ControlDef, ParamMap, ParamValue};
+pub use params::{Control, ControlDef, FileKind, ParamMap, ParamValue};

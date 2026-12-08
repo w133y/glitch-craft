@@ -5,12 +5,13 @@ use gc_algos::Category;
 use gc_core::{Adjustments, BlendMode};
 use gc_palette::Rgb;
 
-pub const CATEGORIES: [Category; 8] = [
+pub const CATEGORIES: [Category; 9] = [
     Category::Basic,
     Category::ErrorDiffusion,
     Category::Ordered,
     Category::Patterned,
     Category::Halftone,
+    Category::Text,
     Category::Polygon,
     Category::Glitch,
     Category::Special,
@@ -26,6 +27,7 @@ pub fn category_key(c: Category) -> &'static str {
         Category::Glitch => "cat-glitch",
         Category::Special => "cat-special",
         Category::Halftone => "cat-halftone",
+        Category::Text => "cat-text",
     }
 }
 
@@ -52,6 +54,13 @@ pub fn ctl_label(t: &I18n, label: &str) -> String {
     let k = ctl_key(label);
     let v = t.tr(&k);
     if v == k { label.to_string() } else { v }
+}
+
+/// Перекладена опція списку: "blocks" → `val-blocks` (або сама опція, якщо ключа немає).
+pub fn opt_label(t: &I18n, o: &str) -> String {
+    let k = format!("val-{o}");
+    let v = t.tr(&k);
+    if v == k { o.to_string() } else { v }
 }
 
 /// Перекладений опис ефекту.
@@ -282,6 +291,15 @@ mod tests {
             for c in m.controls {
                 let k = ctl_key(c.label);
                 assert_ne!(t.tr(&k), k, "missing {k}");
+                // Опції нових ефектів перекладені (старі показуються як є).
+                if let (gc_algos::Category::Text, gc_core::Control::Dropdown { options, .. }) =
+                    (m.category, &c.control)
+                {
+                    for o in *options {
+                        let k = format!("val-{o}");
+                        assert_ne!(t.tr(&k), k, "missing {k}");
+                    }
+                }
             }
         }
     }

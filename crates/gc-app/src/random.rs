@@ -46,9 +46,9 @@ pub fn fresh_seed() -> u64 {
 }
 
 /// Випадкове значення контрола: числа — у середніх 80 % діапазону (крайні значення рідко
-/// гарні), з кроком контрола.
-fn value(c: &ControlDef, rng: &mut Rng) -> ParamValue {
-    match c.control {
+/// гарні), з кроком контрола. Текст і файли (фраза, шрифт) не чіпаємо — `None`.
+fn value(c: &ControlDef, rng: &mut Rng) -> Option<ParamValue> {
+    Some(match c.control {
         Control::Slider { min, max, step, .. } => {
             let v = min + (0.1 + 0.8 * rng.f64()) * (max - min);
             let v = if step > 0.0 {
@@ -61,14 +61,17 @@ fn value(c: &ControlDef, rng: &mut Rng) -> ParamValue {
         Control::Toggle { .. } => ParamValue::Bool(rng.chance(0.5)),
         Control::Dropdown { options, .. } => ParamValue::Text((*rng.pick(options)).into()),
         Control::Dial { .. } => ParamValue::Num((rng.f64() * 360.0).round()),
-    }
+        Control::Text { .. } | Control::File { .. } => return None,
+    })
 }
 
 /// Випадкові параметри, палітра, розмір пікселя й seed ефекту (корекції й постобробка — без змін).
 pub fn randomize_effect(e: &mut EffectInstance, rng: &mut Rng) {
     if let Some(fx) = gc_algos::get(&e.algo_id) {
         for c in fx.meta().controls {
-            e.params.0.insert(c.id.into(), value(c, rng));
+            if let Some(v) = value(c, rng) {
+                e.params.0.insert(c.id.into(), v);
+            }
         }
         e.params = gc_core::params::sanitize(fx.meta().controls, &e.params);
     }
