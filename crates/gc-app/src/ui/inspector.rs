@@ -42,8 +42,10 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     let mut kind = match &layer.kind {
         LayerKind::Effect(e) => Some(LayerKind::Effect(e.clone())),
         LayerKind::Adjustment(a) => Some(LayerKind::Adjustment(a.clone())),
+        LayerKind::Text(tx) => Some(LayerKind::Text(tx.clone())),
         _ => None,
     };
+    let doc_size = [t.doc.width, t.doc.height];
     let t18 = &s.i18n;
     let mut req = Requests::default();
     let mut replace = None;
@@ -81,6 +83,9 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
             ) {
                 *a = Adjustments::default();
             }
+        }
+        (Some(LayerKind::Text(tx)), _) => {
+            super::text::sections(ui, t18, id, tx, doc_size);
         }
         (_, LayerKind::Image(il)) => {
             section(

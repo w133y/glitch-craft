@@ -286,23 +286,34 @@ pub fn section_with(
 ) -> bool {
     let id = ui.make_persistent_id(id);
     let mut reset = false;
-    egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, default_open)
-        .show_header(ui, |ui| {
-            ui.label(egui::RichText::new(title).strong());
-            if let Some(t) = tip {
-                info(ui, t);
+    let mut title_clicked = false;
+    let mut header = egui::collapsing_header::CollapsingState::load_with_default_open(
+        ui.ctx(),
+        id,
+        default_open,
+    )
+    .show_header(ui, |ui| {
+        // Клік по назві теж розгортає / згортає розділ.
+        title_clicked = ui
+            .add(egui::Label::new(egui::RichText::new(title).strong()).sense(egui::Sense::click()))
+            .clicked();
+        if let Some(t) = tip {
+            info(ui, t);
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if let Some(rt) = reset_tip {
+                reset = ui
+                    .add(egui::Button::new("⟲").frame(false))
+                    .on_hover_text(rt)
+                    .clicked();
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if let Some(rt) = reset_tip {
-                    reset = ui
-                        .add(egui::Button::new("⟲").frame(false))
-                        .on_hover_text(rt)
-                        .clicked();
-                }
-                actions(ui);
-            });
-        })
-        .body(body);
+            actions(ui);
+        });
+    });
+    if title_clicked {
+        header.toggle();
+    }
+    header.body(body);
     reset
 }
 

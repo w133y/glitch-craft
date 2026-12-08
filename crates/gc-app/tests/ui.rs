@@ -1702,3 +1702,45 @@ fn double_click_label_resets_slider() {
     assert_eq!(tab.doc.find(id).unwrap().opacity, 1.0);
     assert_eq!(tab.history.position(), steps + 1);
 }
+
+#[test]
+fn text_layer_inspector_and_warp() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    h.get_by_label("+ Add ⏷").click();
+    h.run_steps(2);
+    h.get_by_label("Text T").click();
+    h.run_steps(3);
+    let text = |h: &Harness<'static, GlitchApp>| {
+        let t = h.state().shell.tab().unwrap();
+        match &t.doc.find(t.selected.unwrap()).unwrap().kind {
+            gc_core::LayerKind::Text(tx) => (**tx).clone(),
+            k => panic!("not text: {k:?}"),
+        }
+    };
+    assert_eq!(text(&h).text, "Text");
+    settle(&mut h);
+    snap(&mut h, "32-text-layer");
+    // «Деформація ⏵ По колу»: радіус підбирається під ширину тексту.
+    h.get_by_label("Warp").click();
+    h.run_steps(2);
+    scroll_to(&mut h, "Type", egui::pos2(1240.0, 400.0), 530.0);
+    // Комбо типу — найнижчий список Інспектора.
+    h.query_all_by_role(egui::accesskit::Role::ComboBox)
+        .filter(|n| n.rect().left() > 1100.0)
+        .max_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+        .expect("warp combo")
+        .click();
+    h.run_steps(2);
+    h.get_by_label("Circle").click();
+    h.run_steps(3);
+    match text(&h).warp {
+        gc_core::Warp::Circle { radius, .. } => assert!(radius >= text(&h).size, "{radius}"),
+        w => panic!("{w:?}"),
+    }
+    settle(&mut h);
+    snap(&mut h, "33-text-circle");
+}

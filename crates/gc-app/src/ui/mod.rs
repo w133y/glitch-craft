@@ -12,6 +12,7 @@ pub mod layers;
 pub mod library;
 mod palettes;
 mod postfx;
+pub mod text;
 mod timeline;
 mod tools;
 pub mod widgets;

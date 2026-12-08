@@ -35,6 +35,7 @@ pub enum Act {
     PlaceImage,
     NewEffect,
     NewAdjust,
+    NewText,
     Group,
     Ungroup,
     Duplicate,
@@ -54,6 +55,7 @@ impl Act {
             Act::PlaceImage => "layer-place-image",
             Act::NewEffect => "layer-new-effect",
             Act::NewAdjust => "layer-new-adjust",
+            Act::NewText => "layer-new-text",
             Act::Group => "layer-group",
             Act::Ungroup => "layer-ungroup",
             Act::Duplicate => "layer-duplicate",
@@ -94,6 +96,7 @@ impl Act {
             Act::MergeDown => "Ctrl+E",
             Act::Flatten => "Ctrl+Shift+E",
             Act::PlaceImage | Act::NewEffect | Act::NewAdjust | Act::Rasterize => "",
+            Act::NewText => "T",
         }
     }
 }
@@ -102,7 +105,7 @@ pub fn enabled(s: &Shell, a: Act) -> bool {
     let Some(t) = s.tab() else { return false };
     let sel = t.selected.filter(|&id| t.doc.find(id).is_some());
     match a {
-        Act::PlaceImage | Act::NewEffect | Act::NewAdjust => true,
+        Act::PlaceImage | Act::NewEffect | Act::NewAdjust | Act::NewText => true,
         Act::Group | Act::Duplicate | Act::Delete | Act::Lock | Act::Rename => sel.is_some(),
         Act::Up | Act::Down => sel.is_some(),
         Act::Ungroup => t
@@ -127,6 +130,7 @@ pub fn run(s: &mut Shell, a: Act) {
                 t.add_adjustment(&n);
             });
         }
+        Act::NewText => s.add_text_layer(None),
         Act::Group => {
             let n = s.tr("layer-name-group");
             s.with_tab(|t| t.group_targets(&n));
@@ -318,7 +322,7 @@ fn add_menu(ui: &mut egui::Ui, s: &mut Shell) {
         ui.close();
     }
     ui.separator();
-    menu_items(ui, s, &[&[Act::NewAdjust]]);
+    menu_items(ui, s, &[&[Act::NewText, Act::NewAdjust]]);
     super::chrome::lens_menu(ui, s);
     ui.separator();
     menu_items(ui, s, &[&[Act::PlaceImage, Act::Group]]);

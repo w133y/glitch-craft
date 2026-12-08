@@ -175,7 +175,12 @@ fn layer_menu(ui: &mut egui::Ui, s: &mut Shell) {
         ui,
         s,
         &[
-            &[Act::PlaceImage, Act::NewEffect, Act::NewAdjust],
+            &[
+                Act::PlaceImage,
+                Act::NewEffect,
+                Act::NewAdjust,
+                Act::NewText,
+            ],
             &[Act::Group, Act::Ungroup, Act::Duplicate, Act::Delete],
             &[Act::Up, Act::Down],
             &[Act::Rename, Act::Lock],

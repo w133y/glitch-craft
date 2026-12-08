@@ -126,6 +126,7 @@ fn entries(s: &Shell) -> Vec<Entry> {
         add(label, "A", Cmd::Library(t), has_doc);
     }
     for a in [
+        Act::NewText,
         Act::NewAdjust,
         Act::PlaceImage,
         Act::Group,

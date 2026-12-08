@@ -391,22 +391,44 @@ impl DocTab {
         id
     }
 
-    /// Зсунути вибраний шар-зображення (серія зсувів — один крок історії).
+    /// Новий текстовий шар над вибраним з центром у `at` (px документа).
+    pub fn add_text(&mut self, name: &str, text: &str, at: [f32; 2]) -> LayerId {
+        let t = gc_core::TextLayer {
+            text: text.into(),
+            size: (self.doc.height as f32 / 8.0).round().max(8.0),
+            x: at[0],
+            y: at[1],
+            ..Default::default()
+        };
+        let id = self.add_layer(LayerKind::Text(Box::new(t)), name);
+        self.extra.clear();
+        id
+    }
+
+    /// Зсунути вибраний шар-зображення або текст (серія зсувів — один крок історії).
     pub fn nudge(&mut self, dx: i32, dy: i32) -> bool {
         let Some(id) = self.selected else {
             return false;
         };
-        if !matches!(
-            self.doc.find(id).map(|l| &l.kind),
-            Some(LayerKind::Image(_))
-        ) || self.check_locked(id)
-        {
+        let label = match self.doc.find(id).map(|l| &l.kind) {
+            Some(LayerKind::Image(_)) => "Move image",
+            Some(LayerKind::Text(_)) => "Move text",
+            _ => return false,
+        };
+        if self.check_locked(id) {
             return false;
         }
-        self.begin_edit_as(id, "Move image");
-        if let Some(LayerKind::Image(im)) = self.doc.find_mut(id).map(|l| &mut l.kind) {
-            im.x += dx;
-            im.y += dy;
+        self.begin_edit_as(id, label);
+        match self.doc.find_mut(id).map(|l| &mut l.kind) {
+            Some(LayerKind::Image(im)) => {
+                im.x += dx;
+                im.y += dy;
+            }
+            Some(LayerKind::Text(t)) => {
+                t.x += dx as f32;
+                t.y += dy as f32;
+            }
+            _ => {}
         }
         true
     }
@@ -486,6 +508,9 @@ impl DocTab {
         if self.check_locked(id) || !self.can_rasterize(id) {
             return false;
         }
+        if let Some(LayerKind::Text(_)) = self.doc.find(id).map(|l| &l.kind) {
+            return self.rasterize_text(id);
+        }
         let Some((parent, i)) = self.doc.locate(id) else {
             return false;
         };
@@ -499,6 +524,21 @@ impl DocTab {
             label: "Rasterize".into(),
             cmds,
         }))
+    }
+
+    /// Текст → картинка з тією ж альфою на тому ж місці; режим, маска й обтравка зберігаються.
+    fn rasterize_text(&mut self, id: LayerId) -> bool {
+        let old = self.doc.find(id).expect("checked");
+        let LayerKind::Text(t) = &old.kind else {
+            return false;
+        };
+        let (image, x, y) = match gc_algos::typeset::rasterize(t, self.doc.width, self.doc.height) {
+            Some(r) => (r.image, r.x, r.y),
+            None => (Image::new(1, 1), 0, 0),
+        };
+        let mut layer = old.clone();
+        layer.kind = LayerKind::Image(ImageLayer { image, x, y });
+        self.push(Box::new(ReplaceLayer::new(layer, "Rasterize")))
     }
 
     /// Об'єднати шар із сусідом під ним в один шар-зображення (назва — нижнього).
@@ -733,6 +773,31 @@ mod tests {
         assert!(!vis(&t, a) && !vis(&t, b) && !vis(&t, d));
         assert!(t.solo(c));
         assert!(vis(&t, a) && vis(&t, b) && vis(&t, d));
+    }
+
+    #[test]
+    fn text_layer_add_move_rasterize() {
+        let mut t = DocTab::new(Document::new(Image::new(100, 80)), "t");
+        let id = t.add_text("T", "Hi", [50.0, 40.0]);
+        assert_eq!(t.selected, Some(id));
+        let steps = t.history.position();
+        assert!(t.nudge(3, 0) && t.nudge(2, -4));
+        t.commit_edit();
+        assert_eq!(t.history.position(), steps + 1);
+        assert_eq!(t.history.labels().last().unwrap(), "Move text");
+        match &t.doc.find(id).unwrap().kind {
+            LayerKind::Text(tx) => {
+                assert_eq!((tx.x, tx.y), (55.0, 36.0));
+                assert_eq!(tx.size, 10.0);
+            }
+            _ => panic!(),
+        }
+        t.doc.find_mut(id).unwrap().clip = true;
+        let want = render(&t.doc);
+        one_step(&mut t, |t| assert!(t.rasterize(id, Image::default())));
+        let l = t.doc.find(id).unwrap();
+        assert!(matches!(l.kind, LayerKind::Image(_)) && l.clip);
+        assert_eq!(render(&t.doc), want);
     }
 
     #[test]

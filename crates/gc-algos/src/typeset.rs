@@ -391,11 +391,31 @@ pub fn block_size(t: &TextLayer) -> (f32, f32) {
     (b.w, b.h)
 }
 
-/// Чотири кути блоку тексту (з поворотом, без деформації) у px документа.
+/// Рамка тексту в px документа: межі деформованого блоку до повороту, повернуті навколо
+/// центру (чотири кути за годинниковою стрілкою від лівого верхнього).
 pub fn corners(t: &TextLayer) -> [[f32; 2]; 4] {
-    let (w, h) = block_size(t);
-    [(-w, -h), (w, -h), (w, h), (-w, h)].map(|(x, y)| {
-        let (x, y) = rotate(x / 2.0, y / 2.0, t.rotation);
+    let b = layout(t, 1.0);
+    let geo = Geo {
+        w: b.w,
+        h: b.h,
+        italic: b.italic,
+        warp: t.warp,
+    };
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    let n = 48;
+    for i in 0..=n {
+        for j in 0..=4 {
+            let u = b.w * (i as f32 / n as f32 - 0.5);
+            let v = b.h * (j as f32 / 4.0 - 0.5);
+            let (x, y) = geo.forward(u, v);
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x);
+            y1 = y1.max(y);
+        }
+    }
+    [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(|(x, y)| {
+        let (x, y) = rotate(x, y, t.rotation);
         [t.x + x, t.y + y]
     })
 }
