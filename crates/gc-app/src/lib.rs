@@ -15,6 +15,7 @@ pub mod recent;
 pub mod samples;
 pub mod selection;
 pub mod state;
+pub mod styles;
 pub mod theme;
 pub mod thumbs;
 pub mod ui;
