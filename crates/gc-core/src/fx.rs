@@ -341,8 +341,10 @@ mod tests {
     fn curves_roundtrip_and_are_omitted_when_identity() {
         let a = Adjustments::default();
         assert!(!serde_json::to_string(&a).unwrap().contains("curves"));
-        let mut b = Adjustments::default();
-        b.curves = crate::Curves::preset(crate::CurvePreset::FadedFilm);
+        let b = Adjustments {
+            curves: crate::Curves::preset(crate::CurvePreset::FadedFilm),
+            ..Default::default()
+        };
         let j = serde_json::to_string(&b).unwrap();
         assert!(j.contains("curves"));
         let back: Adjustments = serde_json::from_str(&j).unwrap();
