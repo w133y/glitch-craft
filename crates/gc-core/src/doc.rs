@@ -116,6 +116,7 @@ pub enum LayerKind {
     Adjustment(Adjustments),
     Image(ImageLayer),
     Group { children: Vec<Layer> },
+    Text(Box<crate::text::TextLayer>),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -138,6 +139,9 @@ pub struct Layer {
     /// Розподіл по картинці (центр, розмір, розсіяння, колір за відстанню).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub falloff: Option<crate::falloff::Falloff>,
+    /// Обтравочна маска: вихід шару обмежено альфою найближчого необтравленого шару під ним.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clip: bool,
 }
 
 fn one() -> f32 {
@@ -159,6 +163,7 @@ impl Layer {
             mask: None,
             locked: false,
             falloff: None,
+            clip: false,
         }
     }
 

@@ -63,6 +63,23 @@ pub fn scale_layers(layers: &mut [Layer], s: f64) {
                 il.y = (il.y as f64 * s).round() as i32;
             }
             LayerKind::Group { children } => scale_layers(children, s),
+            LayerKind::Text(t) => {
+                let s = s as f32;
+                t.x *= s;
+                t.y *= s;
+                t.size = (t.size * s).max(1.0);
+                t.box_width = t.box_width.map(|b| b * s);
+                if let gc_core::Warp::Circle { radius, .. } = &mut t.warp {
+                    *radius *= s;
+                }
+                if let gc_core::Warp::Wave {
+                    amplitude, length, ..
+                } = &mut t.warp
+                {
+                    *amplitude *= s;
+                    *length *= s;
+                }
+            }
             LayerKind::Effect(_) | LayerKind::Adjustment(_) => {}
         }
     }
