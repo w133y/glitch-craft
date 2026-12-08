@@ -5,8 +5,11 @@ use std::path::{Path, PathBuf};
 
 pub const CUSTOM_CATEGORY: &str = "custom";
 
-/// Тека налаштувань програми (`%APPDATA%\GlitchCraft`).
+/// Тека налаштувань програми (`%APPDATA%\GlitchCraft`; `GLITCH_CRAFT_CONFIG` — для тестів).
 pub fn config_dir() -> Option<PathBuf> {
+    if let Some(d) = std::env::var_os("GLITCH_CRAFT_CONFIG") {
+        return Some(PathBuf::from(d));
+    }
     std::env::var_os("APPDATA")
         .or_else(|| std::env::var_os("XDG_CONFIG_HOME"))
         .map(|d| PathBuf::from(d).join("GlitchCraft"))

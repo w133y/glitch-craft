@@ -137,6 +137,7 @@ blend-luminosity = Яскравість
 history-empty = Історія порожня
 history-open = Відкриття
 hist-add-layer = Додати шар
+hist-ai = ШІ
 hist-delete-layer = Видалити шар
 hist-move-layer = Перемістити шар
 hist-paint-mask = Малювання маски

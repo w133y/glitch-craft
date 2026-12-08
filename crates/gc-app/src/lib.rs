@@ -1,4 +1,5 @@
 //! Застосунок Glitch Craft: Photoshop-подібна оболонка над gc-core / gc-algos / gc-gpu.
+pub mod ai;
 pub mod canvas;
 mod clipboard;
 pub mod export;
