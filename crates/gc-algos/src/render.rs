@@ -113,7 +113,10 @@ fn composite_key(out: &Key, l: &Layer) -> Key {
         v.extend_from_slice(&m.data);
         v
     });
-    hash_parts(&[out, &blend, &l.opacity.to_le_bytes(), &mask])
+    let falloff = l.falloff.as_ref().map_or(vec![0], |f| {
+        serde_json::to_vec(f).expect("falloff serializes")
+    });
+    hash_parts(&[out, &blend, &l.opacity.to_le_bytes(), &mask, &falloff])
 }
 
 fn panic_text(p: Box<dyn std::any::Any + Send>) -> String {
@@ -283,15 +286,18 @@ impl Renderer {
                 continue;
             };
             acc = match &l.kind {
-                LayerKind::Image(im) => Arc::new(source_over(
-                    &acc,
-                    &im.image,
-                    im.x,
-                    im.y,
-                    l.blend,
-                    l.opacity,
-                    l.mask.as_ref(),
-                )),
+                LayerKind::Image(im) => {
+                    let mask = crate::falloff::effective_mask(l, acc.width(), acc.height());
+                    Arc::new(source_over(
+                        &acc,
+                        &im.image,
+                        im.x,
+                        im.y,
+                        l.blend,
+                        l.opacity,
+                        mask.as_deref(),
+                    ))
+                }
                 kind => {
                     let out = if let Some(o) = self.lookup(&out_key) {
                         o
@@ -323,10 +329,18 @@ impl Renderer {
                             }
                         }
                     };
-                    if l.blend == BlendMode::Normal && l.opacity >= 1.0 && l.mask.is_none() {
+                    // Колір за відстанню — на вихід шару, до змішування.
+                    let out = match &l.falloff {
+                        Some(f) if crate::falloff::has_color(l) => {
+                            Arc::new(crate::falloff::apply_color(&out, f))
+                        }
+                        _ => out,
+                    };
+                    let mask = crate::falloff::effective_mask(l, acc.width(), acc.height());
+                    if l.blend == BlendMode::Normal && l.opacity >= 1.0 && mask.is_none() {
                         out
                     } else {
-                        let mask = l.mask.as_ref();
+                        let mask = mask.as_deref();
                         let mixed = self
                             .accel
                             .as_deref()
@@ -374,6 +388,35 @@ mod tests {
         d.layers = layers;
         d.next_id = 100;
         d
+    }
+
+    #[test]
+    fn falloff_limits_layer_and_reuses_content() {
+        let mut l = adj(1, |a| a.invert = true);
+        l.falloff = Some(gc_core::Falloff {
+            radius: 0.25,
+            spread: 5.0,
+            ..Default::default()
+        });
+        let d = doc(vec![l]);
+        let mut r = Renderer::new(1 << 30);
+        let img = r.render(&d).image;
+        let s = &d.source;
+        let inv = |p: Rgba<u8>| Rgba([255 - p[0], 255 - p[1], 255 - p[2], p[3]]);
+        assert_eq!(
+            *img.get_pixel(24, 16),
+            inv(*s.get_pixel(24, 16)),
+            "centre inverted"
+        );
+        assert_eq!(img.get_pixel(0, 0), s.get_pixel(0, 0), "corner untouched");
+        let runs = r.stats().layer_runs;
+        // Інший центр: вихід шару з кешу, але результат інший.
+        let mut d2 = d.clone();
+        d2.layers[0].falloff.as_mut().unwrap().center = [0.1, 0.1];
+        let img2 = r.render(&d2).image;
+        assert_eq!(r.stats().layer_runs, runs);
+        assert_ne!(img, img2);
+        assert_eq!(*img2.get_pixel(5, 3), inv(*s.get_pixel(5, 3)));
     }
 
     #[test]

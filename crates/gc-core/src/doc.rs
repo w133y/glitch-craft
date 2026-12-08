@@ -135,6 +135,9 @@ pub struct Layer {
     /// Заблокований шар не змінюється, не переміщується й не видаляється (видимість — можна).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub locked: bool,
+    /// Розподіл по картинці (центр, розмір, розсіяння, колір за відстанню).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub falloff: Option<crate::falloff::Falloff>,
 }
 
 fn one() -> f32 {
@@ -155,6 +158,7 @@ impl Layer {
             visible: true,
             mask: None,
             locked: false,
+            falloff: None,
         }
     }
 
