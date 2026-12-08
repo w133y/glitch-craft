@@ -297,7 +297,7 @@ pub fn drawer(ui: &egui::Ui, s: &mut Shell, canvas: egui::Rect) {
     if !s.library_open {
         return;
     }
-    let h = (canvas.height() * 0.62)
+    let h = (canvas.height() * 0.7)
         .max(300.0)
         .min(canvas.height() - 16.0);
     let size = vec2(canvas.width() - 16.0, h);

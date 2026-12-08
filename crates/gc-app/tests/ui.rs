@@ -19,8 +19,14 @@ fn harness() -> Harness<'static, GlitchApp> {
 }
 
 fn harness_with(gpu: Option<Arc<gc_gpu::Gpu>>) -> Harness<'static, GlitchApp> {
+    harness_dt(gpu, 0.25)
+}
+
+/// `step_dt` — скільки секунд «минає» за кадр (для подвійного кліку потрібен малий).
+fn harness_dt(gpu: Option<Arc<gc_gpu::Gpu>>, step_dt: f32) -> Harness<'static, GlitchApp> {
     Harness::builder()
         .with_size(egui::vec2(1440.0, 900.0))
+        .with_step_dt(step_dt)
         .wgpu()
         // Роздільники egui_dock не мають доступних назв (сторонній віджет).
         .with_accessibility_check(false)
@@ -1611,4 +1617,88 @@ fn command_palette_search_and_run() {
     h.key_press(Key::Enter);
     h.run_steps(2);
     assert_eq!(h.state().shell.tab().unwrap().doc.layers.len(), n + 1);
+}
+
+/// Таблиця відповідності: усе, що було в старих панелях, досяжне в новому каркасі.
+#[test]
+fn old_features_are_reachable() {
+    use egui_kittest::kittest::Queryable;
+    use gc_app::ui::Panel;
+    use gc_app::ui::library::LibTab;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    // Властивості й постобробка — розділи Інспектора.
+    for label in ["Algorithm", "Palette", "Parameters", "Post-processing (1)"] {
+        assert!(h.query_by_label(label).is_some(), "Inspector: {label}");
+    }
+    // Шари, Історія — у доку; Таймлайн і Бібліотека — у меню «Вікно».
+    let open = &h.state().shell.open_panels;
+    assert!(open.contains(&Panel::Layers) && open.contains(&Panel::History));
+    // Ефекти й пресети — вкладки Бібліотеки; примірка й Esc скасовує її.
+    h.state_mut().shell.open_library(LibTab::Effects);
+    settle(&mut h);
+    // Плитка має бути видимою: клік іде в центр її прямокутника.
+    h.get_by_label("Burkes").click();
+    h.run_steps(2);
+    assert_eq!(
+        h.state().shell.try_on.as_ref().map(|t| t.key.as_str()),
+        Some("fx/burkes")
+    );
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert!(h.state().shell.try_on.is_none() && !h.state().shell.library_open);
+    h.state_mut().shell.open_library(LibTab::Presets);
+    settle(&mut h);
+    let noir = h.state().shell.tr("preset-noir");
+    h.get_by_label(&noir);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    h.get_by_label("Window").click();
+    h.run_steps(2);
+    for label in ["Timeline", "Library", "Palettes…", "Workspace"] {
+        assert!(
+            h.query_all_by_label_contains(label).next().is_some(),
+            "Window menu: {label}"
+        );
+    }
+}
+
+#[test]
+fn double_click_label_resets_slider() {
+    use egui::{Event, Modifiers, PointerButton};
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness_dt(None, 1.0 / 60.0);
+    h.state_mut().shell.set_lang(Lang::En);
+    let mut t = sample_tab();
+    let id = t.selected.unwrap();
+    t.doc.find_mut(id).unwrap().opacity = 0.4;
+    h.state_mut().shell.add_tab(t);
+    settle(&mut h);
+    let steps = h.state().shell.tab().unwrap().history.position();
+    // «Opacity» Інспектора — нижче за підпис у контекстній панелі.
+    let at = h
+        .query_all_by_label("Opacity")
+        .max_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+        .unwrap()
+        .rect()
+        .center();
+    h.event(Event::PointerMoved(at));
+    for _ in 0..2 {
+        for pressed in [true, false] {
+            h.event(Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        h.run_steps(1);
+    }
+    h.run_steps(3);
+    settle(&mut h);
+    let tab = h.state().shell.tab().unwrap();
+    assert_eq!(tab.doc.find(id).unwrap().opacity, 1.0);
+    assert_eq!(tab.history.position(), steps + 1);
 }
