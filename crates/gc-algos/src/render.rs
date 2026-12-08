@@ -9,7 +9,8 @@ use crate::blend::{mix_layer, source_over};
 use crate::pipeline::{EffectSettings, run_with};
 use crate::postfx::apply_post_with;
 use crate::registry::get;
-use gc_core::{BlendMode, Document, EffectInstance, Image, Layer, LayerId, LayerKind};
+use gc_core::{BlendMode, Document, EffectInstance, Image, Layer, LayerId, LayerKind, Mask};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -60,9 +61,58 @@ struct Entry {
     tick: u64,
 }
 
+/// Растри текстових шарів за ключем вмісту (і розміром документа).
+type TextCache = HashMap<Key, Option<Arc<crate::typeset::Raster>>>;
+
+/// Пікселі шару з власною альфою: картинка (позичена) або растр тексту.
+enum Pix<'a> {
+    Image(&'a gc_core::ImageLayer),
+    Text(Arc<crate::typeset::Raster>),
+}
+
+impl Pix<'_> {
+    fn parts(&self) -> (&Image, i32, i32) {
+        match self {
+            Pix::Image(im) => (&im.image, im.x, im.y),
+            Pix::Text(r) => (&r.image, r.x, r.y),
+        }
+    }
+}
+
+/// Альфа `img` у позиції (x, y) — у маску (максимум із тим, що вже є).
+fn stamp_alpha(m: &mut Mask, img: &Image, x: i32, y: i32) {
+    let (w, h) = (m.width as i64, m.height as i64);
+    for (ix, iy, p) in img.enumerate_pixels() {
+        let (dx, dy) = (x as i64 + ix as i64, y as i64 + iy as i64);
+        if dx >= 0 && dy >= 0 && dx < w && dy < h {
+            let i = (dy * w + dx) as usize;
+            m.data[i] = m.data[i].max(p.0[3]);
+        }
+    }
+}
+
+/// Добуток двох масок однакового розміру.
+fn multiply(a: &Mask, b: &Mask) -> Mask {
+    let mut out = a.clone();
+    for (o, v) in out.data.iter_mut().zip(&b.data) {
+        *o = ((*o as u32 * *v as u32 + 127) / 255) as u8;
+    }
+    out
+}
+
+/// Основа обтравочної маски — найближчий нижчий необтравлений шар.
+enum Base {
+    /// Основа діє на весь кадр (ефект / корекція без маски).
+    Full,
+    /// Основа прихована — обтравлені шари теж не видно.
+    Hidden,
+    Alpha(Mask),
+}
+
 pub struct Renderer {
     accel: Option<Arc<dyn Accel>>,
     cache: HashMap<Key, Entry>,
+    text: TextCache,
     failures: HashMap<Key, String>,
     limit: usize,
     used: usize,
@@ -131,6 +181,7 @@ impl Renderer {
         Self {
             accel: None,
             cache: HashMap::new(),
+            text: HashMap::new(),
             failures: HashMap::new(),
             limit: limit_bytes,
             used: 0,
@@ -173,8 +224,114 @@ impl Renderer {
 
     pub fn clear(&mut self) {
         self.cache.clear();
+        self.text.clear();
         self.failures.clear();
         self.used = 0;
+    }
+
+    /// Растр текстового шару (кеш за вмістом і розміром документа).
+    fn text_raster(
+        &mut self,
+        l: &Layer,
+        t: &gc_core::TextLayer,
+        w: u32,
+        h: u32,
+    ) -> Option<Arc<crate::typeset::Raster>> {
+        let k = hash_parts(&[&content_key(l), &w.to_le_bytes(), &h.to_le_bytes()]);
+        if self.text.len() > 64 {
+            self.text.clear();
+        }
+        self.text
+            .entry(k)
+            .or_insert_with(|| crate::typeset::rasterize(t, w, h).map(Arc::new))
+            .clone()
+    }
+
+    /// Пікселі шару з власною альфою (картинка, текст).
+    fn placed<'a>(&mut self, l: &'a Layer, w: u32, h: u32) -> Option<Pix<'a>> {
+        match &l.kind {
+            LayerKind::Image(im) => Some(Pix::Image(im)),
+            LayerKind::Text(t) => self.text_raster(l, t, w, h).map(Pix::Text),
+            _ => None,
+        }
+    }
+
+    /// Альфа шару як основи обтравки (без урахування видимості).
+    fn base_alpha(&mut self, l: &Layer, w: u32, h: u32) -> Option<Mask> {
+        let own = match &l.kind {
+            LayerKind::Image(_) | LayerKind::Text(_) => {
+                let mut m = Mask::filled(w, h, 0);
+                if let Some(p) = self.placed(l, w, h) {
+                    let (img, x, y) = p.parts();
+                    stamp_alpha(&mut m, img, x, y);
+                }
+                Some(m)
+            }
+            LayerKind::Group { children } => {
+                // Об'єднання альф картинок і текстів усередині (якщо їх немає — увесь кадр).
+                let mut m: Option<Mask> = None;
+                let mut stack: Vec<&Layer> = children.iter().collect();
+                while let Some(c) = stack.pop() {
+                    if !c.visible {
+                        continue;
+                    }
+                    if let Some(ch) = c.children() {
+                        stack.extend(ch.iter());
+                    } else if let Some(p) = self.placed(c, w, h) {
+                        let (img, x, y) = p.parts();
+                        stamp_alpha(m.get_or_insert_with(|| Mask::filled(w, h, 0)), img, x, y);
+                    }
+                }
+                m
+            }
+            _ => None,
+        };
+        let eff = crate::falloff::effective_mask(l, w, h);
+        match (own, eff) {
+            (None, None) => None,
+            (Some(a), None) => Some(a),
+            (None, Some(e)) => Some(e.into_owned()),
+            (Some(a), Some(e)) => Some(multiply(&a, &e)),
+        }
+    }
+
+    /// Ефективна маска шару `layers[i]` (намальована × розподіл × основа обтравки).
+    /// `None` — основа прихована, шар не діє; `Some(None)` — діє скрізь.
+    fn layer_mask<'a>(
+        &mut self,
+        layers: &'a [Layer],
+        i: usize,
+        w: u32,
+        h: u32,
+    ) -> Option<Option<Cow<'a, Mask>>> {
+        let l = &layers[i];
+        let own = crate::falloff::effective_mask(l, w, h);
+        let base = if l.clip {
+            (0..i).rev().find(|&j| !layers[j].clip)
+        } else {
+            None
+        };
+        let Some(j) = base else {
+            return Some(own);
+        };
+        match self.base(&layers[j], w, h) {
+            Base::Hidden => None,
+            Base::Full => Some(own),
+            Base::Alpha(m) => Some(Some(Cow::Owned(match own {
+                Some(o) => multiply(&o, &m),
+                None => m,
+            }))),
+        }
+    }
+
+    fn base(&mut self, l: &Layer, w: u32, h: u32) -> Base {
+        if !l.visible {
+            return Base::Hidden;
+        }
+        match self.base_alpha(l, w, h) {
+            Some(m) => Base::Alpha(m),
+            None => Base::Full,
+        }
     }
 
     fn lookup(&mut self, k: &Key) -> Option<Arc<Image>> {
@@ -248,10 +405,24 @@ impl Renderer {
         // Прямий прохід: ключі після кожного шару.
         let mut keys = Vec::with_capacity(layers.len());
         let mut k = input_key;
+        // Ключ основи обтравки: вміст, маска, розподіл і видимість нижчого необтравленого.
+        let mut base_key: Option<Key> = None;
         for l in layers {
+            let ck = content_key(l);
+            let clip_base = if l.clip { base_key } else { None };
+            if !l.clip {
+                base_key = Some(hash_parts(&[
+                    &ck,
+                    &composite_key(&[0; 32], l),
+                    &[l.visible as u8],
+                ]));
+            }
             if l.visible {
-                let out = hash_parts(&[&k, &content_key(l)]);
+                let out = hash_parts(&[&k, &ck]);
                 k = composite_key(&out, l);
+                if let Some(b) = clip_base {
+                    k = hash_parts(&[&k, &b]);
+                }
                 keys.push(Some((out, k)));
             } else {
                 keys.push(None);
@@ -285,19 +456,29 @@ impl Renderer {
             let Some((out_key, next_key)) = keys[i] else {
                 continue;
             };
+            let (w, h) = (acc.width(), acc.height());
+            // Маска шару з урахуванням обтравки; прихована основа — шар пропускається.
+            let Some(mask) = self.layer_mask(layers, i, w, h) else {
+                acc_key = next_key;
+                self.store(acc_key, &acc);
+                continue;
+            };
             acc = match &l.kind {
-                LayerKind::Image(im) => {
-                    let mask = crate::falloff::effective_mask(l, acc.width(), acc.height());
-                    Arc::new(source_over(
-                        &acc,
-                        &im.image,
-                        im.x,
-                        im.y,
-                        l.blend,
-                        l.opacity,
-                        mask.as_deref(),
-                    ))
-                }
+                LayerKind::Image(_) | LayerKind::Text(_) => match self.placed(l, w, h) {
+                    Some(p) => {
+                        let (img, x, y) = p.parts();
+                        Arc::new(source_over(
+                            &acc,
+                            img,
+                            x,
+                            y,
+                            l.blend,
+                            l.opacity,
+                            mask.as_deref(),
+                        ))
+                    }
+                    None => acc,
+                },
                 kind => {
                     let out = if let Some(o) = self.lookup(&out_key) {
                         o
@@ -312,7 +493,7 @@ impl Renderer {
                         let res = catch_unwind(AssertUnwindSafe(|| match kind {
                             LayerKind::Effect(e) => apply_effect_instance_with(e, &acc, accel),
                             LayerKind::Adjustment(a) => Ok(apply_adjustments_with(&acc, a, accel)),
-                            _ => unreachable!("image and group handled above"),
+                            _ => unreachable!("image, text and group handled above"),
                         }))
                         .unwrap_or_else(|p| Err(panic_text(p)));
                         match res {
@@ -336,7 +517,6 @@ impl Renderer {
                         }
                         _ => out,
                     };
-                    let mask = crate::falloff::effective_mask(l, acc.width(), acc.height());
                     if l.blend == BlendMode::Normal && l.opacity >= 1.0 && mask.is_none() {
                         out
                     } else {
@@ -417,6 +597,88 @@ mod tests {
         assert_eq!(r.stats().layer_runs, runs);
         assert_ne!(img, img2);
         assert_eq!(*img2.get_pixel(5, 3), inv(*s.get_pixel(5, 3)));
+    }
+
+    fn text(id: LayerId) -> Layer {
+        let t = gc_core::TextLayer {
+            text: "II".into(),
+            size: 30.0,
+            font: gc_core::FontRef {
+                bold: true,
+                ..Default::default()
+            },
+            x: 24.0,
+            y: 16.0,
+            ..Default::default()
+        };
+        Layer::new(id, "t", LayerKind::Text(Box::new(t)))
+    }
+
+    #[test]
+    fn text_layer_composites() {
+        let d = doc(vec![text(1)]);
+        let out = Renderer::new(1 << 30).render(&d).image;
+        assert_eq!(out.get_pixel(0, 0), d.source.get_pixel(0, 0));
+        let white = out.pixels().filter(|p| p.0 == [255, 255, 255, 255]).count();
+        assert!(white > 20, "letters drawn: {white}");
+    }
+
+    #[test]
+    fn clipped_layer_follows_base_alpha() {
+        let inv = |p: &Rgba<u8>| Rgba([255 - p[0], 255 - p[1], 255 - p[2], p[3]]);
+        let plain = Renderer::new(1 << 30).render(&doc(vec![text(1)])).image;
+        let alpha = match Renderer::new(1 << 30).placed(&text(1), 48, 32) {
+            Some(Pix::Text(r)) => r,
+            _ => panic!("text raster"),
+        };
+        let a_at = |x: u32, y: u32| {
+            let (lx, ly) = (x as i32 - alpha.x, y as i32 - alpha.y);
+            if lx < 0
+                || ly < 0
+                || lx >= alpha.image.width() as i32
+                || ly >= alpha.image.height() as i32
+            {
+                0
+            } else {
+                alpha.image.get_pixel(lx as u32, ly as u32)[3]
+            }
+        };
+        let mut clipped = adj(2, |a| a.invert = true);
+        clipped.clip = true;
+        let mut r = Renderer::new(1 << 30);
+        let out = r.render(&doc(vec![text(1), clipped.clone()])).image;
+        let (mut inside, mut outside) = (0, 0);
+        for (x, y, p) in out.enumerate_pixels() {
+            match a_at(x, y) {
+                0 => {
+                    assert_eq!(p, plain.get_pixel(x, y), "untouched at {x},{y}");
+                    outside += 1;
+                }
+                255 => {
+                    assert_eq!(*p, inv(plain.get_pixel(x, y)), "inverted at {x},{y}");
+                    inside += 1;
+                }
+                _ => {}
+            }
+        }
+        assert!(inside > 20 && outside > 20);
+        // Без обтравки — інвертується весь кадр.
+        let mut free = clipped.clone();
+        free.clip = false;
+        let all = r.render(&doc(vec![text(1), free])).image;
+        assert!(
+            all.enumerate_pixels()
+                .all(|(x, y, p)| *p == inv(plain.get_pixel(x, y)))
+        );
+        // Прихована основа — обтравлений шар не діє.
+        let mut hidden = text(1);
+        hidden.visible = false;
+        let d = doc(vec![hidden, clipped.clone()]);
+        assert_eq!(*r.render(&d).image, d.source);
+        // Обтравлений найнижчий шар діє як звичайний.
+        let d = doc(vec![clipped]);
+        let out = r.render(&d).image;
+        assert_eq!(*out.get_pixel(3, 3), inv(d.source.get_pixel(3, 3)));
     }
 
     #[test]
