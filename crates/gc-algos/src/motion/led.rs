@@ -130,7 +130,7 @@ fn layout(name: &str) -> (f32, f32) {
 }
 
 /// Розмиття Гауса по сітці клітинок (окремо по рядках і стовпцях).
-fn blur_grid(v: &[[f32; 3]], w: usize, h: usize, sigma: f32) -> Vec<[f32; 3]> {
+pub(crate) fn blur_grid(v: &[[f32; 3]], w: usize, h: usize, sigma: f32) -> Vec<[f32; 3]> {
     let r = (sigma * 2.5).ceil() as i32;
     let k: Vec<f32> = (-r..=r)
         .map(|i| (-(i * i) as f32 / (2.0 * sigma * sigma)).exp())

@@ -611,6 +611,7 @@ pub fn control_shown(effect: &str, control: &str, p: &ParamMap) -> bool {
         ("shape-grid", "minSize") => p.flag("sizeByBrightness"),
         ("led-screen", c) => crate::motion::led_control_shown(c, p),
         ("floating-shapes", c) => crate::motion::floating_control_shown(c, p),
+        ("ornaments", c) => crate::motion::ornament_control_shown(c, p),
         _ => true,
     }
 }

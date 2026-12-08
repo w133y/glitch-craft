@@ -100,6 +100,7 @@ static ALL: &[&dyn Effect] = &[
     &motion::Plexus,
     &motion::Meteors,
     &motion::FloatingShapes,
+    &motion::Ornaments,
 ];
 
 pub fn all() -> &'static [&'static dyn Effect] {
