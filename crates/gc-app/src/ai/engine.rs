@@ -1077,7 +1077,7 @@ fn render_preview(host: &mut dyn Host, a: &Args) -> R<Reply> {
     let mut reply = Reply::json(json!({
         "width": img.width(),
         "height": img.height(),
-        "full_size": [w, h],
+        "full_size": [w as u32, h as u32],
         "layer_errors": errors_json(&r),
     }));
     reply.png = Some(png(img)?);
