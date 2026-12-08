@@ -1973,3 +1973,39 @@ fn layer_style_window_ok_and_cancel() {
     settle(&mut h);
     snap(&mut h, "38-layer-style-applied");
 }
+
+#[test]
+fn library_styles_try_on_and_apply() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    h.state_mut().shell.add_text_layer(None);
+    h.state_mut()
+        .shell
+        .open_library(gc_app::ui::library::LibTab::Styles);
+    settle(&mut h);
+    let s0 = h.state().shell.tab().unwrap().history.position();
+    h.get_by_label("Gold").click();
+    h.run_steps(3);
+    assert_eq!(
+        h.state().shell.try_on.as_ref().map(|t| t.key.as_str()),
+        Some("style/gold")
+    );
+    settle(&mut h);
+    snap(&mut h, "39-library-styles");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    let t = h.state().shell.tab().unwrap();
+    let st = t
+        .doc
+        .find(t.selected.unwrap())
+        .unwrap()
+        .style
+        .clone()
+        .unwrap();
+    assert!(st.bevel.enabled && st.gradient_overlay.enabled);
+    assert_eq!(t.history.position(), s0 + 1);
+    assert!(!h.state().shell.library_open);
+}

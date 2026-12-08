@@ -7,6 +7,7 @@ use super::falloff::LensTool;
 use super::widgets::{self, CATEGORIES, category_key};
 use crate::presets::{BUILTIN, PresetCat};
 use crate::state::Addition;
+use crate::styles::BUILTIN as STYLES;
 use crate::{Shell, theme};
 use eframe::egui::{self, RichText, Sense, TextureHandle, vec2};
 use gc_core::preset::{Preset, PresetKind};
@@ -18,16 +19,23 @@ pub enum LibTab {
     Effects,
     Presets,
     Lenses,
+    Styles,
 }
 
 impl LibTab {
-    pub const ALL: [LibTab; 3] = [LibTab::Effects, LibTab::Presets, LibTab::Lenses];
+    pub const ALL: [LibTab; 4] = [
+        LibTab::Effects,
+        LibTab::Presets,
+        LibTab::Lenses,
+        LibTab::Styles,
+    ];
 
     pub fn key(self) -> &'static str {
         match self {
             LibTab::Effects => "lib-effects",
             LibTab::Presets => "lib-presets",
             LibTab::Lenses => "lib-lenses",
+            LibTab::Styles => "lib-styles",
         }
     }
 }
@@ -44,6 +52,7 @@ enum Kind {
     Effect(&'static str),
     Preset(usize),
     Lens(LensTool),
+    Style(usize),
 }
 
 struct Item {
@@ -60,6 +69,7 @@ impl Item {
             Kind::Effect(id) => fx_key(id),
             Kind::Preset(i) => preset_key(BUILTIN[i].key),
             Kind::Lens(l) => format!("lens/{}", l.key()),
+            Kind::Style(i) => style_key(STYLES[i].key),
         }
     }
 
@@ -70,6 +80,7 @@ impl Item {
                 .unwrap_or_default(),
             Kind::Preset(i) => s.tr(&format!("pdesc-{}", BUILTIN[i].key)),
             Kind::Lens(l) => s.tr(&l.tip_key()),
+            Kind::Style(i) => s.tr(&format!("lsdesc-{}", STYLES[i].key)),
         }
     }
 
@@ -87,8 +98,49 @@ impl Item {
                 layer.falloff = Some(falloff);
                 vec![layer]
             }
+            // Мініатюра стилю будується в `thumb` (потрібен розмір).
+            Kind::Style(_) => Vec::new(),
         }
     }
+}
+
+pub fn style_key(key: &str) -> String {
+    format!("style/{key}")
+}
+
+/// Шари мініатюри стилю: темне тло й «Aa» зі стилем у межах `w × h`.
+fn style_thumb_layers(i: usize, w: u32, h: u32) -> Vec<Layer> {
+    let bg = gc_core::Image::from_pixel(w, h, image::Rgba([46, 50, 60, 255]));
+    let size = h as f32 * 0.62;
+    let text = gc_core::TextLayer {
+        text: "Aa".into(),
+        size,
+        x: w as f32 / 2.0,
+        y: h as f32 / 2.0,
+        font: gc_core::FontRef {
+            family: String::new(),
+            bold: true,
+            italic: false,
+        },
+        fill: gc_core::Fill::Solid {
+            color: gc_palette::Rgb(235, 235, 240),
+        },
+        ..Default::default()
+    };
+    let mut t = Layer::new(2, "Aa", LayerKind::Text(Box::new(text)));
+    t.style = Some(Box::new((STYLES[i].make)().scaled(size / 96.0)));
+    vec![
+        Layer::new(
+            1,
+            "bg",
+            LayerKind::Image(gc_core::ImageLayer {
+                image: bg,
+                x: 0,
+                y: 0,
+            }),
+        ),
+        t,
+    ]
 }
 
 pub fn fx_key(id: &str) -> String {
@@ -107,6 +159,8 @@ fn try_on_description(s: &Shell, key: &str) -> String {
             .unwrap_or_default()
     } else if let Some(k) = key.strip_prefix("preset/") {
         s.tr(&format!("pdesc-{k}"))
+    } else if let Some(k) = key.strip_prefix("style/") {
+        s.tr(&format!("lsdesc-{k}"))
     } else {
         s.tr("preset-random-tip")
     }
@@ -117,6 +171,16 @@ fn thumb(ui: &egui::Ui, s: &mut Shell, it: &Item, size: egui::Vec2) -> Option<Te
     let px = [(size.x * ppp) as u32, (size.y * ppp) as u32];
     let uid = s.tab()?.uid;
     let key = format!("lib/{uid}/{}/{}x{}", it.key(), px[0], px[1]);
+    if let Kind::Style(i) = it.kind {
+        // Розмір джерела мініатюри — документ, вписаний у `px`.
+        let t = s.tab()?;
+        let k = (px[0] as f32 / t.doc.width as f32)
+            .min(px[1] as f32 / t.doc.height as f32)
+            .min(1.0);
+        let w = ((t.doc.width as f32 * k).round() as u32).max(1);
+        let h = ((t.doc.height as f32 * k).round() as u32).max(1);
+        return s.thumb(&key, px, || style_thumb_layers(i, w, h));
+    }
     s.thumb(&key, px, || it.layers())
 }
 
@@ -197,7 +261,7 @@ fn category(s: &Shell) -> Option<usize> {
         LibTab::Presets => s
             .presets_cat
             .and_then(|c| PresetCat::ALL.iter().position(|x| *x == c)),
-        LibTab::Lenses => None,
+        LibTab::Lenses | LibTab::Styles => None,
     }
 }
 
@@ -205,7 +269,7 @@ fn set_category(s: &mut Shell, i: Option<usize>) {
     match s.library_tab {
         LibTab::Effects => s.effects_cat = i.map(|i| CATEGORIES[i]),
         LibTab::Presets => s.presets_cat = i.map(|i| PresetCat::ALL[i]),
-        LibTab::Lenses => {}
+        LibTab::Lenses | LibTab::Styles => {}
     }
 }
 
@@ -214,7 +278,7 @@ fn categories(s: &Shell) -> Vec<String> {
     match s.library_tab {
         LibTab::Effects => CATEGORIES.iter().map(|c| s.tr(category_key(*c))).collect(),
         LibTab::Presets => PresetCat::ALL.iter().map(|c| s.tr(c.key())).collect(),
-        LibTab::Lenses => Vec::new(),
+        LibTab::Lenses | LibTab::Styles => Vec::new(),
     }
 }
 
@@ -269,6 +333,21 @@ fn items(s: &Shell, tab: LibTab) -> Vec<(usize, Item)> {
                         0,
                         Item {
                             kind: Kind::Lens(l),
+                            name,
+                            group: String::new(),
+                        },
+                    )
+                })
+            })
+            .collect(),
+        LibTab::Styles => (0..STYLES.len())
+            .filter_map(|i| {
+                let name = s.tr(&format!("lstyle-{}", STYLES[i].key));
+                hit(&name, STYLES[i].key).then(|| {
+                    (
+                        0,
+                        Item {
+                            kind: Kind::Style(i),
                             name,
                             group: String::new(),
                         },
@@ -533,6 +612,7 @@ fn bottom_bar(ui: &mut egui::Ui, s: &mut Shell, action: &mut Option<Action>) {
             let has_selection = s.tab().is_some_and(|t| t.selection.is_some());
             let hint = match (s.library_tab, has_selection) {
                 (LibTab::Lenses, _) => s.tr("lib-lens-hint"),
+                (LibTab::Styles, _) => s.tr("lib-style-hint"),
                 (_, true) => s.tr("effects-hint-selection"),
                 (_, false) => s.tr("lib-hint"),
             };
@@ -595,12 +675,28 @@ fn addition(s: &Shell, it: &Item) -> Option<(String, Addition)> {
             ))
         }
         Kind::Lens(_) => None,
+        Kind::Style(i) => Some((
+            style_key(STYLES[i].key),
+            Addition::Style(Box::new((STYLES[i].make)())),
+        )),
     }
+}
+
+/// Чи є вибраний незаблокований шар, на який можна приміряти стиль.
+fn style_target(s: &Shell) -> bool {
+    s.tab()
+        .is_some_and(|t| t.selected.is_some_and(|id| !t.is_locked(id)))
 }
 
 fn run(s: &mut Shell, action: Option<Action>, in_drawer: bool) {
     let Some(a) = action else { return };
     match a {
+        Action::TryOn(it) | Action::Add(it)
+            if matches!(it.kind, Kind::Style(_)) && !style_target(s) =>
+        {
+            let m = s.tr("msg-select-layer");
+            s.notify(m, true);
+        }
         Action::TryOn(it) => {
             if let Some((key, add)) = addition(s, &it) {
                 s.set_try_on(&key, it.name, add);

@@ -284,6 +284,11 @@ impl DocTab {
 
     /// Застосувати добавку: один крок історії; виділення стає маскою й знімається.
     pub fn apply_addition(&mut self, a: &Addition) -> LayerId {
+        if let Addition::Style(st) = a {
+            let id = self.selected.unwrap_or_default();
+            self.set_style(id, Some((**st).clone()));
+            return id;
+        }
         let layer = make_addition(a, self.selection.as_ref(), &mut self.doc);
         let id = layer.id;
         let (parent, index) = self.insert_point();
@@ -296,6 +301,12 @@ impl DocTab {
     /// Копія документа з добавкою — для примірки (історія й документ не змінюються).
     pub fn preview_addition(&self, a: &Addition) -> Document {
         let mut doc = self.doc.clone();
+        if let Addition::Style(st) = a {
+            if let Some(l) = self.selected.and_then(|id| doc.find_mut(id)) {
+                l.style = Some(st.clone());
+            }
+            return doc;
+        }
         let layer = make_addition(a, self.selection.as_ref(), &mut doc);
         let (parent, index) = self.insert_point();
         let _ = AddLayer::new(parent, index, layer).apply(&mut doc);
@@ -500,7 +511,12 @@ pub struct OpenError(pub String);
 #[derive(Clone, Debug, PartialEq)]
 pub enum Addition {
     Effect(String),
-    Group { name: String, layers: Vec<Layer> },
+    Group {
+        name: String,
+        layers: Vec<Layer>,
+    },
+    /// Стиль для вибраного шару (не новий шар).
+    Style(Box<gc_core::LayerStyle>),
 }
 
 /// Шар добавки з новими id у `doc` і маскою з виділення.
@@ -524,6 +540,7 @@ fn make_addition(a: &Addition, selection: Option<&Selection>, doc: &mut Document
             let id = doc.alloc_id();
             Layer::new(id, name, LayerKind::Group { children: layers })
         }
+        Addition::Style(_) => unreachable!("a style is applied to the selected layer"),
     };
     layer.mask = selection.map(|s| s.mask(doc.width, doc.height));
     layer
