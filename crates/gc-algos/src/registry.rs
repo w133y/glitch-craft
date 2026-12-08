@@ -1,5 +1,5 @@
 use crate::{
-    Effect, basic, diffusion, glitch, halftone, orbs, ordered, patterned, polygon, shapes,
+    Effect, basic, diffusion, glitch, halftone, motion, orbs, ordered, patterned, polygon, shapes,
     structure, text, waves,
 };
 
@@ -80,6 +80,16 @@ static ALL: &[&dyn Effect] = &[
     &structure::Topography,
     &waves::Vortex,
     &waves::Wave,
+    &motion::DigitalRain,
+    &motion::FloatingDust,
+    &motion::CameraMove,
+    &motion::FilmProjector,
+    &motion::VhsTracking,
+    &motion::GlitchBursts,
+    &motion::RainOnGlass,
+    &motion::HeatHaze,
+    &motion::LiquidGlass,
+    &motion::IridescentSheen,
 ];
 
 pub fn all() -> &'static [&'static dyn Effect] {

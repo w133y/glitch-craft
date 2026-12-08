@@ -13,6 +13,8 @@ pub enum Category {
     Halftone,
     /// Символи й свої форми (ASCII, «Своя форма»).
     Text,
+    /// Анімовані ефекти: змінюються з фазою циклу анімації.
+    Motion,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -50,6 +52,8 @@ pub struct EffectMeta {
 pub struct EffectCtx<'a> {
     pub palette: &'a Palette,
     pub seed: u64,
+    /// Фаза циклу анімації 0…1 (0 — статичний кадр).
+    pub phase: f32,
     /// GPU-прискорювач (якщо є); ефекти використовують його через спільні рушії.
     pub accel: Option<&'a dyn crate::Accel>,
 }

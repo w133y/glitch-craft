@@ -12,7 +12,7 @@ use std::sync::{Mutex, OnceLock};
 
 // ---------- Шрифти ----------
 
-fn builtin_mono() -> &'static FontArc {
+pub(crate) fn builtin_mono() -> &'static FontArc {
     static F: OnceLock<FontArc> = OnceLock::new();
     F.get_or_init(|| FontArc::try_from_slice(epaint_default_fonts::HACK_REGULAR).expect("Hack"))
 }
@@ -61,7 +61,7 @@ fn font_for(main: &FontArc, ch: char) -> Option<&FontArc> {
 
 /// Покриття 0–1 розміром `w × h`.
 #[derive(Clone)]
-struct Bitmap {
+pub(crate) struct Bitmap {
     w: u32,
     h: u32,
     data: Vec<f32>,
@@ -85,7 +85,7 @@ impl Bitmap {
     }
 
     /// Білінійна вибірка в координатах пікселів бітмапи.
-    fn sample(&self, x: f32, y: f32) -> f32 {
+    pub(crate) fn sample(&self, x: f32, y: f32) -> f32 {
         let (x, y) = (x - 0.5, y - 0.5);
         let (x0, y0) = (x.floor(), y.floor());
         let (fx, fy) = (x - x0, y - y0);
@@ -104,7 +104,7 @@ fn cell_metrics(font: &FontArc, px: u32) -> (u32, u32) {
 }
 
 /// Гліф у клітинці `w × h` (базова лінія — по висхідному виносу шрифту).
-fn glyph_cell(main: &FontArc, ch: char, w: u32, h: u32) -> Bitmap {
+pub(crate) fn glyph_cell(main: &FontArc, ch: char, w: u32, h: u32) -> Bitmap {
     let mut bm = Bitmap::empty(w, h);
     if ch == ' ' {
         return bm;
@@ -948,6 +948,7 @@ mod tests {
         let ctx = EffectCtx {
             palette: &pal(),
             seed: 1,
+            phase: 0.0,
             accel: None,
         };
         let out = Ascii.apply(&grad(64, 32), &ctx, &p);
@@ -960,6 +961,7 @@ mod tests {
         let ctx = EffectCtx {
             palette: &pal,
             seed: 3,
+            phase: 0.0,
             accel: None,
         };
         let p = defaults(SHAPE_META.controls)

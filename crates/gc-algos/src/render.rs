@@ -37,6 +37,7 @@ pub fn apply_effect_instance_with(
         dpi_scale: e.dpi_scale,
         lum_threshold: e.lum_threshold,
         seed: e.seed,
+        phase: e.phase,
     };
     let out = run_with(effect, &pre, &settings, &e.params, accel);
     Ok(apply_post_with(&out, &e.post, e.seed, accel))

@@ -25,9 +25,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         labels.frames = s.tr1("tl-frames", "n", len);
     }
     if !s.tab().is_some_and(|t| t.video.is_some()) {
-        ui.add_space(6.0);
-        ui.label(RichText::new(s.tr("tl-no-video")).color(theme::TEXT_DIM));
-        return;
+        return anim_bar(ui, s, &labels);
     }
     let Some(v) = s.tab_mut().and_then(|t| t.video.as_mut()) else {
         return;
@@ -73,6 +71,138 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         });
     });
     scale(ui, v);
+}
+
+/// Таймлайн анімації фото: відтворення, кадр, тривалість, частота, експорт.
+fn anim_bar(ui: &mut egui::Ui, s: &mut Shell, l: &Labels) {
+    let Some(t) = s.tab() else {
+        ui.add_space(6.0);
+        ui.label(RichText::new(s.tr("tl-no-video")).color(theme::TEXT_DIM));
+        return;
+    };
+    let animated = t.is_animated();
+    let a = t.doc.anim;
+    let (frame, frames, playing) = (t.anim.frame, a.frames(), t.anim.playing());
+    let texts = (
+        s.i18n.tr_args(
+            "tl-frame",
+            &[("n", (frame + 1).into()), ("total", frames.into())],
+        ),
+        s.tr("tl-anim-duration"),
+        s.tr("tl-anim-fps"),
+        s.tr("tl-anim-export"),
+        s.tr("tl-anim-hint"),
+        s.tr("tl-anim-title"),
+    );
+    let mut seek: Option<u32> = None;
+    let mut toggle = false;
+    let mut new_anim = a;
+    let mut export = false;
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(&texts.5).strong());
+        ui.separator();
+        ui.add_enabled_ui(animated, |ui| {
+            let b = |ui: &mut egui::Ui, icon: &str, tip: &str| {
+                ui.add(
+                    egui::Button::new(RichText::new(icon).size(15.0))
+                        .min_size(Vec2::new(28.0, 22.0)),
+                )
+                .on_hover_text(tip)
+                .clicked()
+            };
+            if b(ui, "⏮", &l.to_in) {
+                seek = Some(0);
+            }
+            if b(ui, "⏴", &l.prev) {
+                seek = Some((frame + frames - 1) % frames);
+            }
+            let (icon, tip) = if playing {
+                ("⏸", &l.pause)
+            } else {
+                ("▶", &l.play)
+            };
+            if b(ui, icon, tip) {
+                toggle = true;
+            }
+            if b(ui, "⏵", &l.next) {
+                seek = Some((frame + 1) % frames);
+            }
+            ui.label(
+                RichText::new(format!(
+                    "{:.2} / {:.2} s",
+                    frame as f32 / a.fps() as f32,
+                    a.duration()
+                ))
+                .monospace(),
+            );
+            ui.label(RichText::new(&texts.0).color(theme::TEXT_DIM));
+        });
+        ui.separator();
+        ui.label(&texts.1);
+        ui.add(
+            egui::DragValue::new(&mut new_anim.duration)
+                .range(0.5..=60.0)
+                .speed(0.05)
+                .fixed_decimals(1)
+                .suffix(" s"),
+        );
+        ui.label(&texts.2);
+        egui::ComboBox::from_id_salt("anim-fps")
+            .width(56.0)
+            .selected_text(format!("{}", a.fps()))
+            .show_ui(ui, |ui| {
+                for f in [12, 15, 24, 25, 30, 60] {
+                    ui.selectable_value(&mut new_anim.fps, f, f.to_string());
+                }
+            });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            export = ui
+                .add_enabled(animated, egui::Button::new(&texts.3))
+                .clicked();
+        });
+    });
+    if animated {
+        let (rect, resp) = ui.allocate_exact_size(
+            Vec2::new(ui.available_width(), 26.0),
+            Sense::click_and_drag(),
+        );
+        let bar = rect.shrink2(Vec2::new(8.0, 0.0));
+        if (resp.dragged() || resp.clicked())
+            && let Some(p) = resp.interact_pointer_pos()
+        {
+            let f = ((p.x - bar.left()) / bar.width()).clamp(0.0, 0.9999);
+            seek = Some((f * frames as f32) as u32);
+        }
+        let painter = ui.painter_at(rect);
+        let track =
+            Rect::from_x_y_ranges(bar.x_range(), rect.center().y - 5.0..=rect.center().y + 5.0);
+        painter.rect_filled(track, 3.0, theme::ACCENT.gamma_multiply(0.35));
+        let x = bar.left() + bar.width() * ((frame as f32 + 0.5) / frames as f32);
+        painter.line_segment(
+            [
+                Pos2::new(x, rect.top() + 2.0),
+                Pos2::new(x, rect.bottom() - 2.0),
+            ],
+            Stroke::new(2.0, Color32::WHITE),
+        );
+        painter.circle_filled(Pos2::new(x, rect.top() + 4.0), 3.5, Color32::WHITE);
+    } else {
+        ui.label(RichText::new(&texts.4).color(theme::TEXT_DIM));
+    }
+    let Some(t) = s.tab_mut() else { return };
+    if new_anim != a {
+        t.set_animation(new_anim);
+    }
+    if toggle {
+        t.anim.toggle();
+    }
+    if let Some(k) = seek {
+        t.seek_anim(k);
+    }
+    if export {
+        s.export.anim = true;
+        s.open_export();
+    }
 }
 
 fn buttons(ui: &mut egui::Ui, v: &mut VideoTab, l: &Labels) {

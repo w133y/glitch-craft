@@ -119,6 +119,22 @@ impl Command for MoveLayer {
     }
 }
 
+/// Змінити тривалість / частоту кадрів анімації. Обмін — симетричний.
+pub struct SetAnimation(pub crate::Animation);
+
+impl Command for SetAnimation {
+    fn apply(&mut self, doc: &mut Document) -> Result<(), DocError> {
+        std::mem::swap(&mut doc.anim, &mut self.0);
+        Ok(())
+    }
+    fn revert(&mut self, doc: &mut Document) -> Result<(), DocError> {
+        self.apply(doc)
+    }
+    fn label(&self) -> String {
+        "Animation".into()
+    }
+}
+
 /// Замінити шар тим, що має той самий id (властивості, параметри, маска, назва). Обмін — симетричний.
 pub struct ReplaceLayer {
     layer: Layer,

@@ -69,6 +69,7 @@ impl ThumbWorker {
                         source: (*job.source).clone(),
                         layers,
                         next_id: 1,
+                        anim: Default::default(),
                     };
                     let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         r.render(&doc).image

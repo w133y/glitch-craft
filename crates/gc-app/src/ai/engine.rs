@@ -102,6 +102,8 @@ pub fn call(host: &mut dyn Host, name: &str, args: &Value) -> R<Reply> {
         "batch_apply" => batch_apply(host, &a),
         "export_video" => export_video(host, &a),
         "video_status" => Ok(video_status(host, &a)),
+        "set_animation" => set_animation(host, &a),
+        "export_animation" => export_animation(host, &a),
         _ => Err(format!(
             "Unknown tool '{name}'. Tools: {}.",
             super::tools::specs()
@@ -188,10 +190,11 @@ fn category_id(c: gc_algos::Category) -> &'static str {
         Special => "special",
         Halftone => "halftone",
         Text => "text",
+        Motion => "motion",
     }
 }
 
-const CATEGORIES: [&str; 9] = [
+const CATEGORIES: [&str; 10] = [
     "basic",
     "error-diffusion",
     "ordered",
@@ -201,6 +204,7 @@ const CATEGORIES: [&str; 9] = [
     "special",
     "halftone",
     "text",
+    "motion",
 ];
 
 fn effect(id: &str) -> R<&'static dyn gc_algos::Effect> {
@@ -700,10 +704,24 @@ fn apply_props(host: &dyn Host, l: &mut Layer, a: &Args) -> R<()> {
     }
     let params = a.obj("params")?;
     let pal = a.get("palette");
-    if params.is_some() || pal.is_some() {
+    let motion = a.get("motion");
+    if params.is_some() || pal.is_some() || motion.is_some() {
         let LayerKind::Effect(e) = &mut l.kind else {
-            return Err("'params' and 'palette' apply only to effect layers.".into());
+            return Err("'params', 'palette' and 'motion' apply only to effect layers.".into());
         };
+        if let Some(m) = motion {
+            let m: gc_core::Motion =
+                serde_json::from_value(m.clone()).map_err(|e| format!("Bad motion: {e}"))?;
+            let valid = gc_algos::anim::targets(e);
+            if let Some(bad) = m.lfos.iter().find(|l| !valid.contains(&l.target)) {
+                return Err(format!(
+                    "Unknown lfo target '{}'. Valid: {}.",
+                    bad.target,
+                    valid.join(", ")
+                ));
+            }
+            e.motion = m;
+        }
         if let Some(p) = params {
             merge_params(e, p)?;
         }
@@ -1071,13 +1089,21 @@ fn render_preview(host: &mut dyn Host, a: &Args) -> R<Reply> {
     t.commit_edit();
     let (w, h) = (t.doc.width as f64, t.doc.height as f64);
     let s = (max / w.max(h)).min(1.0);
-    let doc = crate::preview::scale_document_by(&t.doc, s, None);
+    let mut doc = crate::preview::scale_document_by(&t.doc, s, None);
+    let frames = doc.anim.frames();
+    let animated = gc_algos::anim::is_animated(&doc);
+    if animated {
+        let k = a.u64("frame")?.unwrap_or(0) as u32 % frames;
+        gc_algos::anim::apply_frame(&mut doc.layers, doc.anim, k);
+    }
     let r = host.render(&doc);
     let img = &*r.image;
     let mut reply = Reply::json(json!({
         "width": img.width(),
         "height": img.height(),
         "full_size": [w as u32, h as u32],
+        "animated": animated,
+        "frames": frames,
         "layer_errors": errors_json(&r),
     }));
     reply.png = Some(png(img)?);
@@ -1355,6 +1381,85 @@ fn export_video(host: &mut dyn Host, a: &Args) -> R<Reply> {
     Ok(Reply::json(json!({ "job": id, "status": "started" })))
 }
 
+fn set_animation(host: &mut dyn Host, a: &Args) -> R<Reply> {
+    let t = tab(host)?;
+    let mut anim = t.doc.anim;
+    if let Some(d) = a.f64("duration")? {
+        anim.duration = d as f32;
+    }
+    if let Some(f) = a.u64("fps")? {
+        anim.fps = f.min(60) as u32;
+    }
+    anim.duration = anim.duration();
+    anim.fps = anim.fps();
+    step(t, |t| {
+        t.set_animation(anim);
+        Ok(())
+    })?;
+    let a = &t.doc.anim;
+    Ok(Reply::json(json!({
+        "duration": a.duration,
+        "fps": a.fps,
+        "frames": a.frames(),
+        "animated": gc_algos::anim::is_animated(&t.doc),
+    })))
+}
+
+fn export_animation(host: &mut dyn Host, a: &Args) -> R<Reply> {
+    let out = out_path(a, "path")?;
+    let format = match out
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .as_deref()
+    {
+        Some("mp4") => gc_video::Format::Mp4,
+        Some("webm") => gc_video::Format::WebM,
+        Some("gif") => gc_video::Format::Gif,
+        _ => return Err("The output must end in .mp4, .webm or .gif.".into()),
+    };
+    let tools = gc_video::Tools::locate()
+        .ok_or("FFmpeg was not found: install it or put ffmpeg.exe next to Glitch Craft.")?;
+    let scale = a.f64("scale")?.unwrap_or(1.0).clamp(0.1, 1.0);
+    let repeat = a.u64("repeat")?.unwrap_or(1).clamp(1, 20) as u32;
+    let quality = a.u64("quality")?.unwrap_or(80).clamp(1, 100) as u8;
+    let t = tab(host)?;
+    t.commit_edit();
+    if !gc_algos::anim::is_animated(&t.doc) {
+        return Err("Nothing moves in this document: add a motion effect or give an effect `motion` (boil or lfos).".into());
+    }
+    let doc = crate::preview::scale_document_by(&t.doc, scale, None);
+    let frames = doc.anim.frames() * repeat;
+    let opts = gc_video::ExportOptions {
+        format,
+        quality,
+        ..Default::default()
+    };
+    let id = host.videos().iter().map(|j| j.id).max().unwrap_or(0) + 1;
+    let progress = Arc::new(gc_video::Progress::default());
+    let result = Arc::new(std::sync::Mutex::new(None));
+    let accel = host.accel();
+    let (p, r, o) = (progress.clone(), result.clone(), out.clone());
+    std::thread::spawn(move || {
+        let job = gc_video::export::AnimJob {
+            doc: &doc,
+            repeat,
+            opts: &opts,
+            out: &o,
+        };
+        let res = gc_video::export_animation(&tools, &job, accel, &p, &AtomicBool::new(false));
+        *r.lock().unwrap_or_else(|e| e.into_inner()) = Some(res);
+    });
+    host.videos().push(VideoJob {
+        id,
+        out,
+        progress,
+        result,
+    });
+    Ok(Reply::json(
+        json!({ "job": id, "status": "started", "frames": frames }),
+    ))
+}
+
 fn video_status(host: &mut dyn Host, a: &Args) -> Reply {
     use std::sync::atomic::Ordering;
     let want = a.u64("job").ok().flatten();
@@ -1421,6 +1526,37 @@ mod tests {
         assert_ne!(Some(png), plain.png);
         ok(&mut h, "undo", json!({}));
         assert!(h.tabs[0].doc.layers.is_empty());
+    }
+
+    #[test]
+    fn animation_tools_set_motion_preview_frames_and_refuse_still_docs() {
+        let mut h = host();
+        let e = err(&mut h, "export_animation", json!({ "path": "rel.mp4" }));
+        assert!(e.contains("absolute"), "{e}");
+        let v = ok(&mut h, "set_animation", json!({ "duration": 1, "fps": 12 }));
+        assert_eq!(v["frames"], 12);
+        assert_eq!(v["animated"], false);
+        let e = err(
+            &mut h,
+            "add_effect",
+            json!({ "effect": "mosaic", "motion": { "lfos": [{ "target": "nope", "from": 1, "to": 2 }] } }),
+        );
+        assert!(e.contains("Unknown lfo target"), "{e}");
+        ok(
+            &mut h,
+            "add_effect",
+            json!({ "effect": "mosaic", "motion": { "lfos": [{ "target": "opacity", "from": 0.2, "to": 1, "cycles": 1 }] } }),
+        );
+        let f = |h: &mut HeadlessHost, k: u32| {
+            call(h, "render_preview", &json!({ "frame": k }))
+                .unwrap()
+                .png
+                .unwrap()
+        };
+        assert_ne!(f(&mut h, 0), f(&mut h, 3));
+        assert_eq!(f(&mut h, 0), f(&mut h, 12), "frames wrap around the loop");
+        let v = ok(&mut h, "get_document", json!({}));
+        assert!(v.to_string().contains("lfos"), "{v}");
     }
 
     #[test]

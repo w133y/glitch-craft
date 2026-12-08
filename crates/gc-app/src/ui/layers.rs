@@ -446,7 +446,9 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         .show(ui, |ui| buttons(ui, s));
     let drag_id = ui.scope_id().with("layers-drag");
     let dragging: Option<Vec<LayerId>> = ui.data(|d| d.get_temp(drag_id));
-    let interacting = ui.input(|i| i.pointer.any_down());
+    // Під час відтворення анімації кожен кадр — нове покоління; мініатюри не перераховуються.
+    let interacting = ui.input(|i| i.pointer.any_down())
+        || s.tabs.get(s.active).is_some_and(|t| t.anim.playing());
     let ppp = ui.pixels_per_point();
     let size_px = [(THUMB.x * ppp) as u32, (THUMB.y * ppp) as u32];
     let eye_tip = s.tr("layers-visible");

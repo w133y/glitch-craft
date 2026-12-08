@@ -1,0 +1,328 @@
+//! Ефекти «Руху»: змінюються з фазою циклу анімації (`EffectCtx::phase`, 0…1).
+//!
+//! Кожен рух робить цілу кількість циклів за анімацію, тож фаза 1 збігається з фазою 0 і
+//! цикл безшовний. Розміри задаються відносно кадру, тож прев'ю й експорт однакові.
+mod overlay;
+mod warp;
+
+pub use overlay::{DigitalRain, FilmProjector, FloatingDust, GlitchBursts, VhsTracking};
+pub use warp::{CameraMove, HeatHaze, IridescentSheen, LiquidGlass, RainOnGlass};
+
+use crate::util::hash2;
+use gc_core::Image;
+use gc_palette::Palette;
+use rayon::prelude::*;
+
+pub(crate) const TAU: f32 = std::f32::consts::TAU;
+
+/// Пікселі як f32 RGBA 0…1 для білінійної вибірки.
+pub(crate) struct Src {
+    pub w: usize,
+    pub h: usize,
+    px: Vec<[f32; 4]>,
+}
+
+impl Src {
+    pub fn new(img: &Image) -> Self {
+        Self {
+            w: img.width() as usize,
+            h: img.height() as usize,
+            px: img
+                .pixels()
+                .map(|p| {
+                    [
+                        p[0] as f32 / 255.0,
+                        p[1] as f32 / 255.0,
+                        p[2] as f32 / 255.0,
+                        p[3] as f32 / 255.0,
+                    ]
+                })
+                .collect(),
+        }
+    }
+
+    pub fn from_rgb(w: usize, h: usize, rgb: Vec<[f32; 3]>) -> Self {
+        Self {
+            w,
+            h,
+            px: rgb.into_iter().map(|c| [c[0], c[1], c[2], 1.0]).collect(),
+        }
+    }
+
+    pub fn rgb_buf(&self) -> Vec<[f32; 3]> {
+        self.px.iter().map(|p| [p[0], p[1], p[2]]).collect()
+    }
+
+    #[inline]
+    pub fn at(&self, x: i32, y: i32) -> [f32; 4] {
+        let x = x.clamp(0, self.w as i32 - 1) as usize;
+        let y = y.clamp(0, self.h as i32 - 1) as usize;
+        self.px[y * self.w + x]
+    }
+
+    /// Білінійна вибірка в координатах пікселів (центр пікселя — x + 0.5).
+    #[inline]
+    pub fn sample(&self, x: f32, y: f32) -> [f32; 4] {
+        let (x, y) = (x - 0.5, y - 0.5);
+        let (x0, y0) = (x.floor(), y.floor());
+        let (fx, fy) = (x - x0, y - y0);
+        let (x0, y0) = (x0 as i32, y0 as i32);
+        let a = self.at(x0, y0);
+        let b = self.at(x0 + 1, y0);
+        let c = self.at(x0, y0 + 1);
+        let d = self.at(x0 + 1, y0 + 1);
+        let mut o = [0.0; 4];
+        for i in 0..4 {
+            let top = a[i] + (b[i] - a[i]) * fx;
+            let bot = c[i] + (d[i] - c[i]) * fx;
+            o[i] = top + (bot - top) * fy;
+        }
+        o
+    }
+}
+
+/// Паралельно порахувати кожен піксель `f(x, y) -> rgb`; альфа — з `img`.
+pub(crate) fn render(img: &Image, f: impl Fn(u32, u32) -> [f32; 3] + Sync) -> Image {
+    let w = img.width() as usize;
+    let mut out = img.clone();
+    if w == 0 {
+        return out;
+    }
+    out.par_chunks_mut(w * 4).enumerate().for_each(|(y, row)| {
+        for x in 0..w {
+            let c = f(x as u32, y as u32);
+            for i in 0..3 {
+                row[x * 4 + i] = (c[i].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+            }
+        }
+    });
+    out
+}
+
+/// Гладке поле `f(x, y)`, пораховане на сітці з кроком `step` px і білінійно
+/// інтерпольоване — для плавних полів зсуву (у рази швидше за попіксельне).
+pub(crate) struct Field<const N: usize> {
+    gw: usize,
+    gh: usize,
+    step: f32,
+    v: Vec<[f32; N]>,
+}
+
+impl<const N: usize> Field<N> {
+    pub fn new(w: u32, h: u32, step: f32, f: impl Fn(f32, f32) -> [f32; N] + Sync) -> Self {
+        let step = step.max(1.0);
+        let gw = (w as f32 / step).ceil() as usize + 2;
+        let gh = (h as f32 / step).ceil() as usize + 2;
+        let v = (0..gw * gh)
+            .into_par_iter()
+            .map(|i| f((i % gw) as f32 * step, (i / gw) as f32 * step))
+            .collect();
+        Self { gw, gh, step, v }
+    }
+
+    #[inline]
+    pub fn at(&self, x: f32, y: f32) -> [f32; N] {
+        let (gx, gy) = (x / self.step, y / self.step);
+        let (x0, y0) = (gx.floor().max(0.0), gy.floor().max(0.0));
+        let (fx, fy) = (gx - x0, gy - y0);
+        let x0 = (x0 as usize).min(self.gw - 2);
+        let y0 = (y0 as usize).min(self.gh - 2);
+        let g = |dx: usize, dy: usize| self.v[(y0 + dy) * self.gw + x0 + dx];
+        let (a, b, c, d) = (g(0, 0), g(1, 0), g(0, 1), g(1, 1));
+        let mut o = [0.0; N];
+        for i in 0..N {
+            let top = a[i] + (b[i] - a[i]) * fx;
+            let bot = c[i] + (d[i] - c[i]) * fx;
+            o[i] = top + (bot - top) * fy;
+        }
+        o
+    }
+}
+
+/// Seed конкретного кадру: фаза в кожному кадрі своя.
+pub(crate) fn frame_seed(seed: u64, phase: f32) -> u64 {
+    seed ^ (phase.to_bits() as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+}
+
+/// Хеш у [0, 1) для індексу `i` і каналу `k`.
+#[inline]
+pub(crate) fn rnd(i: u32, k: u32, seed: u64) -> f32 {
+    hash2(i, k, seed)
+}
+
+#[inline]
+pub(crate) fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+#[inline]
+pub(crate) fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+    ]
+}
+
+#[inline]
+pub(crate) fn luma(c: [f32; 3]) -> f32 {
+    0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+}
+
+#[inline]
+pub(crate) fn rgb(c: [f32; 4]) -> [f32; 3] {
+    [c[0], c[1], c[2]]
+}
+
+/// Value-шум, періодичний по y з періодом `py` клітинок (по x — без періоду).
+pub(crate) fn pnoise(x: f32, y: f32, py: u32, seed: u64) -> f32 {
+    let (xi, yi) = (x.floor(), y.floor());
+    let s = |t: f32| t * t * (3.0 - 2.0 * t);
+    let (sx, sy) = (s(x - xi), s(y - yi));
+    let py = py.max(1) as i64;
+    let g = |dx: i64, dy: i64| {
+        let yy = (yi as i64 + dy).rem_euclid(py);
+        hash2((xi as i64 + dx) as u32, yy as u32, seed)
+    };
+    let a = g(0, 0) + (g(1, 0) - g(0, 0)) * sx;
+    let b = g(0, 1) + (g(1, 1) - g(0, 1)) * sx;
+    a + (b - a) * sy
+}
+
+/// Фрактальний шум із періодом `py` по y (кожна октава — період ×2).
+pub(crate) fn pfbm(x: f32, y: f32, py: u32, seed: u64, octaves: u32) -> f32 {
+    let (mut sum, mut amp, mut f, mut norm) = (0.0, 0.5, 1.0, 0.0);
+    for o in 0..octaves {
+        let p = py << o;
+        sum += amp * pnoise(x * f, y * f, p, seed.wrapping_add(o as u64 * 7919));
+        norm += amp;
+        amp *= 0.5;
+        f *= 2.0;
+    }
+    sum / norm
+}
+
+/// Кольори палітри від темного до світлого.
+pub(crate) fn ramp_colors(pal: &Palette) -> Vec<[f32; 3]> {
+    let mut c: Vec<_> = pal
+        .colors
+        .iter()
+        .map(|c| [c.0 as f32 / 255.0, c.1 as f32 / 255.0, c.2 as f32 / 255.0])
+        .collect();
+    c.sort_by(|a, b| luma(*a).total_cmp(&luma(*b)));
+    if c.is_empty() {
+        c = vec![[0.0; 3], [1.0; 3]];
+    }
+    c
+}
+
+/// Колір градієнта палітри в точці `t` (0 — найтемніший, 1 — найсвітліший).
+pub(crate) fn ramp(c: &[[f32; 3]], t: f32) -> [f32; 3] {
+    if c.len() == 1 {
+        let k = t.clamp(0.0, 1.0);
+        return [c[0][0] * k, c[0][1] * k, c[0][2] * k];
+    }
+    let x = t.clamp(0.0, 1.0) * (c.len() - 1) as f32;
+    let i = (x.floor() as usize).min(c.len() - 2);
+    mix3(c[i], c[i + 1], x - i as f32)
+}
+
+/// Найсвітліший колір палітри.
+pub(crate) fn brightest(pal: &Palette) -> [f32; 3] {
+    *ramp_colors(pal).last().expect("non-empty")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Category, EffectCtx, registry};
+    use gc_core::params::defaults;
+
+    fn photo(w: u32, h: u32) -> Image {
+        Image::from_fn(w, h, |x, y| {
+            let fx = x as f32 / w as f32;
+            let fy = y as f32 / h as f32;
+            let d = ((fx - 0.5).powi(2) + (fy - 0.45).powi(2)).sqrt();
+            let face = (1.0 - d * 2.5).clamp(0.0, 1.0);
+            image::Rgba([
+                (40.0 + 200.0 * face) as u8,
+                (60.0 + 150.0 * fx) as u8,
+                (90.0 + 120.0 * fy) as u8,
+                255,
+            ])
+        })
+    }
+
+    fn run(id: &str, img: &Image, phase: f32) -> Image {
+        let e = registry::get(id).unwrap();
+        let pal = gc_palette::find_builtin("Green Phosphor").unwrap().clone();
+        let ctx = EffectCtx {
+            palette: &pal,
+            seed: 5,
+            phase,
+            accel: None,
+        };
+        e.apply(img, &ctx, &defaults(e.meta().controls))
+    }
+
+    fn diff(a: &Image, b: &Image) -> f64 {
+        a.as_raw()
+            .iter()
+            .zip(b.as_raw())
+            .map(|(x, y)| (*x as f64 - *y as f64).abs())
+            .sum::<f64>()
+            / a.as_raw().len() as f64
+    }
+
+    fn motion_ids() -> Vec<&'static str> {
+        registry::all()
+            .iter()
+            .filter(|e| e.meta().category == Category::Motion)
+            .map(|e| e.meta().id)
+            .collect()
+    }
+
+    #[test]
+    fn every_motion_effect_moves_loops_and_keeps_size() {
+        let img = photo(160, 100);
+        let ids = motion_ids();
+        assert_eq!(ids.len(), 10);
+        for id in ids {
+            let a = run(id, &img, 0.0);
+            let b = run(id, &img, 0.37);
+            let again = run(id, &img, 0.0);
+            assert_eq!(a.dimensions(), img.dimensions(), "{id}");
+            assert_eq!(a, again, "{id}: deterministic");
+            assert!(
+                diff(&a, &b) > 0.05,
+                "{id}: does not move ({})",
+                diff(&a, &b)
+            );
+            // Безшовний цикл: фаза ~1 майже як фаза 0 (ефекти з покадровим шумом —
+            // плівка, спалахи — лише плавні складові, тож різниця мала, а не нуль).
+            let end = run(id, &img, 0.9999);
+            let tol = if matches!(id, "film-projector" | "glitch-bursts" | "vhs-tracking") {
+                40.0
+            } else {
+                3.0
+            };
+            assert!(diff(&a, &end) < tol, "{id}: loop seam {}", diff(&a, &end));
+        }
+    }
+
+    #[test]
+    fn helpers_ramp_field_and_periodic_noise() {
+        let pal = gc_palette::find_builtin("1-Bit").unwrap().clone();
+        let c = ramp_colors(&pal);
+        assert_eq!(ramp(&c, 0.0), [0.0; 3]);
+        assert_eq!(ramp(&c, 1.0), [1.0; 3]);
+        let f = Field::<1>::new(64, 32, 8.0, |x, y| [x + y]);
+        assert!((f.at(12.0, 4.0)[0] - 16.0).abs() < 1e-3);
+        for x in 0..10 {
+            let x = x as f32 * 0.7;
+            assert!((pnoise(x, 1.3, 6, 9) - pnoise(x, 7.3, 6, 9)).abs() < 1e-6);
+            assert!((pfbm(x, 0.4, 5, 2, 3) - pfbm(x, 5.4, 5, 2, 3)).abs() < 1e-6);
+        }
+    }
+}

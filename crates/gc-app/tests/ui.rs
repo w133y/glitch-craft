@@ -1640,6 +1640,7 @@ fn old_features_are_reachable() {
     h.state_mut().shell.open_library(LibTab::Effects);
     settle(&mut h);
     // Плитка має бути видимою: клік іде в центр її прямокутника.
+    scroll_to(&mut h, "Burkes", egui::pos2(640.0, 400.0), 570.0);
     h.get_by_label("Burkes").click();
     h.run_steps(2);
     assert_eq!(
@@ -2193,4 +2194,87 @@ fn clipboard_events_and_hotkeys_after_ui_click() {
     h.key_press_modifiers(Modifiers::COMMAND, Key::Num0);
     h.run_steps(2);
     assert_eq!(h.ctx.zoom_factor(), 1.0);
+}
+
+#[test]
+fn photo_animation_timeline_keys_motion_and_export_window() {
+    use egui_kittest::kittest::Queryable;
+    use gc_app::ui::Panel;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    assert!(!h.state().shell.tab().unwrap().is_animated());
+
+    // Перший рухомий ефект: таймлайн відкривається, цикл грає сам.
+    let mut fx = 0;
+    h.state_mut().shell.with_tab(|t| {
+        fx = t.add_effect("floating-dust");
+    });
+    assert!(run_until(&mut h, 10, |a| a
+        .shell
+        .tab()
+        .unwrap()
+        .anim
+        .playing()));
+    h.run_steps(2);
+    h.get_by_label("Export animation…");
+    let mut seen = std::collections::BTreeSet::new();
+    run_until(&mut h, 4, |a| {
+        seen.insert(a.shell.tab().unwrap().anim.frame);
+        false
+    });
+    assert!(seen.len() >= 3, "{seen:?}");
+
+    // Пробіл — пауза; → / Shift+→ — кадри.
+    h.key_press(egui::Key::Space);
+    h.run_steps(1);
+    let t = h.state().shell.tab().unwrap();
+    assert!(!t.anim.playing());
+    let f0 = t.anim.frame;
+    let n = t.doc.anim.frames();
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(1);
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowRight);
+    h.run_steps(1);
+    assert_eq!(h.state().shell.tab().unwrap().anim.frame, (f0 + 11) % n);
+
+    // Розділ «Рух» в інспекторі: коливання параметра.
+    h.state_mut().shell.with_tab(|t| t.selected = Some(fx));
+    show_panel(&mut h, Panel::Inspector);
+    h.run_steps(2);
+    scroll_to(
+        &mut h,
+        "+ Oscillate a setting",
+        egui::pos2(1240.0, 400.0),
+        530.0,
+    );
+    h.get_by_label("+ Oscillate a setting").click();
+    h.run_steps(2);
+    let lfos = |h: &Harness<'static, GlitchApp>| match &h
+        .state()
+        .shell
+        .tab()
+        .unwrap()
+        .doc
+        .find(fx)
+        .unwrap()
+        .kind
+    {
+        gc_core::LayerKind::Effect(e) => e.motion.lfos.len(),
+        _ => 0,
+    };
+    assert_eq!(lfos(&h), 1);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_steps(2);
+    assert_eq!(lfos(&h), 0);
+    settle(&mut h);
+    snap(&mut h, "30-photo-animation");
+
+    show_panel(&mut h, Panel::Timeline);
+    h.run_steps(2);
+    h.get_by_label("Export animation…").click();
+    h.run_steps(3);
+    h.get_by_label("Export animation");
+    snap(&mut h, "31-animation-export");
 }

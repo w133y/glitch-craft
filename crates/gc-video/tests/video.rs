@@ -187,3 +187,43 @@ fn video_extensions() {
     assert!(is_video_path(Path::new("x.gif")));
     assert!(!is_video_path(Path::new("x.png")));
 }
+
+#[test]
+fn photo_animation_exports_every_frame() {
+    let Some(t) = tools() else { return };
+    let img = image::RgbaImage::from_fn(96, 64, |x, y| {
+        image::Rgba([(x * 2) as u8, (y * 3) as u8, 120, 255])
+    });
+    let mut doc = gc_core::Document::new(img);
+    doc.anim = gc_core::Animation {
+        duration: 1.0,
+        fps: 8,
+    };
+    doc.layers.push(Layer::new(
+        1,
+        "rain",
+        LayerKind::Effect(Box::new(EffectInstance::new("digital-rain"))),
+    ));
+    for (format, name) in [(Format::Mp4, "anim.mp4"), (Format::Gif, "anim.gif")] {
+        let out = tmp(name);
+        let opts = ExportOptions {
+            format,
+            ..Default::default()
+        };
+        let job = gc_video::export::AnimJob {
+            doc: &doc,
+            repeat: 2,
+            opts: &opts,
+            out: &out,
+        };
+        let p = Progress::default();
+        export_animation(&t, &job, None, &p, &AtomicBool::new(false)).unwrap();
+        assert_eq!(p.done.load(std::sync::atomic::Ordering::Relaxed), 16);
+        if format == Format::Mp4 {
+            let info = probe(&t, &out).unwrap();
+            assert_eq!((info.width, info.height, info.frames), (96, 64, 16));
+        } else {
+            assert!(std::fs::metadata(&out).unwrap().len() > 1000);
+        }
+    }
+}

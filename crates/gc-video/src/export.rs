@@ -60,6 +60,7 @@ pub fn export_video(
         source: Image::new(1, 1),
         layers: job.layers.to_vec(),
         next_id: 1,
+        anim: Default::default(),
     };
     for _ in a..b {
         if cancel.load(Ordering::Relaxed) {
@@ -82,6 +83,69 @@ pub fn export_video(
         // Кадри не повторюються — кеш лише заважає.
         r.clear();
         progress.done.fetch_add(1, Ordering::Relaxed);
+    }
+    enc.finish()
+}
+
+/// Анімація фото для експорту.
+pub struct AnimJob<'a> {
+    pub doc: &'a Document,
+    /// Скільки разів поспіль записати цикл.
+    pub repeat: u32,
+    pub opts: &'a ExportOptions,
+    pub out: &'a Path,
+}
+
+/// Експорт анімації фото: кадри циклу документа (`repeat` разів поспіль) → кодер.
+pub fn export_animation(
+    tools: &Tools,
+    job: &AnimJob,
+    accel: Option<Arc<dyn Accel>>,
+    progress: &Progress,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    let (doc, repeat, out) = (job.doc, job.repeat, job.out);
+    let frames = doc.anim.frames();
+    let repeat = repeat.clamp(1, 100);
+    let total = frames as u64 * repeat as u64;
+    progress.total.store(total, Ordering::Relaxed);
+    progress.done.store(0, Ordering::Relaxed);
+    let mut opts = job.opts.clone();
+    opts.audio = false;
+    opts.speed = 1.0;
+    if opts.format == crate::Format::Gif {
+        opts.gif_fps = doc.anim.fps() as f32;
+    }
+    let mut enc = Encoder::start(
+        tools,
+        out,
+        doc.width,
+        doc.height,
+        (doc.anim.fps(), 1),
+        &opts,
+        None,
+    )?;
+    let mut r = Renderer::new(512 << 20);
+    r.set_accel(accel);
+    let mut d = doc.clone();
+    for _ in 0..repeat {
+        for k in 0..frames {
+            if cancel.load(Ordering::Relaxed) {
+                enc.abort();
+                return Err("cancelled".into());
+            }
+            d.layers.clone_from(&doc.layers);
+            gc_algos::anim::apply_frame(&mut d.layers, doc.anim, k);
+            let Some(img) = r.render_cancellable(&d, cancel) else {
+                enc.abort();
+                return Err("cancelled".into());
+            };
+            if !img.errors.is_empty() {
+                progress.frames_with_errors.fetch_add(1, Ordering::Relaxed);
+            }
+            enc.write_frame(&img.image)?;
+            progress.done.fetch_add(1, Ordering::Relaxed);
+        }
     }
     enc.finish()
 }
