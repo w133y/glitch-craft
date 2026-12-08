@@ -544,8 +544,12 @@ impl Shell {
     pub fn rasterize_selected(&mut self) {
         let Some(t) = self.tab() else { return };
         let Some(id) = t.selected else { return };
+        let is_text = t
+            .doc
+            .find(id)
+            .is_some_and(|l| matches!(l.kind, gc_core::LayerKind::Text(_)));
         let raster = match t.doc.upto(id) {
-            Some(doc) if t.can_rasterize(id) => self.render_now(&doc),
+            Some(doc) if t.can_rasterize(id) && !is_text => self.render_now(&doc),
             _ => Image::default(),
         };
         self.with_tab(|t| {
@@ -1303,6 +1307,15 @@ impl Shell {
                 ctx.request_repaint_after(d);
             }
         }
+    }
+
+    /// Новий текстовий шар (центр — `at` або середина документа).
+    pub fn add_text_layer(&mut self, at: Option<[f32; 2]>) {
+        let name = self.tr("text-default");
+        self.with_tab(|t| {
+            let at = at.unwrap_or([t.doc.width as f32 / 2.0, t.doc.height as f32 / 2.0]);
+            t.add_text(&name, &name, at);
+        });
     }
 
     pub fn with_tab(&mut self, f: impl FnOnce(&mut DocTab)) {
