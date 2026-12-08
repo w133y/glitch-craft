@@ -75,6 +75,15 @@ pub fn menu(ui: &mut egui::Ui, s: &mut Shell) {
                 s.with_tab(DocTab::redo);
             }
             ui.separator();
+            let has_sel = s.tab().is_some_and(|t| !t.targets().is_empty());
+            if item(ui, s.tr("edit-cut"), "Ctrl+X", has_sel) {
+                let ctx = ui.ctx().clone();
+                s.copy(&ctx, true);
+            }
+            if item(ui, s.tr("edit-copy"), "Ctrl+C", has_sel) {
+                let ctx = ui.ctx().clone();
+                s.copy(&ctx, false);
+            }
             if item(ui, s.tr("edit-copy-result"), "Ctrl+Shift+C", has_doc) {
                 s.copy_result();
             }

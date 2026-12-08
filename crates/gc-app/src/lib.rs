@@ -203,6 +203,9 @@ pub struct Shell {
     pub palette_editor: palettes::Editor,
     /// Керування з ШІ (MCP): міст, налаштування, діалог.
     pub ai: ai::live::AiState,
+    /// Скопійовані шари (Ctrl+C / Ctrl+X) і мітка, яку отримав системний буфер:
+    /// Ctrl+V вставляє шари, лише поки в буфері ця мітка.
+    pub layer_clip: Option<(String, Vec<gc_core::Layer>)>,
 }
 
 impl Shell {
@@ -264,6 +267,7 @@ impl Shell {
             palettes: palettes::Library::load(palettes::Library::default_dir()),
             palette_editor: palettes::Editor::default(),
             ai: Default::default(),
+            layer_clip: None,
             accel,
             tickets: VecDeque::new(),
             next_ticket: 0,
@@ -1141,9 +1145,7 @@ impl Shell {
             if pressed(sc(cmd_shift, Key::C)) {
                 self.copy_result();
             }
-            if pressed(sc(cmd, Key::V)) {
-                self.paste();
-            }
+            self.clipboard_events(ctx);
             use ui::layers::{Act, run};
             // Спершу довші комбінації: consume_shortcut не перевіряє зайві Shift / Alt.
             let cmd_alt = Modifiers::COMMAND | Modifiers::ALT;
@@ -1408,6 +1410,84 @@ impl Shell {
                 self.notify(text, true);
             }
         }
+    }
+
+    /// Ctrl+C / Ctrl+X / Ctrl+V. egui-winit перетворює ці клавіші на події Copy / Cut /
+    /// Paste (не Key), тож `consume_shortcut` їх ніколи не бачить.
+    fn clipboard_events(&mut self, ctx: &egui::Context) {
+        let events: Vec<_> = ctx.input(|i| {
+            i.events
+                .iter()
+                .filter(|e| {
+                    matches!(
+                        e,
+                        egui::Event::Copy
+                            | egui::Event::Cut
+                            | egui::Event::Paste(_)
+                            | egui::Event::PasteImage(_)
+                    )
+                })
+                .cloned()
+                .collect()
+        });
+        for e in events {
+            match e {
+                egui::Event::Copy => self.copy(ctx, false),
+                egui::Event::Cut => self.copy(ctx, true),
+                egui::Event::Paste(text) => self.paste_text(&text),
+                _ => self.paste(),
+            }
+        }
+    }
+
+    /// Ctrl+C: вибрані шари (без вибору — результат); `cut` — ще й видалити їх.
+    pub fn copy(&mut self, ctx: &egui::Context, cut: bool) {
+        let layers = self.tab().map(|t| t.copy_targets()).unwrap_or_default();
+        if layers.is_empty() {
+            if !cut {
+                self.copy_result();
+            }
+            return;
+        }
+        static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let n = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mark = format!(
+            "Glitch Craft layers #{}-{n} ({})",
+            std::process::id(),
+            layers.len()
+        );
+        ctx.copy_text(mark.clone());
+        let count = layers.len();
+        self.layer_clip = Some((mark, layers));
+        if cut {
+            self.with_tab(DocTab::delete_targets);
+        }
+        let text = self.tr1(
+            if cut {
+                "msg-layers-cut"
+            } else {
+                "msg-layers-copied"
+            },
+            "n",
+            count as i64,
+        );
+        self.notify(text, false);
+    }
+
+    /// Ctrl+V з текстом у буфері: наша мітка — скопійовані шари, інакше — зображення.
+    pub fn paste_text(&mut self, text: &str) {
+        let layers = match &self.layer_clip {
+            Some((mark, layers)) if mark.as_str() == text.trim() => layers.clone(),
+            _ => return self.paste(),
+        };
+        if self.tab().is_none() {
+            let text = self.tr("image-no-doc");
+            self.notify(text, true);
+            return;
+        }
+        self.with_tab(|t| {
+            t.paste_layers(&layers);
+        });
     }
 
     /// Вставити зображення з буфера: шаром у відкритий документ або новим документом.
