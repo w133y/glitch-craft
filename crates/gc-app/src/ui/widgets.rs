@@ -230,6 +230,10 @@ pub fn adjustment_values(ui: &mut egui::Ui, id: &str, t: &I18n, a: &mut Adjustme
             }
         });
     }
+    egui::CollapsingHeader::new(egui::RichText::new(t.tr("curves-title")).strong())
+        .id_salt((id, "curves"))
+        .default_open(!a.curves.is_identity())
+        .show(ui, |ui| super::curves::editor(ui, id, t, &mut a.curves));
 }
 
 /// Смужка кольорів палітри.

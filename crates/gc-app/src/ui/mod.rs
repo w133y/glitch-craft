@@ -1,5 +1,6 @@
 //! Розкладка вікна: меню, options bar, тулбар, вкладки документів + полотно, dock-панелі, статус.
 mod chrome;
+pub mod curves;
 mod effects;
 mod export;
 mod help;
