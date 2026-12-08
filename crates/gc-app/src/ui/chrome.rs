@@ -134,9 +134,17 @@ pub fn menu(ui: &mut egui::Ui, s: &mut Shell) {
                 }
             }
             ui.separator();
-            if ui.button(s.tr("window-reset")).clicked() {
-                s.reset_layout = true;
-            }
+            ui.menu_button(s.tr("ws-menu"), |ui| {
+                for w in super::Workspace::ALL {
+                    if ui.button(s.tr(w.key())).clicked() {
+                        s.workspace = Some(w);
+                    }
+                }
+                ui.separator();
+                if ui.button(s.tr("window-reset")).clicked() {
+                    s.workspace = Some(super::Workspace::Standard);
+                }
+            });
         });
         ui.menu_button(s.tr("menu-help"), |ui| {
             if item(ui, s.tr("help-shortcuts"), "F1", true) {

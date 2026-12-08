@@ -741,6 +741,25 @@ fn workspace_layout_toggle_and_persist() {
     );
     settle(&mut h);
     snap(&mut h, "14-custom-layout");
+    // Робочі простори: «Відео» — таймлайн; «Мінімальний» — лише полотно й Інспектор.
+    h.state_mut().shell.workspace = Some(ui::Workspace::Video);
+    h.run_steps(2);
+    assert!(h.state().dock.find_tab(&Panel::Timeline).is_some());
+    h.state_mut().shell.workspace = Some(ui::Workspace::Minimal);
+    h.run_steps(2);
+    let all = tabs(&h.state().dock)
+        .into_iter()
+        .map(|(_, t)| t)
+        .collect::<Vec<_>>();
+    assert_eq!(all, [Panel::Canvas, Panel::Inspector]);
+    // Хрестиків на вкладках панелей немає (закриття — меню «Вікно»).
+    use egui_kittest::kittest::Queryable;
+    assert!(h.query_by_label("Інспектор").is_some());
+    assert_eq!(
+        h.query_all_by_label("×").count(),
+        1,
+        "only the document tab"
+    );
 }
 
 #[test]
