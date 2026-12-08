@@ -7,11 +7,11 @@ pub mod falloff;
 mod help;
 mod history;
 pub mod image_menu;
+mod inspector;
 pub mod layers;
 mod palettes;
 mod postfx;
 mod presets;
-mod properties;
 mod timeline;
 mod tools;
 pub mod widgets;
@@ -27,8 +27,8 @@ pub enum Panel {
     Timeline,
     Effects,
     Presets,
-    Properties,
-    PostFx,
+    /// Усе про вибраний шар (колишні «Властивості» й «Постобробка»).
+    Inspector,
     Layers,
     History,
 }
@@ -41,12 +41,11 @@ pub fn focus_panel(dock: &mut DockState<Panel>, p: Panel) {
 }
 
 /// Панелі, які можна закрити й знову відкрити з меню «Вікно» (усі, крім полотна).
-pub const WINDOW_PANELS: [Panel; 7] = [
+pub const WINDOW_PANELS: [Panel; 6] = [
     Panel::Effects,
     Panel::Presets,
     Panel::History,
-    Panel::Properties,
-    Panel::PostFx,
+    Panel::Inspector,
     Panel::Layers,
     Panel::Timeline,
 ];
@@ -58,15 +57,13 @@ pub fn panel_key(p: Panel) -> &'static str {
         Panel::Timeline => "panel-timeline",
         Panel::Effects => "panel-effects",
         Panel::Presets => "panel-presets",
-        Panel::Properties => "panel-properties",
-        Panel::PostFx => "panel-postfx",
+        Panel::Inspector => "panel-inspector",
         Panel::Layers => "panel-layers",
         Panel::History => "panel-history",
     }
 }
 
-/// Полотно ліворуч; праворуч: Ефекти / Пресети / Історія, нижче Властивості / Постобробка,
-/// ще нижче Шари.
+/// Полотно ліворуч; праворуч: Ефекти / Пресети / Історія, нижче Інспектор, ще нижче Шари.
 pub fn default_dock() -> DockState<Panel> {
     let mut d = DockState::new(vec![Panel::Canvas]);
     let s = d.main_surface_mut();
@@ -75,7 +72,7 @@ pub fn default_dock() -> DockState<Panel> {
         0.72,
         vec![Panel::Effects, Panel::Presets, Panel::History],
     );
-    let [_, rest] = s.split_below(right, 0.42, vec![Panel::Properties, Panel::PostFx]);
+    let [_, rest] = s.split_below(right, 0.42, vec![Panel::Inspector]);
     s.split_below(rest, 0.56, vec![Panel::Layers]);
     d
 }
@@ -128,10 +125,9 @@ pub fn ensure_panel(dock: &mut DockState<Panel>, p: Panel) {
         return;
     }
     let neighbour = [
-        Panel::Properties,
+        Panel::Inspector,
         Panel::Effects,
         Panel::Layers,
-        Panel::PostFx,
         Panel::Presets,
         Panel::History,
     ]
@@ -172,30 +168,7 @@ impl TabViewer for Viewer<'_> {
     }
 
     fn title(&mut self, tab: &mut Panel) -> egui::WidgetText {
-        let key = match tab {
-            Panel::Canvas => "panel-canvas",
-            Panel::Timeline => "panel-timeline",
-            Panel::Effects => "panel-effects",
-            Panel::Presets => "panel-presets",
-            Panel::Properties => "panel-properties",
-            Panel::PostFx => {
-                let n = self.shell.tab().and_then(|t| {
-                    let l = t.doc.find(t.selected?)?;
-                    match &l.kind {
-                        gc_core::LayerKind::Effect(e) => Some(postfx::enabled_count(&e.post)),
-                        _ => None,
-                    }
-                });
-                let title = self.shell.tr("panel-postfx");
-                return match n {
-                    Some(n) if n > 0 => format!("{title} ({n})").into(),
-                    _ => title.into(),
-                };
-            }
-            Panel::Layers => "panel-layers",
-            Panel::History => "panel-history",
-        };
-        self.shell.tr(key).into()
+        self.shell.tr(panel_key(*tab)).into()
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Panel) {
@@ -207,8 +180,7 @@ impl TabViewer for Viewer<'_> {
             Panel::Timeline => timeline::show(ui, self.shell),
             Panel::Effects => effects::show(ui, self.shell),
             Panel::Presets => presets::show(ui, self.shell),
-            Panel::Properties => properties::show(ui, self.shell),
-            Panel::PostFx => postfx::show(ui, self.shell),
+            Panel::Inspector => inspector::show(ui, self.shell),
             Panel::Layers => layers::show(ui, self.shell),
             Panel::History => history::show(ui, self.shell),
         }
@@ -225,7 +197,7 @@ impl TabViewer for Viewer<'_> {
     fn scroll_bars(&self, tab: &Panel) -> [bool; 2] {
         // Шари й Ефекти прокручуються самі (щоб кнопки/пошук лишалися на місці).
         match tab {
-            Panel::Properties | Panel::PostFx | Panel::History => [false, true],
+            Panel::Inspector | Panel::History => [false, true],
             Panel::Effects | Panel::Presets | Panel::Layers | Panel::Canvas | Panel::Timeline => {
                 [false, false]
             }

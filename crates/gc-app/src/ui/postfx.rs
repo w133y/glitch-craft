@@ -1,10 +1,10 @@
-//! Панель «Постобробка»: картки ефектів після алгоритму (корекції, тонування, хроматика,
-//! JPEG-збої, світіння) для вибраного шару-ефекту. Перемикач у заголовку картки.
+//! Розділ Інспектора «Постобробка»: картки ефектів після алгоритму (корекції, тонування,
+//! хроматика, JPEG-збої, світіння). Перемикач у заголовку картки.
 use super::widgets::{self, grid};
 use crate::i18n::I18n;
-use crate::{Shell, theme};
+use crate::theme;
 use eframe::egui::{self, RichText};
-use gc_core::{LayerKind, PostFx};
+use gc_core::PostFx;
 
 /// Скільки частин постобробки увімкнено.
 pub fn enabled_count(p: &PostFx) -> usize {
@@ -18,40 +18,6 @@ pub fn enabled_count(p: &PostFx) -> usize {
     .iter()
     .filter(|e| **e)
     .count()
-}
-
-pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
-    let selected = s.tab().and_then(|t| {
-        let l = t.doc.find(t.selected?)?;
-        match &l.kind {
-            LayerKind::Effect(e) => Some((l.id, l.name.clone(), e.post.clone())),
-            _ => None,
-        }
-    });
-    let Some((id, name, mut post)) = selected else {
-        ui.label(RichText::new(s.tr("post-no-effect")).color(theme::TEXT_DIM));
-        return;
-    };
-    ui.label(RichText::new(s.tr1("post-for", "name", name)).strong());
-    ui.label(
-        RichText::new(s.tr("post-hint"))
-            .small()
-            .color(theme::TEXT_DIM),
-    );
-    ui.add_space(4.0);
-    cards(ui, &s.i18n, &mut post);
-    let changed = s
-        .tab()
-        .and_then(|t| t.doc.find(id))
-        .is_some_and(|l| matches!(&l.kind, LayerKind::Effect(e) if e.post != post));
-    if changed {
-        s.with_tab(|t| {
-            t.begin_edit(id);
-            if let Some(LayerKind::Effect(e)) = t.doc.find_mut(id).map(|l| &mut l.kind) {
-                e.post = post;
-            }
-        });
-    }
 }
 
 /// Картка: перемикач і назва, опис; параметри — лише коли увімкнено.

@@ -190,7 +190,7 @@ fn lens_menu(ui: &mut egui::Ui, s: &mut Shell) {
                     s.with_tab(|t| {
                         t.add_lens_tool(tool, &name);
                     });
-                    s.focus_panel = Some(super::Panel::Properties);
+                    s.focus_panel = Some(super::Panel::Inspector);
                     ui.close();
                 }
             }

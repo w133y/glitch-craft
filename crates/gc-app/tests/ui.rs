@@ -88,6 +88,26 @@ fn settle(h: &mut Harness<'static, GlitchApp>) {
     h.run_steps(3);
 }
 
+/// Прокручувати панель під `at`, доки вузол із підписом не стане видно (низ ≤ `max_y`).
+fn scroll_to(h: &mut Harness<'static, GlitchApp>, label: &str, at: egui::Pos2, max_y: f32) {
+    use egui_kittest::kittest::Queryable;
+    for _ in 0..30 {
+        if h.get_by_label(label).rect().bottom() <= max_y {
+            return;
+        }
+        h.event(egui::Event::PointerMoved(at));
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -120.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.run_steps(2);
+    }
+    panic!("could not scroll to {label}");
+}
+
 fn show_panel(h: &mut Harness<'static, GlitchApp>, p: gc_app::ui::Panel) {
     let dock = &mut h.state_mut().dock;
     let path = dock.find_tab(&p).expect("panel");
@@ -564,13 +584,17 @@ fn try_on_then_apply_or_cancel() {
 #[test]
 fn postfx_panel() {
     use egui_kittest::kittest::Queryable;
+    use gc_app::ui::Panel;
     let mut h = harness();
+    let mut d = egui_dock::DockState::new(vec![Panel::Canvas]);
+    d.main_surface_mut()
+        .split_right(egui_dock::NodeIndex::root(), 0.66, vec![Panel::Inspector]);
+    h.state_mut().dock = d;
     h.state_mut().shell.add_tab(sample_tab());
     settle(&mut h);
-    // Посилання у «Властивостях» відкриває панель «Постобробка».
-    h.get_by_label("Постобробка: увімкнено 1 ⏵").click();
-    h.run_steps(3);
-    h.get_by_label("Постобробка шару «Atkinson»");
+    // Розділ Інспектора «Постобробка (1)» розгорнутий, бо одна картка ввімкнена.
+    let x = h.get_by_label("Постобробка (1)").rect().center().x;
+    scroll_to(&mut h, "Тонування", egui::pos2(x, 450.0), 860.0);
     // Увімкнути тонування карткою.
     h.get_by_label("Тонування").click();
     h.run_steps(2);
@@ -707,10 +731,8 @@ fn layers_panel_select_drag_menu_rename() {
     }
     let [a, b, c] = [0, 1, 2].map(|i| t.doc.layers[i].id);
     h.state_mut().shell.add_tab(t);
-    // Більше місця для шарів: без «Властивостей» і «Постобробки».
-    for p in [Panel::Properties, Panel::PostFx] {
-        gc_app::ui::close_panel(&mut h.state_mut().dock, p);
-    }
+    // Більше місця для шарів: без Інспектора.
+    gc_app::ui::close_panel(&mut h.state_mut().dock, Panel::Inspector);
     settle(&mut h);
     show_panel(&mut h, Panel::Layers);
     h.run_steps(2);
@@ -1011,7 +1033,7 @@ fn random_style_and_random_params() {
     // Застосувати (Enter): група вибрана; у Властивостях — «Сила» і «🎲 Варіація».
     h.key_press(egui::Key::Enter);
     h.run_steps(2);
-    show_panel(&mut h, gc_app::ui::Panel::Properties);
+    show_panel(&mut h, gc_app::ui::Panel::Inspector);
     h.run_steps(2);
     let tab = h.state().shell.tab().unwrap();
     let group = tab.selected.unwrap();
@@ -1103,7 +1125,7 @@ fn curves_editor_points_and_presets() {
     h.state_mut().shell.set_lang(Lang::En);
     let mut d = egui_dock::DockState::new(vec![Panel::Canvas]);
     d.main_surface_mut()
-        .split_right(egui_dock::NodeIndex::root(), 0.6, vec![Panel::Properties]);
+        .split_right(egui_dock::NodeIndex::root(), 0.6, vec![Panel::Inspector]);
     h.state_mut().dock = d;
     let mut tab = sample_tab();
     let adj = tab
@@ -1200,14 +1222,18 @@ fn lens_tool_and_falloff_handles() {
     h.state_mut().shell.set_lang(Lang::En);
     let mut d = egui_dock::DockState::new(vec![Panel::Canvas]);
     d.main_surface_mut()
-        .split_right(egui_dock::NodeIndex::root(), 0.66, vec![Panel::Properties]);
+        .split_right(egui_dock::NodeIndex::root(), 0.66, vec![Panel::Inspector]);
     h.state_mut().dock = d;
     h.state_mut().shell.add_tab(sample_tab());
     settle(&mut h);
     let steps = |h: &Harness<'static, GlitchApp>| h.state().shell.tab().unwrap().history.position();
     let s0 = steps(&h);
     // Шар ⏵ Лінза й світло ⏵ Віньєтка — один крок, шар вибрано, розподіл є.
-    h.get_by_label("Layer").click();
+    // «Layer» — і меню, і розділ Інспектора; меню — найвище.
+    h.query_all_by_label("Layer")
+        .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+        .unwrap()
+        .click();
     h.run_steps(2);
     h.get_by_label("Lens and light").click();
     h.run_steps(2);
@@ -1284,7 +1310,11 @@ fn lens_tool_and_falloff_handles() {
     settle(&mut h);
     snap(&mut h, "24-falloff-handles");
     // Кольоровий градієнт — шар із кольором за відстанню, розділ «Розподіл» відкритий.
-    h.get_by_label("Layer").click();
+    // «Layer» — і меню, і розділ Інспектора; меню — найвище.
+    h.query_all_by_label("Layer")
+        .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+        .unwrap()
+        .click();
     h.run_steps(2);
     h.get_by_label("Lens and light").click();
     h.run_steps(2);
@@ -1320,7 +1350,7 @@ fn ascii_layer_text_controls_and_export() {
     tab.selected = Some(id);
     h.state_mut().shell.add_tab(tab);
     settle(&mut h);
-    show_panel(&mut h, gc_app::ui::Panel::Properties);
+    show_panel(&mut h, gc_app::ui::Panel::Inspector);
     h.run_steps(3);
     assert_eq!(h.state().shell.ascii_layer(), Some(id));
     // Текстове поле фрази й кнопка експорту — у властивостях шару.
