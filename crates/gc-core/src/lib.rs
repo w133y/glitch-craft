@@ -1,3 +1,4 @@
+pub mod curves;
 pub mod doc;
 pub mod fx;
 pub mod history;
@@ -6,6 +7,7 @@ pub mod preset;
 pub mod project;
 pub mod transform;
 
+pub use curves::{Curve, CurvePreset, Curves};
 pub use doc::{DocError, Document, EffectInstance, ImageLayer, Layer, LayerId, LayerKind, Mask};
 pub use fx::{Adjustments, BlendMode, Chromatic, EpsilonGlow, JpegGlitch, PostFx, Tint};
 pub use image::RgbaImage as Image;

@@ -9,12 +9,23 @@ struct P {
     m10: f32, m11: f32, m12: f32, m20: f32,
     m21: f32, m22: f32, gray: u32, thr: u32,
     t: f32, tw: f32, invert: u32, has_sat: u32,
+    has_curves: u32,
 }
 @group(0) @binding(0) var<uniform> p: P;
 @group(0) @binding(1) var<storage, read> src: array<u32>;
 @group(0) @binding(2) var<storage, read_write> a: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read_write> b: array<vec4<f32>>;
 @group(0) @binding(4) var<storage, read_write> out: array<u32>;
+// Криві: три таблиці по 256 (R, G, B), між елементами — лінійно (як gc_core::curves::lut).
+@group(0) @binding(5) var<storage, read> curves: array<f32>;
+
+fn curve(ch: u32, v: f32) -> f32 {
+    let x = clamp(v, 0.0, 1.0) * 255.0;
+    let i = min(u32(x), 254u);
+    let f = x - f32(i);
+    let k = ch * 256u + i;
+    return curves[k] + (curves[k + 1u] - curves[k]) * f;
+}
 
 fn at(x: i32, y: i32) -> vec3<f32> {
     let cx = clamp(x, 0, i32(p.w) - 1);
@@ -89,6 +100,9 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
             var c0: vec3<f32>;
             if (p.op == 6u) { c0 = unpack(src[i]).rgb; } else { c0 = a[i].rgb; }
             var c = vec3<f32>(tone(c0.r), tone(c0.g), tone(c0.b));
+            if (p.has_curves != 0u) {
+                c = vec3<f32>(curve(0u, c.r), curve(1u, c.g), curve(2u, c.b));
+            }
             if (p.has_sat != 0u) {
                 let l = luma(c);
                 c = clamp(l + (c - l) * p.sat, vec3<f32>(0.0), vec3<f32>(1.0));

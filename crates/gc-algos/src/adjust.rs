@@ -1,5 +1,5 @@
 //! Корекції зображення: denoise → blur → sharpen → brightness → contrast → gamma →
-//! shadows/midtones/highlights → saturation → hue → grayscale → threshold → invert.
+//! shadows/midtones/highlights → криві → saturation → hue → grayscale → threshold → invert.
 use crate::util::{gaussian_rgb, luma, to_f32_buf};
 use gc_core::{Adjustments, Image};
 use rayon::prelude::*;
@@ -74,7 +74,12 @@ pub fn hue_matrix(deg: f32) -> [[f32; 3]; 3] {
 }
 
 /// Поточкові корекції одного пікселя (усе після sharpen).
-fn point(a: &Adjustments, hue: Option<[[f32; 3]; 3]>, c: [f32; 3]) -> [f32; 3] {
+fn point(
+    a: &Adjustments,
+    hue: Option<[[f32; 3]; 3]>,
+    curves: Option<&[[f32; 256]; 3]>,
+    c: [f32; 3],
+) -> [f32; 3] {
     let (b, k, g) = (
         a.brightness / 100.0,
         a.contrast / 100.0,
@@ -90,6 +95,9 @@ fn point(a: &Adjustments, hue: Option<[[f32; 3]; 3]>, c: [f32; 3]) -> [f32; 3] {
         v += ha * v * v * (1.0 - v);
         v.clamp(0.0, 1.0).powf(mexp)
     });
+    if let Some(t) = curves {
+        c = [0, 1, 2].map(|k| gc_core::curves::lut(&t[k], c[k]));
+    }
     if a.saturation != 100.0 {
         let l = luma(c);
         let s = a.saturation / 100.0;
@@ -151,7 +159,9 @@ pub fn apply_adjustments(img: &Image, a: &Adjustments) -> Image {
         });
     }
     let hue = (a.hue.rem_euclid(360.0) != 0.0).then(|| hue_matrix(a.hue));
-    buf.par_iter_mut().for_each(|c| *c = point(a, hue, *c));
+    let curves = (!a.curves.is_identity()).then(|| a.curves.tables());
+    buf.par_iter_mut()
+        .for_each(|c| *c = point(a, hue, curves.as_ref(), *c));
     write_back(img, &buf)
 }
 
@@ -184,6 +194,26 @@ mod tests {
         let r = apply_adjustments(&g, &adj(|a| a.brightness = 150.0));
         assert_eq!(r.get_pixel(0, 3).0[3], 77);
         assert_eq!(r.dimensions(), g.dimensions());
+    }
+
+    #[test]
+    fn curves_apply_per_channel() {
+        let g = grad();
+        let inv = apply_adjustments(&g, &adj(|a| a.invert = true));
+        let curve = adj(|a| a.curves = gc_core::Curves::preset(gc_core::CurvePreset::Invert));
+        assert!(!curve.is_identity());
+        assert_eq!(apply_adjustments(&g, &curve), inv);
+        // Лише червоний канал: зелений і синій не змінюються.
+        let red = adj(|a| a.curves.r = gc_core::Curve(vec![[0.0, 0.0], [0.5, 0.9], [1.0, 1.0]]));
+        let r = apply_adjustments(&g, &red);
+        for (p, q) in g.pixels().zip(r.pixels()) {
+            assert!(q[0] >= p[0]);
+            assert_eq!(q.0[1..], p.0[1..]);
+        }
+        // Тотожні точки — тотожне перетворення.
+        let same =
+            adj(|a| a.curves.master = gc_core::Curve(vec![[0.0, 0.0], [0.4, 0.4], [1.0, 1.0]]));
+        assert!(same.is_identity());
     }
 
     #[test]

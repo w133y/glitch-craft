@@ -78,6 +78,9 @@ pub struct Adjustments {
     pub threshold_level: f32,
     /// 0–100.
     pub threshold_smoothing: f32,
+    /// Криві (після тонових корекцій, до насиченості). Тотожні — не пишуться в проєкт.
+    #[serde(skip_serializing_if = "crate::curves::Curves::is_identity")]
+    pub curves: crate::curves::Curves,
 }
 
 impl Default for Adjustments {
@@ -100,6 +103,7 @@ impl Default for Adjustments {
             threshold: false,
             threshold_level: 50.0,
             threshold_smoothing: 0.0,
+            curves: Default::default(),
         }
     }
 }
@@ -110,6 +114,11 @@ impl Adjustments {
         !self.enabled
             || Self {
                 enabled: true,
+                curves: if self.curves.is_identity() {
+                    Default::default()
+                } else {
+                    self.curves.clone()
+                },
                 ..self.clone()
             } == Self::default()
     }
@@ -281,6 +290,7 @@ impl Adjustments {
         cl(&mut self.denoise, 0.0, 100.0, 0.0);
         cl(&mut self.threshold_level, 0.0, 100.0, 50.0);
         cl(&mut self.threshold_smoothing, 0.0, 100.0, 0.0);
+        self.curves.clamp();
     }
 }
 
@@ -325,6 +335,18 @@ mod tests {
         let p: PostFx = serde_json::from_str(r#"{"tint":{"opacity":20}}"#).unwrap();
         assert_eq!(p.tint.opacity, 20.0);
         assert_eq!(p.tint.color, Rgb(255, 0, 255));
+    }
+
+    #[test]
+    fn curves_roundtrip_and_are_omitted_when_identity() {
+        let a = Adjustments::default();
+        assert!(!serde_json::to_string(&a).unwrap().contains("curves"));
+        let mut b = Adjustments::default();
+        b.curves = crate::Curves::preset(crate::CurvePreset::FadedFilm);
+        let j = serde_json::to_string(&b).unwrap();
+        assert!(j.contains("curves"));
+        let back: Adjustments = serde_json::from_str(&j).unwrap();
+        assert_eq!(back, b);
     }
 
     #[test]
