@@ -620,6 +620,50 @@ fn params(
     }
 }
 
+/// Сітка іконок форм для сегментованих ефектів (замість довгого списку назв).
+fn shape_grid(ui: &mut egui::Ui, t: &I18n, options: &[&str], v: &mut String) {
+    const PX: u32 = 40;
+    ui.set_min_width(6.0 * 40.0);
+    egui::Grid::new("shape-grid")
+        .spacing(egui::vec2(4.0, 4.0))
+        .show(ui, |ui| {
+            for (i, o) in options.iter().enumerate() {
+                let tip = widgets::opt_label(t, o);
+                let btn = if *o == "none" {
+                    egui::Button::new("—").min_size(egui::vec2(34.0, 34.0))
+                } else {
+                    let tex = shape_texture(ui.ctx(), o, PX);
+                    egui::Button::image(
+                        egui::Image::new(&tex).fit_to_exact_size(egui::vec2(26.0, 26.0)),
+                    )
+                };
+                if ui.add(btn.selected(v == o)).on_hover_text(tip).clicked() {
+                    *v = o.to_string();
+                    ui.close();
+                }
+                if i % 6 == 5 {
+                    ui.end_row();
+                }
+            }
+        });
+}
+
+fn shape_texture(ctx: &egui::Context, name: &str, px: u32) -> egui::TextureHandle {
+    let id = egui::Id::unique("shape-icon").with(name);
+    if let Some(tex) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return tex;
+    }
+    let cov = gc_algos::motion::shapes::shape_icon(name, px);
+    let rgba: Vec<u8> = cov
+        .iter()
+        .flat_map(|&a| [235, 235, 240, (a.clamp(0.0, 1.0) * 255.0) as u8])
+        .collect();
+    let img = egui::ColorImage::from_rgba_unmultiplied([px as usize, px as usize], &rgba);
+    let tex = ctx.load_texture(format!("shape-{name}"), img, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|d| d.insert_temp(id, tex.clone()));
+    tex
+}
+
 fn control(ui: &mut egui::Ui, t: &I18n, c: &gc_core::ControlDef, e: &mut EffectInstance) {
     let label = widgets::ctl_label(t, c.label);
     match c.control {
@@ -646,10 +690,16 @@ fn control(ui: &mut egui::Ui, t: &I18n, c: &gc_core::ControlDef, e: &mut EffectI
         Control::Dropdown { options, .. } => {
             ui.label(&label);
             let mut v = e.params.text(c.id).to_string();
+            let shapes = std::ptr::eq(options, gc_algos::motion::shapes::SHAPES)
+                || std::ptr::eq(options, gc_algos::motion::shapes::SHAPES_OR_NONE);
             egui::ComboBox::from_id_salt(("dd", c.id))
                 .selected_text(widgets::opt_label(t, &v))
                 .width(ui.available_width())
                 .show_ui(ui, |ui| {
+                    if shapes {
+                        shape_grid(ui, t, options, &mut v);
+                        return;
+                    }
                     for o in options {
                         ui.selectable_value(&mut v, o.to_string(), widgets::opt_label(t, o));
                     }

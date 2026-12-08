@@ -4,9 +4,10 @@
 //! цикл безшовний. Розміри задаються відносно кадру, тож прев'ю й експорт однакові.
 mod led;
 mod overlay;
+pub mod shapes;
 mod warp;
 
-pub use led::LedScreen;
+pub use led::{LedScreen, led_control_shown};
 pub use overlay::{DigitalRain, FilmProjector, FloatingDust, GlitchBursts, VhsTracking};
 pub use warp::{CameraMove, HeatHaze, IridescentSheen, LiquidGlass, RainOnGlass};
 
