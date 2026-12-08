@@ -61,6 +61,7 @@ pub enum Tool {
     Brush,
     Eraser,
     Text,
+    Pen,
 }
 
 /// Що показано на полотні для вкладки.
@@ -169,6 +170,11 @@ pub struct Shell {
     pub feather: f32,
     /// Точки виділення, яке зараз тягнуть (координати документа).
     pub sel_drag: Option<Vec<[f32; 2]>>,
+    /// Контур, який зараз малює «Перо», і що ним тягнуть.
+    pub pen: Option<ui::pen::PenDraft>,
+    pub pen_drag: Option<ui::pen::PenDrag>,
+    /// Заокруглення кутів пера, 0–100 %.
+    pub pen_round: f32,
     /// Перетягування шару-зображення інструментом «Переміщення»:
     /// (шар, його позиція на початку, точка натискання в координатах документа).
     pub move_drag: Option<(LayerId, [i32; 2], [f32; 2])>,
@@ -246,6 +252,9 @@ impl Shell {
             brush: mask_paint::Brush::default(),
             feather: 0.0,
             sel_drag: None,
+            pen: None,
+            pen_drag: None,
+            pen_round: 0.0,
             move_drag: None,
             falloff_drag: None,
             text_drag: None,
@@ -1153,6 +1162,19 @@ impl Shell {
                 self.copy_result();
             }
             self.clipboard_events(ctx);
+            // Чернетка пера перехоплює Enter / Esc / Backspace / Delete.
+            if self.pen.is_some() {
+                if pressed(sc(Modifiers::NONE, Key::Enter)) {
+                    ui::pen::finish(self);
+                } else if pressed(sc(Modifiers::NONE, Key::Escape)) {
+                    self.pen = None;
+                    self.pen_drag = None;
+                } else if pressed(sc(Modifiers::NONE, Key::Backspace))
+                    || pressed(sc(Modifiers::NONE, Key::Delete))
+                {
+                    ui::pen::undo_node(self);
+                }
+            }
             use ui::layers::{Act, run};
             // Спершу довші комбінації: consume_shortcut не перевіряє зайві Shift / Alt.
             let cmd_alt = Modifiers::COMMAND | Modifiers::ALT;
@@ -1232,6 +1254,7 @@ impl Shell {
                         (Key::B, Tool::Brush),
                         (Key::E, Tool::Eraser),
                         (Key::T, Tool::Text),
+                        (Key::P, Tool::Pen),
                     ] {
                         if i.key_pressed(k) {
                             tool = Some(t);

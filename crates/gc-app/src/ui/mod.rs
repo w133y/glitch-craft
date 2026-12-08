@@ -13,6 +13,7 @@ pub mod layers;
 pub mod library;
 mod motion;
 mod palettes;
+pub mod pen;
 mod postfx;
 pub mod style;
 pub mod text;
