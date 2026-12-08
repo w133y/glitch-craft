@@ -197,6 +197,7 @@ pub fn kind_icon(k: &LayerKind) -> &'static str {
         LayerKind::Adjustment(_) => "◑",
         LayerKind::Image(_) => "🖼",
         LayerKind::Group { .. } => "📁",
+        LayerKind::Text(_) => "Ｔ",
     }
 }
 

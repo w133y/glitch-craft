@@ -76,6 +76,20 @@ impl Transform {
     }
 }
 
+/// Точка документа `w`×`h` після трансформації.
+fn point(t: Transform, x: f32, y: f32, w: u32, h: u32) -> (f32, f32) {
+    let (w, h) = (w as f32, h as f32);
+    match t {
+        Transform::Rot90 => (h - y, x),
+        Transform::Rot180 => (w - x, h - y),
+        Transform::Rot270 => (y, w - x),
+        Transform::FlipH => (w - x, y),
+        Transform::FlipV => (x, h - y),
+        Transform::Crop { x: cx, y: cy, .. } => (x - cx as f32, y - cy as f32),
+        Transform::Resize { w: nw, h: nh } => (x * nw as f32 / w, y * nh as f32 / h),
+    }
+}
+
 /// Розмір зображення `iw`×`ih` після зміни розміру документа `w`×`h` → `nw`×`nh`.
 fn scaled(iw: u32, ih: u32, w: u32, h: u32, nw: u32, nh: u32) -> (u32, u32) {
     let f = |v: u32, a: u32, b: u32| ((v as f64 * b as f64 / a as f64).round() as u32).max(1);
@@ -110,6 +124,24 @@ fn layers(ls: &mut [Layer], t: Transform, w: u32, h: u32) {
                 (im.x, im.y) = (x, y);
             }
             LayerKind::Group { children } => layers(children, t, w, h),
+            LayerKind::Text(tx) => {
+                // Текст лишається читабельним: зсувається центр, поворот додається,
+                // при віддзеркаленні дзеркалиться лише кут.
+                (tx.x, tx.y) = point(t, tx.x, tx.y, w, h);
+                tx.rotation = match t {
+                    Transform::Rot90 => tx.rotation + 90.0,
+                    Transform::Rot180 => tx.rotation + 180.0,
+                    Transform::Rot270 => tx.rotation + 270.0,
+                    Transform::FlipH | Transform::FlipV => -tx.rotation,
+                    _ => tx.rotation,
+                }
+                .rem_euclid(360.0);
+                if let Transform::Resize { w: nw, h: nh } = t {
+                    let k = ((nw as f32 / w as f32) * (nh as f32 / h as f32)).sqrt();
+                    tx.size = (tx.size * k).max(1.0);
+                    tx.box_width = tx.box_width.map(|b| b * k);
+                }
+            }
             LayerKind::Effect(_) | LayerKind::Adjustment(_) => {}
         }
     }
