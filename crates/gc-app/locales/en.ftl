@@ -873,3 +873,24 @@ ws-menu = Workspace
 ws-standard = Standard
 ws-video = Video
 ws-minimal = Minimal
+
+## ШІ (MCP)
+help-ai = Connect AI…
+ai-title = Connect AI
+ai-intro = An AI assistant (Claude Desktop, Claude Code or another MCP client) can work in Glitch Craft: add effects, presets and text, change layers, render previews and export. Every change it makes is one step in History.
+ai-allow = Allow AI to control the app
+ai-allow-tip = When off, the app does not listen for AI connections; the AI then works on its own copies of files in the background.
+ai-state-off = Off: AI tools work only in the background, without this window.
+ai-state-listening = Waiting for an AI client on local port { $port }.
+ai-state-connected = AI connected ({ $n }).
+ai-state-error = Could not start: { $err }
+ai-desktop = Claude Desktop
+ai-desktop-hint = Settings ⏵ Developer ⏵ Edit Config: add this to claude_desktop_config.json and restart Claude.
+ai-code = Claude Code
+ai-headless = When Glitch Craft is not running, the same tools work on documents in memory.
+ai-no-server = glitch-craft-mcp was not found next to the app.
+ai-copy = Copy
+ai-badge = ◎ AI
+ai-badge-tip = An AI assistant is connected. Click for details.
+msg-ai-did = AI: { $tool }
+msg-ai-failed = AI: { $err }

@@ -2009,3 +2009,62 @@ fn library_styles_try_on_and_apply() {
     assert_eq!(t.history.position(), s0 + 1);
     assert!(!h.state().shell.library_open);
 }
+
+#[test]
+fn ai_dialog_toggle_and_live_call() {
+    use egui_kittest::kittest::Queryable;
+    let dir = std::env::temp_dir().join(format!("gc-ui-ai-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    h.state_mut().shell.ai.dir = Some(dir.clone());
+    settle(&mut h);
+    h.get_by_label("Help").click();
+    h.run_steps(2);
+    h.get_by_label("Connect AI…").click();
+    h.run_steps(3);
+    assert!(h.state().shell.ai.dialog);
+    // Вимкнено (тести) → увімкнути: міст слухає, файл моста в теці налаштувань.
+    h.get_by_label("Allow AI to control the app").click();
+    h.run_steps(3);
+    assert!(h.state().shell.ai.bridge.is_some());
+    assert!(dir.join("ai-bridge.json").is_file());
+
+    // Фіктивний MCP-сервер: виклик виконується в кадрі програми одним кроком «ШІ: …».
+    let client = std::thread::spawn({
+        let dir = dir.clone();
+        move || {
+            let mut c = gc_app::ai::bridge::Client::connect(&dir).unwrap();
+            let r = c
+                .call(
+                    "add_effect",
+                    &serde_json::json!({ "effect": "floyd-steinberg" }),
+                )
+                .unwrap();
+            (c, r)
+        }
+    });
+    let t0 = std::time::Instant::now();
+    while !client.is_finished() && t0.elapsed() < Duration::from_secs(30) {
+        h.run_steps(1);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let (conn, r) = client.join().unwrap();
+    assert!(r.unwrap().text.contains("\"layer\""));
+    let labels = h.state().shell.tab().unwrap().history.labels();
+    assert_eq!(labels.last().map(String::as_str), Some("AI: Add layer"));
+    settle(&mut h);
+    assert!(h.state().shell.ai.clients() > 0);
+    h.get_by_label("◎ AI");
+    show_panel(&mut h, gc_app::ui::Panel::History);
+    h.run_steps(3);
+    snap(&mut h, "40-ai-connect");
+    drop(conn);
+
+    h.get_by_label("Allow AI to control the app").click();
+    h.run_steps(3);
+    assert!(h.state().shell.ai.bridge.is_none());
+    assert!(!dir.join("ai-bridge.json").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -201,6 +201,8 @@ pub struct Shell {
     pub toggle_panel: Option<ui::Panel>,
     pub palettes: palettes::Library,
     pub palette_editor: palettes::Editor,
+    /// Керування з ШІ (MCP): міст, налаштування, діалог.
+    pub ai: ai::live::AiState,
 }
 
 impl Shell {
@@ -261,6 +263,7 @@ impl Shell {
             toggle_panel: None,
             palettes: palettes::Library::load(palettes::Library::default_dir()),
             palette_editor: palettes::Editor::default(),
+            ai: Default::default(),
             accel,
             tickets: VecDeque::new(),
             next_ticket: 0,
@@ -545,11 +548,22 @@ impl Shell {
     /// Документ для рендеру активної вкладки (з примірюваним, якщо є).
     /// Рендер документа зараз (для растеризації): власний рендерер, GPU — якщо увімкнено.
     fn render_now(&self, doc: &gc_core::Document) -> Image {
+        (*self.render_full(doc).image).clone()
+    }
+
+    /// Повний рендер документа (з GPU, якщо ввімкнено), з помилками шарів.
+    pub fn render_full(&self, doc: &gc_core::Document) -> gc_algos::Rendered {
         let mut r = gc_algos::Renderer::new(512 << 20);
+        r.set_accel(self.accel_if_on());
+        r.render(doc)
+    }
+
+    pub fn accel_if_on(&self) -> Option<Arc<dyn gc_algos::Accel>> {
         if self.use_gpu {
-            r.set_accel(self.accel.clone());
+            self.accel.clone()
+        } else {
+            None
         }
-        (*r.render(doc).image).clone()
     }
 
     /// Растеризувати вибраний шар (Ctrl+Shift+R / меню).
@@ -1500,6 +1514,7 @@ impl Shell {
         self.hotkeys(ctx);
         self.receive_video(ctx);
         self.receive_export();
+        self.serve_ai();
         self.receive(ctx);
         self.receive_thumbs(ctx);
         self.update_histogram(ctx);
@@ -1565,6 +1580,7 @@ impl GlitchApp {
         });
         let mut app = Self::with_gpu(gpu, Some(cc.egui_ctx.clone()));
         app.shell.recent = recent::Recent::load(recent::Recent::default_file());
+        app.shell.ai = ai::live::AiState::load(palettes::config_dir(), Some(cc.egui_ctx.clone()));
         app.layout_file = palettes::config_dir().map(|d| d.join("layout-v2.json"));
         if let Some(d) = app
             .layout_file

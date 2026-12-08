@@ -150,6 +150,9 @@ pub fn menu(ui: &mut egui::Ui, s: &mut Shell) {
             if item(ui, s.tr("help-shortcuts"), "F1", true) {
                 s.show_shortcuts = true;
             }
+            if ui.button(s.tr("help-ai")).clicked() {
+                s.ai.dialog = true;
+            }
             if ui.button(s.tr("help-about")).clicked() {
                 s.show_about = true;
             }
@@ -614,6 +617,7 @@ pub fn status(ui: &mut egui::Ui, s: &mut Shell) {
                 _ => s.tr("status-cpu"),
             };
             ui.label(RichText::new(text).color(theme::TEXT_DIM));
+            super::ai::indicator(ui, s);
         });
     });
 }

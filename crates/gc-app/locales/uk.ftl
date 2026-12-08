@@ -875,3 +875,24 @@ ws-menu = Робочий простір
 ws-standard = Стандартний
 ws-video = Відео
 ws-minimal = Мінімальний
+
+## ШІ (MCP)
+help-ai = Підключити ШІ…
+ai-title = Підключити ШІ
+ai-intro = ШІ-помічник (Claude Desktop, Claude Code чи інший MCP-клієнт) може працювати в Glitch Craft: додавати ефекти, пресети й текст, змінювати шари, рендерити прев'ю й експортувати. Кожна його зміна — один крок в Історії.
+ai-allow = Дозволити ШІ керувати програмою
+ai-allow-tip = Вимкнено — програма не чекає підключень ШІ; тоді ШІ працює з власними копіями файлів у фоні.
+ai-state-off = Вимкнено: інструменти ШІ працюють лише у фоні, без цього вікна.
+ai-state-listening = Чекаю на ШІ-клієнт на локальному порту { $port }.
+ai-state-connected = ШІ підключено ({ $n }).
+ai-state-error = Не вдалося запустити: { $err }
+ai-desktop = Claude Desktop
+ai-desktop-hint = Settings ⏵ Developer ⏵ Edit Config: додайте це в claude_desktop_config.json і перезапустіть Claude.
+ai-code = Claude Code
+ai-headless = Коли Glitch Craft не запущено, ті самі інструменти працюють із документами в пам'яті.
+ai-no-server = Поряд із програмою не знайдено glitch-craft-mcp.
+ai-copy = Копіювати
+ai-badge = ◎ ШІ
+ai-badge-tip = Підключено ШІ-помічника. Клацніть, щоб переглянути.
+msg-ai-did = ШІ: { $tool }
+msg-ai-failed = ШІ: { $err }
