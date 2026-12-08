@@ -2068,3 +2068,129 @@ fn ai_dialog_toggle_and_live_call() {
     assert!(!dir.join("ai-bridge.json").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Ctrl+C / Ctrl+X / Ctrl+V приходять від egui-winit подіями Copy / Cut / Paste, а не Key;
+/// решта гарячих клавіш працює й після кліку по рядку шару (фокус на кнопці).
+#[test]
+fn clipboard_events_and_hotkeys_after_ui_click() {
+    use egui::{Event, Key, Modifiers};
+    use egui_kittest::kittest::Queryable;
+    use gc_app::Tool;
+    use gc_app::ui::Panel;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    let mut t = sample_tab();
+    for (l, n) in t
+        .doc
+        .layers
+        .iter_mut()
+        .zip(["Layer A", "Layer B", "Layer C"])
+    {
+        l.name = n.into();
+    }
+    h.state_mut().shell.add_tab(t);
+    gc_app::ui::close_panel(&mut h.state_mut().dock, Panel::Inspector);
+    settle(&mut h);
+    show_panel(&mut h, Panel::Layers);
+    h.run_steps(2);
+    let names = |h: &Harness<'static, GlitchApp>| {
+        let t = h.state().shell.tab().unwrap();
+        t.doc
+            .layers
+            .iter()
+            .map(|l| l.name.clone())
+            .collect::<Vec<_>>()
+    };
+    let step = |h: &mut Harness<'static, GlitchApp>, e: Event| {
+        h.event(e);
+        h.run_steps(2);
+    };
+    h.get_by_label("Layer A").click();
+    h.run_steps(2);
+
+    step(&mut h, Event::Copy);
+    let mark = h
+        .state()
+        .shell
+        .layer_clip
+        .as_ref()
+        .expect("copied")
+        .0
+        .clone();
+    step(&mut h, Event::Paste(mark.clone()));
+    assert_eq!(names(&h), ["Layer A", "Layer A", "Layer B", "Layer C"]);
+    let t = h.state().shell.tab().unwrap();
+    assert_ne!(t.doc.layers[0].id, t.doc.layers[1].id);
+    assert_eq!(t.selected, Some(t.doc.layers[1].id));
+    assert_eq!(t.history.labels().last().map(String::as_str), Some("Paste"));
+
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run_steps(2);
+    assert_eq!(names(&h).len(), 3);
+
+    // Вирізати B і вставити над C.
+    h.get_by_label("Layer B").click();
+    h.run_steps(2);
+    step(&mut h, Event::Cut);
+    assert_eq!(names(&h), ["Layer A", "Layer C"]);
+    h.get_by_label("Layer C").click();
+    h.run_steps(2);
+    let mark = h.state().shell.layer_clip.as_ref().unwrap().0.clone();
+    step(&mut h, Event::Paste(mark));
+    assert_eq!(names(&h), ["Layer A", "Layer C", "Layer B"]);
+
+    // Space / Enter не «натискають» рядок шару, на якому залишився фокус.
+    let before = (
+        names(&h),
+        h.state().shell.tab().unwrap().history.labels().len(),
+    );
+    h.key_press(Key::Space);
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+    let after = (
+        names(&h),
+        h.state().shell.tab().unwrap().history.labels().len(),
+    );
+    assert_eq!(before, after);
+
+    // Інструменти.
+    for (k, tool) in [
+        (Key::B, Tool::Brush),
+        (Key::E, Tool::Eraser),
+        (Key::L, Tool::Lasso),
+        (Key::H, Tool::Hand),
+        (Key::Z, Tool::Zoom),
+        (Key::M, Tool::RectSelect),
+        (Key::T, Tool::Text),
+        (Key::V, Tool::Move),
+    ] {
+        h.key_press(k);
+        h.run_steps(1);
+        assert_eq!(h.state().shell.tool, tool, "{k:?}");
+    }
+
+    // Ctrl+J, Delete, Ctrl+Y.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::J);
+    h.run_steps(2);
+    assert_eq!(names(&h).len(), 4);
+    h.key_press(Key::Delete);
+    h.run_steps(2);
+    assert_eq!(names(&h).len(), 3);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Y);
+    h.run_steps(2);
+    assert_eq!(names(&h).len(), 3);
+
+    // Масштаб полотна, а не інтерфейсу.
+    let zoom = |h: &Harness<'static, GlitchApp>| h.state().shell.tab().unwrap().view.zoom;
+    let z0 = zoom(&h);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Minus);
+    h.run_steps(2);
+    assert!(zoom(&h) < z0);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Plus);
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Num0);
+    h.run_steps(2);
+    assert_eq!(h.ctx.zoom_factor(), 1.0);
+}

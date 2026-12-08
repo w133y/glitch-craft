@@ -29,6 +29,8 @@ const LEFT: &[Group] = &[
         &[
             (Lit("Ctrl+Z"), "edit-undo"),
             (Lit("Ctrl+Y, Ctrl+Shift+Z"), "edit-redo"),
+            (Lit("Ctrl+C"), "edit-copy"),
+            (Lit("Ctrl+X"), "edit-cut"),
             (Lit("Ctrl+Shift+C"), "edit-copy-result"),
             (Lit("Ctrl+V"), "edit-paste"),
             (Lit("Enter / Esc"), "keys-try-on"),

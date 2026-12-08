@@ -310,6 +310,43 @@ impl DocTab {
         }
     }
 
+    /// Копії вибраних шарів (знизу вгору) для буфера обміну.
+    pub fn copy_targets(&self) -> Vec<Layer> {
+        self.targets()
+            .iter()
+            .filter_map(|&id| self.doc.find(id).cloned())
+            .collect()
+    }
+
+    /// Вставити шари над вибраним (з новими id) одним кроком; вибір — на вставлених.
+    pub fn paste_layers(&mut self, layers: &[Layer]) -> bool {
+        let (parent, index) = self.insert_point();
+        let mut cmds: Vec<Box<dyn Command>> = Vec::new();
+        let mut ids = Vec::new();
+        for (k, l) in layers.iter().enumerate() {
+            let mut copy = l.clone();
+            let mut next = self.doc.next_id;
+            reassign_ids(std::slice::from_mut(&mut copy), &mut || {
+                next += 1;
+                next - 1
+            });
+            self.doc.next_id = next;
+            ids.push(copy.id);
+            cmds.push(Box::new(AddLayer::new(parent, index + k, copy)));
+        }
+        if cmds.is_empty()
+            || !self.push(Box::new(Batch {
+                label: "Paste".into(),
+                cmds,
+            }))
+        {
+            return false;
+        }
+        self.selected = ids.pop();
+        self.extra = ids.into_iter().collect();
+        true
+    }
+
     /// Перейменувати шар (порожня або та сама назва — без змін).
     pub fn rename(&mut self, id: LayerId, name: &str) -> bool {
         let name = name.trim();

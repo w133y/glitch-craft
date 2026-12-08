@@ -10,6 +10,8 @@ pub const TEXT_DIM: Color32 = Color32::from_rgb(0x9a, 0x9a, 0x9a);
 pub const WARN: Color32 = Color32::from_rgb(0xe8, 0xa3, 0x3d);
 
 pub fn apply(ctx: &egui::Context) {
+    // Ctrl+плюс / мінус / 0 масштабують полотно, а не весь інтерфейс.
+    ctx.options_mut(|o| o.zoom_with_keyboard = false);
     let mut v = Visuals::dark();
     v.panel_fill = PANEL;
     v.window_fill = PANEL;
