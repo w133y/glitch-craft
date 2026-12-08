@@ -203,9 +203,15 @@ fn effects_gallery_and_area_effect() {
         0.0,
     ));
     h.state_mut().shell.add_tab(tab);
+    h.state_mut()
+        .shell
+        .open_library(gc_app::ui::library::LibTab::Effects);
     settle(&mut h);
     snap(&mut h, "06-gallery-area");
-    // Кисть: червоним — де ефект прихований маскою.
+    // Esc закриває шухляду. Кисть: червоним — де ефект прихований маскою.
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert!(!h.state().shell.library_open);
     h.state_mut().shell.tool = gc_app::Tool::Brush;
     h.run_steps(3);
     snap(&mut h, "07-mask-overlay");
@@ -215,7 +221,9 @@ fn effects_gallery_and_area_effect() {
 fn presets_panel() {
     let mut h = harness();
     h.state_mut().shell.add_tab(sample_tab());
-    show_panel(&mut h, gc_app::ui::Panel::Presets);
+    h.state_mut()
+        .shell
+        .open_library(gc_app::ui::library::LibTab::Presets);
     settle(&mut h);
     snap(&mut h, "08-presets");
 }
@@ -1017,22 +1025,26 @@ fn random_style_and_random_params() {
         );
     }
     // «Випадковий стиль» у пресетах — примірка; повторний клік — інша.
-    show_panel(&mut h, gc_app::ui::Panel::Presets);
+    h.state_mut()
+        .shell
+        .open_library(gc_app::ui::library::LibTab::Presets);
     h.run_steps(2);
-    h.get_by_label_contains("Random style").click();
+    h.get_by_label("🎲 Random style").click();
     h.run_steps(2);
     let first = h.state().shell.try_on.as_ref().map(|t| t.key.clone());
     assert!(first.as_deref().is_some_and(|k| k.starts_with("random/")));
     std::thread::sleep(Duration::from_millis(2));
-    h.get_by_label_contains("Random style").click();
+    h.get_by_label("🎲 Random style").click();
     h.run_steps(2);
     let second = h.state().shell.try_on.as_ref().map(|t| t.key.clone());
     assert_ne!(first, second);
     settle(&mut h);
     snap(&mut h, "19-random-style");
-    // Застосувати (Enter): група вибрана; у Властивостях — «Сила» і «🎲 Варіація».
+    // Застосувати (Enter): шухляда закривається, група вибрана; в Інспекторі —
+    // «Сила» і «🎲 Варіація».
     h.key_press(egui::Key::Enter);
     h.run_steps(2);
+    assert!(!h.state().shell.library_open);
     show_panel(&mut h, gc_app::ui::Panel::Inspector);
     h.run_steps(2);
     let tab = h.state().shell.tab().unwrap();
@@ -1043,7 +1055,7 @@ fn random_style_and_random_params() {
     ));
     let before = tab.doc.find(group).unwrap().clone();
     let steps = tab.history.position();
-    // Те саме — і в картці «Застосовано» панелі пресетів.
+    // «Сила» — і в контекстній панелі.
     assert!(h.query_all_by_label_contains("Strength").count() >= 2);
     h.query_all_by_label_contains("Variation")
         .next()
@@ -1099,12 +1111,13 @@ fn start_screen_samples_recent_and_shortcuts() {
     let t = h.state().shell.tab().unwrap();
     assert_eq!(t.title, "Sunset.png");
     assert_eq!((t.doc.width, t.doc.height), (1200, 800));
-    assert!(
-        h.state()
-            .shell
-            .open_panels
-            .contains(&gc_app::ui::Panel::Presets)
+    assert!(h.state().shell.library_open);
+    assert_eq!(
+        h.state().shell.library_tab,
+        gc_app::ui::library::LibTab::Presets
     );
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
     // F1 — вікно гарячих клавіш; ще раз — закрити.
     h.key_press(egui::Key::F1);
     h.run_steps(2);
@@ -1391,11 +1404,12 @@ fn presets_gallery_filter_apply_strength() {
     let mut h = harness();
     let mut d = egui_dock::DockState::new(vec![Panel::Canvas]);
     d.main_surface_mut()
-        .split_right(egui_dock::NodeIndex::root(), 0.55, vec![Panel::Presets]);
+        .split_right(egui_dock::NodeIndex::root(), 0.55, vec![Panel::Library]);
     h.state_mut().dock = d;
     h.state_mut().shell.add_tab(sample_tab());
+    h.state_mut().shell.library_tab = gc_app::ui::library::LibTab::Presets;
     settle(&mut h);
-    // Розділи всіх категорій; чіп «Друк» лишає лише його.
+    // Категорії з лічильниками; «Друк» лишає лише його плитки.
     let count = |cat| {
         gc_app::presets::BUILTIN
             .iter()
@@ -1403,14 +1417,14 @@ fn presets_gallery_filter_apply_strength() {
             .count()
     };
     use gc_app::presets::PresetCat;
-    let video = format!("Відео ({})", count(PresetCat::Video));
     let print = format!("Друк ({})", count(PresetCat::Print));
-    h.get_by_label(&video);
-    h.get_by_label("Друк").click();
+    let video_tile = h.state().shell.tr("preset-crt-monitor");
+    h.get_by_label(&format!("Відео ({})", count(PresetCat::Video)));
+    h.get_by_label(&video_tile);
+    h.get_by_label(&print).click();
     h.run_steps(2);
     assert_eq!(h.state().shell.presets_cat, Some(PresetCat::Print));
-    assert!(h.query_by_label(&video).is_none());
-    h.get_by_label(&print);
+    assert!(h.query_by_label(&video_tile).is_none());
     settle(&mut h);
     snap(&mut h, "27-presets-print");
     // Пошук: нічого не знайдено.
@@ -1420,7 +1434,7 @@ fn presets_gallery_filter_apply_strength() {
     h.state_mut().shell.presets_filter.clear();
     h.state_mut().shell.presets_cat = None;
 
-    // Застосувати «Нуар» → картка з силою; повзунок — один крок історії.
+    // Застосувати «Нуар» → «Сила» в контекстній панелі; повзунок — один крок історії.
     let noir = gc_app::presets::BUILTIN
         .iter()
         .find(|p| p.key == "noir")
@@ -1434,14 +1448,8 @@ fn presets_gallery_filter_apply_strength() {
         .set_try_on("preset/noir", "Нуар".into(), addition);
     h.state_mut().shell.apply_try_on();
     settle(&mut h);
-    h.get_by_label("Застосовано: «Нуар»");
     let steps = h.state().shell.tab().unwrap().history.position();
-    // Нижчий із двох: верхній — у контекстній панелі.
-    let slider = h
-        .query_all_by_role(egui::accesskit::Role::Slider)
-        .max_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
-        .unwrap()
-        .rect();
+    let slider = h.get_by_role(egui::accesskit::Role::Slider).rect();
     drag(
         &mut h,
         slider.center(),

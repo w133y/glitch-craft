@@ -148,7 +148,7 @@ fn apply(s: &mut Shell, id: gc_core::LayerId, replace: Option<&'static str>, req
         });
     }
     if req.add_effect {
-        s.focus_panel = Some(super::Panel::Effects);
+        s.open_library(super::library::LibTab::Effects);
     }
     if req.export_ascii {
         s.export_ascii();
@@ -184,7 +184,7 @@ fn empty(ui: &mut egui::Ui, s: &mut Shell, size: Option<(u32, u32)>) {
         if size.is_some() {
             ui.add_space(8.0);
             if ui.button(s.tr("insp-add-effect")).clicked() {
-                s.focus_panel = Some(super::Panel::Effects);
+                s.open_library(super::library::LibTab::Effects);
             }
         }
     });
