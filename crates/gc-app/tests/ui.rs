@@ -1436,7 +1436,12 @@ fn presets_gallery_filter_apply_strength() {
     settle(&mut h);
     h.get_by_label("Застосовано: «Нуар»");
     let steps = h.state().shell.tab().unwrap().history.position();
-    let slider = h.get_by_role(egui::accesskit::Role::Slider).rect();
+    // Нижчий із двох: верхній — у контекстній панелі.
+    let slider = h
+        .query_all_by_role(egui::accesskit::Role::Slider)
+        .max_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+        .unwrap()
+        .rect();
     drag(
         &mut h,
         slider.center(),
@@ -1448,4 +1453,39 @@ fn presets_gallery_filter_apply_strength() {
     assert!(g.opacity < 0.6, "{}", g.opacity);
     assert_eq!(t.history.position(), steps + 1);
     snap(&mut h, "28-preset-applied");
+}
+
+#[test]
+fn context_bar_opacity_is_one_history_step() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    let tab = h.state().shell.tab().unwrap();
+    let id = tab.selected.unwrap();
+    let steps = tab.history.position();
+    // Повзунок непрозорості в контекстній панелі — найвищий на екрані.
+    let r = h
+        .query_all_by_role(egui::accesskit::Role::Slider)
+        .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+        .unwrap()
+        .rect();
+    assert!(r.top() < 70.0, "{r:?}");
+    drag(
+        &mut h,
+        egui::pos2(r.right() - 4.0, r.center().y),
+        egui::pos2(r.center().x, r.center().y),
+    );
+    settle(&mut h);
+    let tab = h.state().shell.tab().unwrap();
+    let l = tab.doc.find(id).unwrap();
+    assert!(l.opacity < 0.9, "opacity {}", l.opacity);
+    assert_eq!(
+        tab.history.position(),
+        steps + 1,
+        "{:?}",
+        tab.history.labels()
+    );
+    snap(&mut h, "29-context-bar");
 }

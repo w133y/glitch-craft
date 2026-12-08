@@ -211,80 +211,133 @@ fn tool_key(t: Tool) -> &'static str {
     }
 }
 
+/// Контекстна панель над полотном: ліворуч — інструмент і його параметри (для «Переміщення»
+/// з вибраним шаром — режим накладання й непрозорість), праворуч — рандом, порівняння, масштаб.
 pub fn options(ui: &mut egui::Ui, s: &mut Shell) {
     ui.horizontal(|ui| {
         ui.label(RichText::new(s.tr(tool_key(s.tool))).strong());
         ui.separator();
-        let rect = ui
-            .ctx()
-            .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("canvas-rect")));
-        let zoom_text = s.tr("opt-zoom");
-        let has = s.tab().is_some();
-        ui.add_enabled_ui(has, |ui| {
-            ui.label(zoom_text);
-            let mut step = None;
-            if ui
-                .button("−")
-                .on_hover_text(s.tr("view-zoom-out"))
-                .clicked()
-            {
-                step = Some(false);
-            }
-            let z = s.tab().map_or(1.0, |t| t.view.zoom);
-            ui.label(format!("{:.0}%", z * 100.0));
-            if ui.button("+").on_hover_text(s.tr("view-zoom-in")).clicked() {
-                step = Some(true);
-            }
-            let fit = ui.button(s.tr("view-fit")).clicked();
-            let actual = ui.button("100%").clicked();
-            if let Some(t) = s.tab_mut() {
-                if let (Some(up), Some(r)) = (step, rect) {
-                    t.view.zoom_at(t.view.step(up), r.center(), r);
-                }
-                if fit {
-                    t.view.fit_pending = true;
-                }
-                if actual {
-                    t.view.actual_pixels();
-                }
-            }
-        });
-        ui.separator();
         tool_options(ui, s);
-        let can_random = s.tab().is_some_and(|t| {
-            t.selected.and_then(|id| t.doc.find(id)).is_some_and(|l| {
-                matches!(
-                    l.kind,
-                    gc_core::LayerKind::Effect(_) | gc_core::LayerKind::Group { .. }
-                )
-            })
+        layer_options(ui, s);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            zoom(ui, s);
+            ui.separator();
+            compare_and_random(ui, s);
         });
-        if ui
-            .add_enabled(
-                can_random,
-                egui::Button::new(format!("🎲 {}", s.tr("opt-random"))),
-            )
-            .on_hover_text(s.tr("opt-random-tip"))
-            .on_disabled_hover_text(s.tr("opt-random-tip"))
-            .clicked()
-        {
-            let seed = crate::random::fresh_seed();
-            s.with_tab(|t| {
-                t.randomize_selected(seed);
-            });
+    });
+}
+
+/// Масштаб (у розкладці справа наліво — тому в зворотному порядку).
+fn zoom(ui: &mut egui::Ui, s: &mut Shell) {
+    let rect = ui
+        .ctx()
+        .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("canvas-rect")));
+    let has = s.tab().is_some();
+    ui.add_enabled_ui(has, |ui| {
+        let actual = ui.button("100%").clicked();
+        let fit = ui.button(s.tr("view-fit")).clicked();
+        let mut step = None;
+        if ui.button("+").on_hover_text(s.tr("view-zoom-in")).clicked() {
+            step = Some(true);
         }
-        let on = s.compare.is_some();
+        let z = s.tab().map_or(1.0, |t| t.view.zoom);
+        ui.label(format!("{:.0}%", z * 100.0));
         if ui
-            .add_enabled(
-                s.tab().is_some(),
-                egui::Button::new(format!("🔲 {}", s.tr("opt-compare"))).selected(on),
-            )
-            .on_hover_text(s.tr("opt-compare-tip"))
+            .button("−")
+            .on_hover_text(s.tr("view-zoom-out"))
             .clicked()
         {
-            s.compare = if on { None } else { Some(0.5) };
+            step = Some(false);
+        }
+        ui.label(s.tr("opt-zoom"));
+        if let Some(t) = s.tab_mut() {
+            if let (Some(up), Some(r)) = (step, rect) {
+                t.view.zoom_at(t.view.step(up), r.center(), r);
+            }
+            if fit {
+                t.view.fit_pending = true;
+            }
+            if actual {
+                t.view.actual_pixels();
+            }
         }
     });
+}
+
+fn compare_and_random(ui: &mut egui::Ui, s: &mut Shell) {
+    let on = s.compare.is_some();
+    if ui
+        .add_enabled(
+            s.tab().is_some(),
+            egui::Button::new(format!("🔲 {}", s.tr("opt-compare"))).selected(on),
+        )
+        .on_hover_text(s.tr("opt-compare-tip"))
+        .clicked()
+    {
+        s.compare = if on { None } else { Some(0.5) };
+    }
+    let can_random = s.tab().is_some_and(|t| {
+        t.selected.and_then(|id| t.doc.find(id)).is_some_and(|l| {
+            matches!(
+                l.kind,
+                gc_core::LayerKind::Effect(_) | gc_core::LayerKind::Group { .. }
+            )
+        })
+    });
+    if ui
+        .add_enabled(
+            can_random,
+            egui::Button::new(format!("🎲 {}", s.tr("opt-random"))),
+        )
+        .on_hover_text(s.tr("opt-random-tip"))
+        .on_disabled_hover_text(s.tr("opt-random-tip"))
+        .clicked()
+    {
+        let seed = crate::random::fresh_seed();
+        s.with_tab(|t| {
+            t.randomize_selected(seed);
+        });
+    }
+}
+
+/// «Переміщення» з вибраним шаром: режим накладання й непрозорість (для групи — «Сила»).
+/// Перетягування — один крок історії (`begin_edit`).
+fn layer_options(ui: &mut egui::Ui, s: &mut Shell) {
+    if s.tool != Tool::Move {
+        return;
+    }
+    let Some(t) = s.tab() else { return };
+    let Some(l) = t.selected.and_then(|id| t.doc.find(id)) else {
+        return;
+    };
+    let id = l.id;
+    let locked = t.is_locked(id);
+    let mut blend = l.blend;
+    let before = (l.opacity * 100.0).round();
+    let mut pct = before;
+    let label = if matches!(l.kind, gc_core::LayerKind::Group { .. }) {
+        s.tr("props-strength")
+    } else {
+        s.tr("layers-opacity")
+    };
+    let old_blend = l.blend;
+    ui.add_enabled_ui(!locked, |ui| {
+        ui.label(s.tr("layers-blend"));
+        ui.scope(|ui| {
+            ui.set_max_width(140.0);
+            super::widgets::blend_combo(ui, "ctx-blend", &s.i18n, &mut blend);
+        });
+        small_slider(ui, label, &mut pct, 0.0..=100.0, "%");
+    });
+    ui.separator();
+    if !locked && (blend != old_blend || pct != before) {
+        s.with_tab(|t| {
+            t.begin_edit(id);
+            let l = t.doc.find_mut(id).expect("selected");
+            l.blend = blend;
+            l.opacity = pct / 100.0;
+        });
+    }
 }
 
 fn small_slider(
