@@ -1744,3 +1744,109 @@ fn text_layer_inspector_and_warp() {
     settle(&mut h);
     snap(&mut h, "33-text-circle");
 }
+
+fn canvas_screen(h: &Harness<'static, GlitchApp>, p: [f32; 2]) -> egui::Pos2 {
+    let canvas = h
+        .ctx
+        .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("canvas-rect")))
+        .unwrap();
+    let t = h.state().shell.tab().unwrap();
+    let img = egui::vec2(t.doc.width as f32, t.doc.height as f32);
+    let r = t.view.image_rect(canvas, img);
+    egui::pos2(r.min.x + p[0] * t.view.zoom, r.min.y + p[1] * t.view.zoom)
+}
+
+fn click_at(h: &mut Harness<'static, GlitchApp>, p: egui::Pos2) {
+    use egui::{Event, Modifiers, PointerButton};
+    h.event(Event::PointerMoved(p));
+    h.run_steps(1);
+    for pressed in [true, false] {
+        h.event(Event::PointerButton {
+            pos: p,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        h.run_steps(1);
+    }
+    h.run_steps(2);
+}
+
+#[test]
+fn text_tool_types_and_transforms() {
+    use egui::Key;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    h.key_press(Key::T);
+    h.run_steps(2);
+    assert_eq!(h.state().shell.tool, gc_app::Tool::Text);
+    let text = |h: &Harness<'static, GlitchApp>| {
+        let t = h.state().shell.tab().unwrap();
+        match &t.doc.find(t.selected?)?.kind {
+            gc_core::LayerKind::Text(tx) => Some((**tx).clone()),
+            _ => None,
+        }
+    };
+    let steps = |h: &Harness<'static, GlitchApp>| h.state().shell.tab().unwrap().history.position();
+    let n0 = h.state().shell.tab().unwrap().doc.layers.len();
+    // Клік по порожньому — новий текст у точці й поле вводу з виділеним текстом.
+    let p = canvas_screen(&h, [200.0, 150.0]);
+    click_at(&mut h, p);
+    assert!(h.state().shell.text_session.is_some());
+    let tx = text(&h).expect("text layer");
+    assert_eq!((tx.x, tx.y), (200.0, 150.0));
+    let s1 = steps(&h);
+    h.event(egui::Event::Text("Glitch".into()));
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.event(egui::Event::Text("Craft".into()));
+    h.run_steps(2);
+    assert_eq!(text(&h).unwrap().text, "Glitch\nCraft");
+    settle(&mut h);
+    snap(&mut h, "34-text-tool");
+    // Esc — сеанс завершено одним кроком історії.
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert!(h.state().shell.text_session.is_none());
+    assert_eq!(steps(&h), s1 + 1);
+    assert_eq!(
+        h.state()
+            .shell
+            .tab()
+            .unwrap()
+            .history
+            .labels()
+            .last()
+            .unwrap(),
+        "Edit text"
+    );
+    assert_eq!(h.state().shell.tab().unwrap().doc.layers.len(), n0 + 1);
+    // Кутова ручка — більший кегль (один крок).
+    let tx = text(&h).unwrap();
+    let c = gc_algos::typeset::corners(&tx);
+    let from = canvas_screen(&h, c[2]);
+    let to = canvas_screen(&h, [c[2][0] + (c[2][0] - tx.x), c[2][1] + (c[2][1] - tx.y)]);
+    let s2 = steps(&h);
+    drag(&mut h, from, to);
+    let big = text(&h).unwrap();
+    assert!(big.size > tx.size * 1.6, "{} -> {}", tx.size, big.size);
+    assert_eq!(steps(&h), s2 + 1);
+    // Ручка повороту: тягнемо вправо від центру — поворот ≈ 90°.
+    let c = gc_algos::typeset::corners(&big);
+    let top = [(c[0][0] + c[1][0]) / 2.0, (c[0][1] + c[1][1]) / 2.0];
+    let rot = canvas_screen(&h, top) + egui::vec2(0.0, -22.0);
+    let right = canvas_screen(&h, [big.x + 300.0, big.y]);
+    drag(&mut h, rot, right);
+    let r = text(&h).unwrap().rotation;
+    assert!((r - 90.0).abs() < 8.0, "rotation {r}");
+    settle(&mut h);
+    snap(&mut h, "35-text-handles");
+    // Клік по тексту відкриває його для редагування.
+    let at = canvas_screen(&h, [big.x, big.y]);
+    h.state_mut().shell.with_tab(|t| t.selected = None);
+    click_at(&mut h, at);
+    assert!(h.state().shell.text_session.is_some());
+    assert!(text(&h).is_some());
+}
