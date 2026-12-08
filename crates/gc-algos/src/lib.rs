@@ -19,6 +19,7 @@ pub mod render;
 pub mod sanitize;
 pub mod shapes;
 pub mod structure;
+pub mod style;
 pub mod text;
 pub mod typeset;
 pub mod util;

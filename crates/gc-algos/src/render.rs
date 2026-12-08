@@ -166,7 +166,21 @@ fn composite_key(out: &Key, l: &Layer) -> Key {
     let falloff = l.falloff.as_ref().map_or(vec![0], |f| {
         serde_json::to_vec(f).expect("falloff serializes")
     });
-    hash_parts(&[out, &blend, &l.opacity.to_le_bytes(), &mask, &falloff])
+    let style = l
+        .style
+        .as_deref()
+        .filter(|s| s.is_active())
+        .map_or(vec![0], |s| {
+            serde_json::to_vec(s).expect("style serializes")
+        });
+    hash_parts(&[
+        out,
+        &blend,
+        &l.opacity.to_le_bytes(),
+        &mask,
+        &falloff,
+        &style,
+    ])
 }
 
 fn panic_text(p: Box<dyn std::any::Any + Send>) -> String {
@@ -292,6 +306,32 @@ impl Renderer {
             (Some(a), None) => Some(a),
             (None, Some(e)) => Some(e.into_owned()),
             (Some(a), Some(e)) => Some(multiply(&a, &e)),
+        }
+    }
+
+    /// Форма шару для стилю: картинка / текст — їх альфа × маска (з обтравкою);
+    /// ефект / корекція / група — маска або весь кадр.
+    fn style_shape(
+        &mut self,
+        l: &Layer,
+        mask: Option<&Mask>,
+        w: u32,
+        h: u32,
+    ) -> crate::style::Plane {
+        match &l.kind {
+            LayerKind::Image(_) | LayerKind::Text(_) => {
+                let mut m = Mask::filled(w, h, 0);
+                if let Some(p) = self.placed(l, w, h) {
+                    let (img, x, y) = p.parts();
+                    stamp_alpha(&mut m, img, x, y);
+                }
+                let m = match mask {
+                    Some(k) => multiply(&m, k),
+                    None => m,
+                };
+                crate::style::Plane::from_mask(Some(&m), w, h)
+            }
+            _ => crate::style::Plane::from_mask(mask, w, h),
         }
     }
 
@@ -463,21 +503,33 @@ impl Renderer {
                 self.store(acc_key, &acc);
                 continue;
             };
+            // Стиль: форма шару, зовнішні складники — у підкладку під вмістом.
+            let style = l.style.as_deref().filter(|s| s.is_active());
+            let shape = style.map(|_| self.style_shape(l, mask.as_deref(), w, h));
+            let opacity = l.opacity * style.map_or(1.0, |s| s.fill_opacity);
+            let backdrop = match (style, &shape) {
+                (Some(st), Some(a)) if st.shadow.enabled || st.outer_glow.enabled => {
+                    let mut b = (*acc).clone();
+                    crate::style::outer(&mut b, a, st, l.opacity);
+                    Arc::new(b)
+                }
+                _ => acc.clone(),
+            };
             acc = match &l.kind {
                 LayerKind::Image(_) | LayerKind::Text(_) => match self.placed(l, w, h) {
                     Some(p) => {
                         let (img, x, y) = p.parts();
                         Arc::new(source_over(
-                            &acc,
+                            &backdrop,
                             img,
                             x,
                             y,
                             l.blend,
-                            l.opacity,
+                            opacity,
                             mask.as_deref(),
                         ))
                     }
-                    None => acc,
+                    None => backdrop,
                 },
                 kind => {
                     let out = if let Some(o) = self.lookup(&out_key) {
@@ -517,19 +569,24 @@ impl Renderer {
                         }
                         _ => out,
                     };
-                    if l.blend == BlendMode::Normal && l.opacity >= 1.0 && mask.is_none() {
+                    if l.blend == BlendMode::Normal && opacity >= 1.0 && mask.is_none() {
                         out
                     } else {
                         let mask = mask.as_deref();
                         let mixed = self
                             .accel
                             .as_deref()
-                            .and_then(|a| a.mix(&acc, &out, l.blend, l.opacity, mask))
-                            .unwrap_or_else(|| mix_layer(&acc, &out, l.blend, l.opacity, mask));
+                            .and_then(|a| a.mix(&backdrop, &out, l.blend, opacity, mask))
+                            .unwrap_or_else(|| mix_layer(&backdrop, &out, l.blend, opacity, mask));
                         Arc::new(mixed)
                     }
                 }
             };
+            if let (Some(st), Some(a)) = (style, &shape) {
+                let mut img = Arc::unwrap_or_clone(acc);
+                crate::style::inner(&mut img, a, st, l.opacity);
+                acc = Arc::new(img);
+            }
             acc_key = next_key;
             self.store(acc_key, &acc);
         }
@@ -679,6 +736,58 @@ mod tests {
         let d = doc(vec![clipped]);
         let out = r.render(&d).image;
         assert_eq!(*out.get_pixel(3, 3), inv(d.source.get_pixel(3, 3)));
+    }
+
+    #[test]
+    fn layer_style_renders_and_caches() {
+        let plain = Renderer::new(1 << 30).render(&doc(vec![text(1)])).image;
+        // Тінь змінює пікселі поза літерами.
+        let mut t = text(1);
+        let mut st = gc_core::LayerStyle::default();
+        st.shadow.enabled = true;
+        st.shadow.distance = 3.0;
+        st.shadow.size = 2.0;
+        t.style = Some(Box::new(st.clone()));
+        let shadowed = Renderer::new(1 << 30).render(&doc(vec![t.clone()])).image;
+        let darker = plain
+            .pixels()
+            .zip(shadowed.pixels())
+            .filter(|(a, b)| (b[0] as i32) + 10 < a[0] as i32)
+            .count();
+        assert!(darker > 20, "shadow pixels {darker}");
+        // Непрозорість заливки 0 + обведення: усередині — фон, на краю — обведення.
+        let mut st0 = gc_core::LayerStyle {
+            fill_opacity: 0.0,
+            ..Default::default()
+        };
+        st0.stroke.enabled = true;
+        st0.stroke.size = 2.0;
+        st0.stroke.position = gc_core::style::StrokePosition::Inside;
+        st0.stroke.fill = gc_core::Fill::Solid {
+            color: gc_palette::Rgb(255, 0, 0),
+        };
+        t.style = Some(Box::new(st0));
+        let d = doc(vec![t]);
+        let out = Renderer::new(1 << 30).render(&d).image;
+        assert!(out.pixels().any(|p| p.0 == [255, 0, 0, 255]));
+        assert!(
+            out.pixels().all(|p| p.0 != [255, 255, 255, 255]),
+            "no white fill"
+        );
+        // Зміна стилю ефекту не перераховує сам ефект.
+        let mut e = fx(2, "atkinson");
+        let mut es = gc_core::LayerStyle::default();
+        es.stroke.enabled = true;
+        es.stroke.position = gc_core::style::StrokePosition::Inside;
+        e.style = Some(Box::new(es));
+        let mut d = doc(vec![e]);
+        let mut r = Renderer::new(1 << 30);
+        let a = r.render(&d).image;
+        let runs = r.stats().layer_runs;
+        d.layers[0].style.as_mut().unwrap().stroke.size = 2.0;
+        let b = r.render(&d).image;
+        assert_eq!(r.stats().layer_runs, runs);
+        assert_ne!(a, b);
     }
 
     #[test]
