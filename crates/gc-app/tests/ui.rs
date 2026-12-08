@@ -1725,6 +1725,7 @@ fn text_layer_inspector_and_warp() {
     settle(&mut h);
     snap(&mut h, "32-text-layer");
     // «Деформація ⏵ По колу»: радіус підбирається під ширину тексту.
+    scroll_to(&mut h, "Warp", egui::pos2(1240.0, 400.0), 530.0);
     h.get_by_label("Warp").click();
     h.run_steps(2);
     scroll_to(&mut h, "Type", egui::pos2(1240.0, 400.0), 530.0);
@@ -1911,4 +1912,64 @@ fn clipping_mask_from_context_bar_keys_and_alt_click() {
     h.event(egui::Event::ModifiersChanged(Modifiers::NONE));
     h.run_steps(2);
     assert!(clip(&h));
+}
+
+#[test]
+fn layer_style_window_ok_and_cancel() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    h.state_mut().shell.add_text_layer(None);
+    settle(&mut h);
+    let steps = |h: &Harness<'static, GlitchApp>| h.state().shell.tab().unwrap().history.position();
+    let style = |h: &Harness<'static, GlitchApp>| {
+        let t = h.state().shell.tab().unwrap();
+        t.doc.find(t.selected.unwrap()).unwrap().style.clone()
+    };
+    let open = |h: &mut Harness<'static, GlitchApp>| {
+        h.query_all_by_label("Layer")
+            .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+            .unwrap()
+            .click();
+        h.run_steps(2);
+        h.get_by_label_contains("Layer style…").click();
+        h.run_steps(3);
+        assert!(h.state().shell.style_dialog.is_some());
+    };
+    let s0 = steps(&h);
+    open(&mut h);
+    // Клік по назві — складник увімкнено, видно одразу.
+    h.get_by_label("Drop shadow").click();
+    h.run_steps(3);
+    assert!(style(&h).is_some_and(|s| s.shadow.enabled));
+    settle(&mut h);
+    snap(&mut h, "37-layer-style");
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    assert!(h.state().shell.style_dialog.is_none());
+    assert!(style(&h).is_none());
+    assert_eq!(steps(&h), s0);
+    // Обведення + ОК — один крок історії, «fx» у рядку шару.
+    open(&mut h);
+    h.get_by_label("Stroke").click();
+    h.run_steps(3);
+    h.get_by_label("OK").click();
+    h.run_steps(3);
+    assert!(style(&h).is_some_and(|s| s.stroke.enabled && !s.shadow.enabled));
+    assert_eq!(steps(&h), s0 + 1);
+    assert_eq!(
+        h.state()
+            .shell
+            .tab()
+            .unwrap()
+            .history
+            .labels()
+            .last()
+            .unwrap(),
+        "Layer style"
+    );
+    settle(&mut h);
+    snap(&mut h, "38-layer-style-applied");
 }

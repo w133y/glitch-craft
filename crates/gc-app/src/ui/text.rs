@@ -299,7 +299,12 @@ fn color_button(ui: &mut egui::Ui, c: &mut Rgb) -> bool {
 }
 
 /// Заливка: колір або градієнт (стопи, кут, радіальний).
-fn fill_ui(ui: &mut egui::Ui, t: &I18n, id: LayerId, fill: &mut Fill) {
+pub(super) fn fill_ui(
+    ui: &mut egui::Ui,
+    t: &I18n,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    fill: &mut Fill,
+) {
     let solid = matches!(fill, Fill::Solid { .. });
     ui.horizontal(|ui| {
         ui.label(t.tr("text-fill"));

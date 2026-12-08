@@ -184,6 +184,7 @@ fn layer_menu(ui: &mut egui::Ui, s: &mut Shell) {
             &[Act::Group, Act::Ungroup, Act::Duplicate, Act::Delete],
             &[Act::Up, Act::Down],
             &[Act::Rename, Act::Lock, Act::Clip],
+            &[Act::Style, Act::ClearStyle],
             &[Act::Rasterize, Act::MergeDown, Act::Flatten],
         ],
     );
@@ -364,7 +365,9 @@ fn layer_options(ui: &mut egui::Ui, s: &mut Shell) {
     };
     let old_blend = l.blend;
     let clipped = l.clip;
+    let has_style = l.style.as_deref().is_some_and(|st| st.is_active());
     let mut toggle_clip = false;
+    let mut open_fx = false;
     ui.add_enabled_ui(!locked, |ui| {
         ui.label(s.tr("layers-blend"));
         ui.scope(|ui| {
@@ -376,7 +379,18 @@ fn layer_options(ui: &mut egui::Ui, s: &mut Shell) {
             .add(egui::Button::selectable(clipped, s.tr("opt-clip")))
             .on_hover_text(s.tr("opt-clip-tip"))
             .clicked();
+        open_fx = ui
+            .add(egui::Button::selectable(
+                has_style,
+                RichText::new("fx").strong(),
+            ))
+            .on_hover_text(s.tr("layer-style"))
+            .clicked();
     });
+    if open_fx {
+        s.open_style(id, "");
+        return;
+    }
     ui.separator();
     if toggle_clip {
         s.with_tab(|t| {

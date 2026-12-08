@@ -175,6 +175,8 @@ pub struct Shell {
     pub text_drag: Option<ui::text_tool::TextDrag>,
     /// Сеанс редагування тексту на полотні (інструмент «Т»).
     pub text_session: Option<ui::text_tool::TextSession>,
+    /// Відкрите вікно «Стиль шару».
+    pub style_dialog: Option<ui::style::StyleDialog>,
     mask_tex: Option<((u64, LayerId, u64), TextureHandle)>,
     /// Останні готові мініатюри шарів (uid вкладки, шар).
     layer_thumbs: HashMap<(u64, LayerId), TextureHandle>,
@@ -240,6 +242,7 @@ impl Shell {
             falloff_drag: None,
             text_drag: None,
             text_session: None,
+            style_dialog: None,
             mask_tex: None,
             layer_thumbs: HashMap::new(),
             layer_src: None,

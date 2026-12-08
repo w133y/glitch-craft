@@ -112,7 +112,7 @@ impl Default for StrokeStyle {
             size: 4.0,
             position: StrokePosition::Outside,
             fill: Fill::Solid {
-                color: Rgb(255, 255, 255),
+                color: Rgb(0, 0, 0),
             },
         }
     }

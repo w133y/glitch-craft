@@ -346,6 +346,57 @@ impl DocTab {
         self.set_flag(Flag::Locked, ids.into_iter().map(|id| (id, lock)).collect())
     }
 
+    /// Живе редагування вікна «Стиль шару»: режим, непрозорість і стиль пишуться в документ
+    /// без історії (крок — у `commit_style`).
+    pub fn set_style_live(
+        &mut self,
+        id: LayerId,
+        blend: gc_core::BlendMode,
+        opacity: f32,
+        style: Option<Box<gc_core::LayerStyle>>,
+    ) -> bool {
+        if self.is_locked(id) {
+            return false;
+        }
+        let Some(l) = self.doc.find_mut(id) else {
+            return false;
+        };
+        if l.blend == blend && l.opacity == opacity && l.style == style {
+            return true;
+        }
+        (l.blend, l.opacity, l.style) = (blend, opacity, style);
+        self.changed();
+        true
+    }
+
+    /// «ОК» у вікні стилю: один крок історії «Layer style», якщо шар змінився від `before`.
+    pub fn commit_style(&mut self, before: Layer) -> bool {
+        self.commit_edit();
+        let changed = self.doc.find(before.id).is_some_and(|now| *now != before);
+        if changed {
+            self.history
+                .record(Box::new(ReplaceLayer::new(before, "Layer style")));
+        }
+        changed
+    }
+
+    /// Задати стиль одним кроком (стиль із Бібліотеки, «Очистити стиль»).
+    pub fn set_style(&mut self, id: LayerId, style: Option<gc_core::LayerStyle>) -> bool {
+        if self.check_locked(id) {
+            return false;
+        }
+        let Some(mut l) = self.doc.find(id).cloned() else {
+            return false;
+        };
+        l.style = style.map(Box::new);
+        let label = if l.style.is_some() {
+            "Layer style"
+        } else {
+            "Clear style"
+        };
+        self.push(Box::new(ReplaceLayer::new(l, label)))
+    }
+
     /// Обтравити вибрані (або зняти обтравку, якщо всі вже обтравлені); заблоковані — ні.
     pub fn toggle_clip(&mut self) -> bool {
         let targets = self.targets();
