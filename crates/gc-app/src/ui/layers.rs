@@ -11,6 +11,8 @@ use gc_core::{BlendMode, Layer, LayerId};
 const ROW_H: f32 = 30.0;
 const THUMB: egui::Vec2 = vec2(36.0, 26.0);
 const INDENT: f32 = 14.0;
+/// Висота смуги біля нижньої межі рядка, де Alt+клік обтравлює.
+const CLIP_EDGE: f32 = 7.0;
 
 /// Перейменування шару на місці.
 pub struct Rename {
@@ -36,6 +38,7 @@ pub enum Act {
     NewEffect,
     NewAdjust,
     NewText,
+    Clip,
     Group,
     Ungroup,
     Duplicate,
@@ -56,6 +59,7 @@ impl Act {
             Act::NewEffect => "layer-new-effect",
             Act::NewAdjust => "layer-new-adjust",
             Act::NewText => "layer-new-text",
+            Act::Clip => "layer-clip",
             Act::Group => "layer-group",
             Act::Ungroup => "layer-ungroup",
             Act::Duplicate => "layer-duplicate",
@@ -97,6 +101,7 @@ impl Act {
             Act::Flatten => "Ctrl+Shift+E",
             Act::PlaceImage | Act::NewEffect | Act::NewAdjust | Act::Rasterize => "",
             Act::NewText => "T",
+            Act::Clip => "Ctrl+Alt+G",
         }
     }
 }
@@ -107,6 +112,7 @@ pub fn enabled(s: &Shell, a: Act) -> bool {
     match a {
         Act::PlaceImage | Act::NewEffect | Act::NewAdjust | Act::NewText => true,
         Act::Group | Act::Duplicate | Act::Delete | Act::Lock | Act::Rename => sel.is_some(),
+        Act::Clip => sel.is_some(),
         Act::Up | Act::Down => sel.is_some(),
         Act::Ungroup => t
             .targets()
@@ -131,6 +137,9 @@ pub fn run(s: &mut Shell, a: Act) {
             });
         }
         Act::NewText => s.add_text_layer(None),
+        Act::Clip => s.with_tab(|t| {
+            t.toggle_clip();
+        }),
         Act::Group => {
             let n = s.tr("layer-name-group");
             s.with_tab(|t| t.group_targets(&n));
@@ -224,6 +233,8 @@ struct Row {
     /// Кількість дочірніх, якщо це група.
     children: Option<usize>,
     collapsed: bool,
+    /// Обтравлений (є необтравлена основа нижче): рядок зсунутий зі «⤵».
+    clip: bool,
     /// Непрозорість / режим, якщо не за замовчуванням.
     extra: String,
 }
@@ -252,6 +263,7 @@ fn rows(
             falloff: l.falloff.as_ref().is_some_and(|f| f.enabled),
             children: l.children().map(Vec::len),
             collapsed,
+            clip: l.clip && layers[..index].iter().any(|b| !b.clip),
             extra: [
                 (l.blend != BlendMode::Normal).then(|| tr.tr(&widgets::blend_key(l.blend))),
                 (l.opacity < 1.0).then(|| format!("{:.0}%", l.opacity * 100.0)),
@@ -390,6 +402,8 @@ fn paint_thumb(ui: &egui::Ui, rect: Rect, tex: Option<&egui::TextureHandle>, sel
 /// Подія рядка, яку обробити після малювання списку.
 enum Ev {
     Click(LayerId),
+    /// Alt+клік по межі: обтравити / зняти обтравку.
+    Clip(LayerId),
     Eye(LayerId, bool),
     Fold(LayerId),
     Menu(LayerId),
@@ -471,6 +485,16 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                     events.push(Ev::Fold(r.id));
                 }
                 x += 16.0;
+                if r.clip {
+                    ui.painter().text(
+                        egui::pos2(x, rect.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        "⤵",
+                        egui::FontId::proportional(14.0),
+                        theme::ACCENT,
+                    );
+                    x += 16.0;
+                }
                 let th = Rect::from_min_size(egui::pos2(x, rect.center().y - THUMB.y / 2.0), THUMB);
                 let tex = s.layer_thumb(r.id, size_px, interacting || dragging.is_some());
                 paint_thumb(ui, th, tex.as_ref(), selected);
@@ -547,12 +571,28 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                         dim(theme::TEXT),
                     );
                 }
+                // Alt над нижньою межею рядка: клік обтравлює цей шар нижчим сусідом.
+                let alt = rui.input(|i| i.modifiers.alt);
+                let at_edge = alt
+                    && resp
+                        .hover_pos()
+                        .is_some_and(|p| p.y > rect.bottom() - CLIP_EDGE);
+                if at_edge && dragging.is_none() {
+                    ui.painter().hline(
+                        rect.left() + 26.0..=rect.right(),
+                        rect.bottom(),
+                        Stroke::new(2.0, theme::ACCENT),
+                    );
+                    resp.clone().on_hover_text(s.tr("layers-clip-tip"));
+                }
                 let label = r.name.clone();
                 resp.widget_info(|| {
                     egui::WidgetInfo::selected(egui::Role::Button, true, selected, &label)
                 });
                 if resp.double_clicked() {
                     events.push(Ev::RenameStart(r.id));
+                } else if resp.clicked() && at_edge {
+                    events.push(Ev::Clip(r.id));
                 } else if resp.clicked() {
                     events.push(Ev::Click(r.id));
                 }
@@ -574,7 +614,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                         &[
                             &[Act::Duplicate, Act::Delete],
                             &[Act::Group, Act::Ungroup],
-                            &[Act::Rename, Act::Lock],
+                            &[Act::Rename, Act::Lock, Act::Clip],
                         ],
                     );
                     ui.menu_button(s.tr("mask-menu-short"), |ui| mask_menu(ui, s));
@@ -661,6 +701,10 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                     }
                 });
             }
+            Ev::Clip(id) => s.with_tab(|t| {
+                let c = t.doc.find(id).is_some_and(|l| l.clip);
+                t.set_clip(id, !c);
+            }),
             Ev::Eye(id, alt) => s.with_tab(|t| {
                 if alt {
                     t.solo(id);

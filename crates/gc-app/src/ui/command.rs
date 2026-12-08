@@ -135,6 +135,7 @@ fn entries(s: &Shell) -> Vec<Entry> {
         Act::Delete,
         Act::Rename,
         Act::Lock,
+        Act::Clip,
         Act::MergeDown,
         Act::Flatten,
         Act::Rasterize,

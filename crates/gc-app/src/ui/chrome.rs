@@ -183,7 +183,7 @@ fn layer_menu(ui: &mut egui::Ui, s: &mut Shell) {
             ],
             &[Act::Group, Act::Ungroup, Act::Duplicate, Act::Delete],
             &[Act::Up, Act::Down],
-            &[Act::Rename, Act::Lock],
+            &[Act::Rename, Act::Lock, Act::Clip],
             &[Act::Rasterize, Act::MergeDown, Act::Flatten],
         ],
     );
@@ -363,6 +363,8 @@ fn layer_options(ui: &mut egui::Ui, s: &mut Shell) {
         s.tr("layers-opacity")
     };
     let old_blend = l.blend;
+    let clipped = l.clip;
+    let mut toggle_clip = false;
     ui.add_enabled_ui(!locked, |ui| {
         ui.label(s.tr("layers-blend"));
         ui.scope(|ui| {
@@ -370,8 +372,18 @@ fn layer_options(ui: &mut egui::Ui, s: &mut Shell) {
             super::widgets::blend_combo(ui, "ctx-blend", &s.i18n, &mut blend);
         });
         small_slider(ui, label, &mut pct, 0.0..=100.0, "%");
+        toggle_clip = ui
+            .add(egui::Button::selectable(clipped, s.tr("opt-clip")))
+            .on_hover_text(s.tr("opt-clip-tip"))
+            .clicked();
     });
     ui.separator();
+    if toggle_clip {
+        s.with_tab(|t| {
+            t.set_clip(id, !clipped);
+        });
+        return;
+    }
     if !locked && (blend != old_blend || pct != before) {
         s.with_tab(|t| {
             t.begin_edit(id);

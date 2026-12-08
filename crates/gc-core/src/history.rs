@@ -154,6 +154,8 @@ impl Command for ReplaceLayer {
 pub enum Flag {
     Visible,
     Locked,
+    /// Обтравочна маска (шар обрізається альфою нижчого).
+    Clip,
 }
 
 /// Встановити прапорець кільком шарам (без зачіпання вкладених). Обмін — симетричний.
@@ -169,6 +171,7 @@ impl Command for SetFlag {
             let slot = match self.flag {
                 Flag::Visible => &mut l.visible,
                 Flag::Locked => &mut l.locked,
+                Flag::Clip => &mut l.clip,
             };
             std::mem::swap(slot, v);
         }
@@ -181,6 +184,7 @@ impl Command for SetFlag {
         match self.flag {
             Flag::Visible => "Visibility".into(),
             Flag::Locked => "Lock".into(),
+            Flag::Clip => "Clipping mask".into(),
         }
     }
 }
