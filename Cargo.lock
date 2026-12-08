@@ -1416,7 +1416,9 @@ dependencies = [
 name = "gc-algos"
 version = "0.1.0"
 dependencies = [
+ "ab_glyph",
  "blake3",
+ "epaint_default_fonts",
  "gc-core",
  "gc-palette",
  "image",

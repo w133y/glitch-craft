@@ -130,6 +130,18 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     }
 }
 
+/// Діалог вибору файлу для контрола `File`.
+fn pick_file(t: &I18n, kind: gc_core::FileKind) -> Option<std::path::PathBuf> {
+    let d = rfd::FileDialog::new();
+    match kind {
+        gc_core::FileKind::Font => d.add_filter(t.tr("dlg-fonts"), &["ttf", "otf"]),
+        gc_core::FileKind::Image => {
+            d.add_filter(t.tr("dlg-images"), &["png", "jpg", "jpeg", "webp"])
+        }
+    }
+    .pick_file()
+}
+
 fn random_seed() -> u64 {
     crate::random::Rng::new(crate::random::fresh_seed()).next_u64() % 1_000_000
 }
@@ -318,13 +330,60 @@ fn effect(
                         ui.label(&label);
                         let mut v = e.params.text(c.id).to_string();
                         egui::ComboBox::from_id_salt(("dd", c.id))
-                            .selected_text(&v)
+                            .selected_text(widgets::opt_label(t, &v))
                             .width(ui.available_width())
                             .show_ui(ui, |ui| {
                                 for o in options {
-                                    ui.selectable_value(&mut v, o.to_string(), *o);
+                                    ui.selectable_value(
+                                        &mut v,
+                                        o.to_string(),
+                                        widgets::opt_label(t, o),
+                                    );
                                 }
                             });
+                        e.params.0.insert(c.id.into(), ParamValue::Text(v));
+                        ui.end_row();
+                    }
+                    Control::Text {
+                        max_len, multiline, ..
+                    } => {
+                        ui.label(&label);
+                        let mut v = e.params.text(c.id).to_string();
+                        let edit = if multiline {
+                            egui::TextEdit::multiline(&mut v).desired_rows(3)
+                        } else {
+                            egui::TextEdit::singleline(&mut v)
+                        };
+                        ui.add(edit.char_limit(max_len).desired_width(f32::INFINITY));
+                        e.params.0.insert(c.id.into(), ParamValue::Text(v));
+                        ui.end_row();
+                    }
+                    Control::File { kind } => {
+                        ui.label(&label);
+                        let mut v = e.params.text(c.id).to_string();
+                        ui.horizontal(|ui| {
+                            let name = std::path::Path::new(&v)
+                                .file_name()
+                                .map(|n| n.to_string_lossy().to_string());
+                            let shown = name.clone().unwrap_or_else(|| t.tr("props-file-none"));
+                            if ui
+                                .small_button("…")
+                                .on_hover_text(t.tr("props-file-pick"))
+                                .clicked()
+                                && let Some(p) = pick_file(t, kind)
+                            {
+                                v = p.display().to_string();
+                            }
+                            if name.is_some()
+                                && ui
+                                    .small_button("✖")
+                                    .on_hover_text(t.tr("props-file-clear"))
+                                    .clicked()
+                            {
+                                v.clear();
+                            }
+                            ui.add(egui::Label::new(shown).truncate()).on_hover_text(&v);
+                        });
                         e.params.0.insert(c.id.into(), ParamValue::Text(v));
                         ui.end_row();
                     }

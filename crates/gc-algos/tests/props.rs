@@ -13,6 +13,13 @@ fn variants(e: &dyn gc_algos::Effect) -> Vec<ParamMap> {
             Control::Toggle { .. } => vec![true.into(), false.into()],
             Control::Dropdown { options, .. } => options.iter().map(|o| (*o).into()).collect(),
             Control::Dial { .. } => vec![0.0.into(), 359.0.into()],
+            Control::Text { .. } => vec![
+                "".into(),
+                "ÿ漢😀 a
+b"
+                .into(),
+            ],
+            Control::File { .. } => vec!["".into(), "Z:/no/such/file.ttf".into()],
         };
         for v in vals {
             let mut p = base.clone();
@@ -127,6 +134,9 @@ fn registry_matches_spec_appendix_a() {
         let f = m.features;
         actual.insert(m.id.to_string(), vec![f.palette, f.depth, f.dpi, f.lum]);
     }
-    assert!(actual.remove("halftone").is_some(), "halftone missing");
+    // Поза специфікацією DB: власні ефекти.
+    for id in ["halftone", "ascii", "shape-grid"] {
+        assert!(actual.remove(id).is_some(), "{id} missing");
+    }
     assert_eq!(actual, expected);
 }

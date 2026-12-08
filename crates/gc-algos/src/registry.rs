@@ -1,6 +1,6 @@
 use crate::{
     Effect, basic, diffusion, glitch, halftone, orbs, ordered, patterned, polygon, shapes,
-    structure, waves,
+    structure, text, waves,
 };
 
 static ALL: &[&dyn Effect] = &[
@@ -44,6 +44,8 @@ static ALL: &[&dyn Effect] = &[
     &polygon::PentaPoly,
     &polygon::TriPoly,
     &halftone::Halftone,
+    &text::Ascii,
+    &text::ShapeGrid,
     &glitch::ArtifactModulationGlitch,
     &glitch::AtkinsonLineModulation,
     &glitch::AtkinsonVhs,

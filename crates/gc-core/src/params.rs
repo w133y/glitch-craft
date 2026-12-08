@@ -79,6 +79,26 @@ pub enum Control {
     Dial {
         default: f64,
     },
+    /// Довільний текст (набір символів, фраза), не довший за `max_len` символів.
+    Text {
+        default: &'static str,
+        max_len: usize,
+        /// Багаторядкове поле (вірш, абзац).
+        multiline: bool,
+    },
+    /// Шлях до файлу (порожньо — нічого / вбудоване).
+    File {
+        kind: FileKind,
+    },
+}
+
+/// Що вибирає контрол `File`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileKind {
+    /// Шрифт TTF / OTF.
+    Font,
+    /// Картинка PNG / JPG / WebP.
+    Image,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -133,13 +153,40 @@ pub const fn dial(id: &'static str, label: &'static str, default: f64) -> Contro
         control: Control::Dial { default },
     }
 }
+pub const fn text(
+    id: &'static str,
+    label: &'static str,
+    default: &'static str,
+    max_len: usize,
+    multiline: bool,
+) -> ControlDef {
+    ControlDef {
+        id,
+        label,
+        control: Control::Text {
+            default,
+            max_len,
+            multiline,
+        },
+    }
+}
+pub const fn file(id: &'static str, label: &'static str, kind: FileKind) -> ControlDef {
+    ControlDef {
+        id,
+        label,
+        control: Control::File { kind },
+    }
+}
 
 impl ControlDef {
     pub fn default_value(&self) -> ParamValue {
         match self.control {
             Control::Slider { default, .. } | Control::Dial { default } => ParamValue::Num(default),
             Control::Toggle { default } => ParamValue::Bool(default),
-            Control::Dropdown { default, .. } => ParamValue::Text(default.to_string()),
+            Control::Dropdown { default, .. } | Control::Text { default, .. } => {
+                ParamValue::Text(default.to_string())
+            }
+            Control::File { .. } => ParamValue::Text(String::new()),
         }
     }
 
@@ -162,6 +209,10 @@ impl ControlDef {
             {
                 ParamValue::Text(t.clone())
             }
+            (Control::Text { max_len, .. }, Some(ParamValue::Text(t))) => {
+                ParamValue::Text(t.chars().take(max_len).collect())
+            }
+            (Control::File { .. }, Some(ParamValue::Text(t))) => ParamValue::Text(t.clone()),
             _ => self.default_value(),
         }
     }
@@ -192,6 +243,8 @@ mod tests {
         toggle("serpentine", "Serpentine", true),
         dropdown("size", "Size", &["2x2", "4x4"], "4x4"),
         dial("angle", "Angle", 45.0),
+        text("chars", "Chars", " .#", 4, false),
+        file("font", "Font", FileKind::Font),
     ];
 
     #[test]
@@ -201,6 +254,21 @@ mod tests {
         assert!(p.flag("serpentine"));
         assert_eq!(p.text("size"), "4x4");
         assert_eq!(p.num("angle"), 45.0);
+        assert_eq!(p.text("chars"), " .#");
+        assert_eq!(p.text("font"), "");
+    }
+
+    #[test]
+    fn text_is_truncated_and_paths_kept() {
+        let raw = ParamMap::new()
+            .with("chars", "abcdefgh")
+            .with("font", "C:/fonts/x.ttf");
+        let p = sanitize(DEFS, &raw);
+        assert_eq!(p.text("chars"), "abcd");
+        assert_eq!(p.text("font"), "C:/fonts/x.ttf");
+        // Не текст — значення за замовчуванням.
+        let p = sanitize(DEFS, &ParamMap::new().with("chars", 3.0));
+        assert_eq!(p.text("chars"), " .#");
     }
 
     #[test]
@@ -243,7 +311,7 @@ mod tests {
         let s = serde_json::to_string(&p).unwrap();
         assert_eq!(
             s,
-            r#"{"angle":45.0,"serpentine":true,"size":"4x4","strength":1.0}"#
+            r#"{"angle":45.0,"chars":" .#","font":"","serpentine":true,"size":"4x4","strength":1.0}"#
         );
         let back: ParamMap = serde_json::from_str(&s).unwrap();
         assert_eq!(back, p);
