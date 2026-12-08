@@ -141,8 +141,6 @@ struct Guide {
     s: Vec<f32>,
     /// Середня ширина форми в пікселях кадру (4 × середня глибина).
     feat: f32,
-    /// Відстань до краю всередині форми (у клітинках сітки).
-    dt: Vec<f32>,
 }
 
 impl Guide {
@@ -450,7 +448,6 @@ fn build_guide(p: &ParamMap, src: &Src, w: f32, h: f32) -> (Guide, (f32, f32)) {
             m,
             s,
             feat,
-            dt,
         },
         (cx, cy),
     )
@@ -1117,6 +1114,7 @@ impl Gen<'_> {
                 self.els.push(El::Stroke(pts.clone()));
                 let bend = self.rng.sign();
                 self.branch_out(&pts, 0, bend);
+                self.sprout(&pts, bend);
             }
         }
     }
@@ -1234,6 +1232,281 @@ impl Gen<'_> {
         Some(pts)
     }
 
+    // ---------- Серпи (композиція як у хромових трайбл-тату) ----------
+
+    /// Серп: дуга від `(x, y)` у напрямі `a0`, загин `curl`; обидва кінці — голки,
+    /// найширше місце на частці `peak` довжини. Корінь заходить назад на `back`,
+    /// щоб серп проростав крізь батька.
+    #[allow(clippy::too_many_arguments)]
+    fn sickle(
+        x: f32,
+        y: f32,
+        a0: f32,
+        len: f32,
+        curl: f32,
+        w: f32,
+        peak: f32,
+        back: f32,
+    ) -> Vec<Pt> {
+        let (sx, sy) = (x - a0.cos() * len * back, y - a0.sin() * len * back);
+        let n = ((len / (w * 0.3).max(1.5)) as usize).clamp(24, 240);
+        let g = 0.5f32.ln() / peak.clamp(0.1, 0.9).ln();
+        Self::bez_pts(sx, sy, a0, len, curl, 0.0, n)
+            .into_iter()
+            .enumerate()
+            .map(|(i, (x, y))| {
+                let t = i as f32 / (n - 1) as f32;
+                Pt {
+                    x,
+                    y,
+                    r: w * (PI * t.powf(g)).sin().max(0.0).powf(0.8),
+                }
+            })
+            .collect()
+    }
+
+    /// Серп лежить у формі й у своєму секторі, а його вістря — на вільному місці.
+    fn sickle_ok(&self, pts: &[Pt], gap: f32, need: f32) -> bool {
+        let n = pts.len();
+        let mut inside = 0;
+        for (i, q) in pts.iter().enumerate() {
+            if q.x < 0.0 || q.y < 0.0 || q.x >= self.w || q.y >= self.h {
+                continue;
+            }
+            let reg = if self.slack {
+                true
+            } else if self.outline {
+                self.region(q.x, q.y) > 0.3
+            } else {
+                self.guide.s(q.x, q.y) > 0.35
+            };
+            if reg && self.in_sector(q.x, q.y, q.r * 0.5 + 1.0) {
+                inside += 1;
+            }
+            if i * 10 > n * 6 && self.occ_at(q.x, q.y) < q.r + gap {
+                return false;
+            }
+        }
+        inside as f32 >= n as f32 * need
+    }
+
+    /// Покласти перший серп із кількох спроб, що влазить.
+    fn try_sickle(
+        &mut self,
+        tries: usize,
+        gap: f32,
+        make: &dyn Fn(&mut Rng) -> Vec<Pt>,
+    ) -> Option<Vec<Pt>> {
+        for k in 0..tries {
+            let pts = make(&mut self.rng);
+            // Останні спроби поблажливіші: краще трохи вийти за форму, ніж порожнеча.
+            let need = if k + 2 >= tries { 0.7 } else { 0.88 };
+            if pts.len() > 3 && self.sickle_ok(&pts, gap, need) {
+                self.stamp(&pts);
+                self.els.push(El::Stroke(pts.clone()));
+                return Some(pts);
+            }
+        }
+        None
+    }
+
+    /// Хромовий трайбл із серпів: «хвіст» знизу форми, з тіла кожного серпа
+    /// проростають наступні (віялом угору), з опуклого боку — пазурі.
+    /// `budget` — скільки великих серпів, `wf` — множник товщини, `lf` — довжини.
+    fn sickle_fill(&mut self, budget: usize, wf: f32, lf: f32) {
+        let (gw, gh, g) = (self.guide.gw, self.guide.gh, self.guide.g);
+        // Межі форми у своєму секторі й найнижча точка (для дзеркала — біля осі).
+        let (mut ymin, mut ymax) = (f32::MAX, f32::MIN);
+        let mut low: Option<(f32, f32)> = None;
+        let mirror = self.sym == "mirror";
+        for yy in 0..gh {
+            for xx in 0..gw {
+                if self.guide.m[yy * gw + xx] < 0.5 {
+                    continue;
+                }
+                let (x, y) = ((xx as f32 + 0.5) / g, (yy as f32 + 0.5) / g);
+                if !self.in_sector(x, y, 0.0) {
+                    continue;
+                }
+                ymin = ymin.min(y);
+                ymax = ymax.max(y);
+                let near_axis = !mirror || self.cx - x < (self.w.min(self.h)) * 0.12;
+                if near_axis && low.is_none_or(|l| y > l.1) {
+                    low = Some((x, y));
+                }
+            }
+        }
+        let Some((lx, ly)) = low else {
+            return;
+        };
+        // Вісь росту: від найнижчої точки до найдальшої точки форми.
+        let mut far = (0.0f32, -PI * 0.5);
+        for yy in (0..gh).step_by(2) {
+            for xx in (0..gw).step_by(2) {
+                if self.guide.m[yy * gw + xx] < 0.5 {
+                    continue;
+                }
+                let (x, y) = ((xx as f32 + 0.5) / g, (yy as f32 + 0.5) / g);
+                let d = ((x - lx).powi(2) + (y - ly).powi(2)).sqrt();
+                if d > far.0 && self.in_sector(x, y, 0.0) {
+                    far = (d, (y - ly).atan2(x - lx));
+                }
+            }
+        }
+        let unit = (ymax - ymin).max(far.0 * 0.85).max(self.thick * 8.0) * 0.5 * lf;
+        let curl = 0.6 + 0.8 * self.curl;
+        // Вертикальні форми лишаються вертикальними; бокові ростуть уздовж себе.
+        let up = if (far.1 + PI * 0.5).abs() < 0.5 {
+            -PI * 0.5
+        } else {
+            far.1
+        };
+        let gap = self.thick * 0.3;
+        // Хвіст: довгий серп від нижньої голки вгору.
+        // У дзеркалі ростемо в лівій половині — хвіст нахилений уліво.
+        let side0 = if mirror { -1.0 } else { self.rng.sign() };
+        let tail = self.try_sickle(12, gap, &|r: &mut Rng| {
+            let len = unit * r.r(0.75, 0.95);
+            Self::sickle(
+                lx,
+                ly - len * 0.04,
+                up + side0 * r.r(0.25, 0.6),
+                len,
+                -side0 * r.r(0.9, 1.7) * curl,
+                len * 0.085 * wf,
+                0.65,
+                0.0,
+            )
+        });
+        let Some(tail) = tail else {
+            return;
+        };
+        let mut placed = vec![tail.clone()];
+        let mut frontier = std::collections::VecDeque::new();
+        frontier.push_back((tail, -side0, unit * 0.9, 0u32));
+        let mut count = 1;
+        while let Some((par, side, plen, depth)) = frontier.pop_front() {
+            if count >= budget {
+                break;
+            }
+            let kids = if depth < 3 && self.rng.f() < 0.5 {
+                2
+            } else {
+                1
+            };
+            for kk in 0..kids {
+                let s2 = if kk == 0 { side } else { -side };
+                let n = par.len();
+                let made = self.try_sickle(8, gap, &|r: &mut Rng| {
+                    let j = (r.r(0.5, 0.85) * (n - 1) as f32) as usize;
+                    let a = par[j];
+                    let len = (plen * r.r(0.8, 1.05)).min(unit * 1.05);
+                    Self::sickle(
+                        a.x,
+                        a.y,
+                        up - s2 * r.r(0.35, 1.7),
+                        len,
+                        s2 * r.r(1.2, 2.6) * curl,
+                        len * r.r(0.07, 0.1) * wf,
+                        r.r(0.3, 0.6),
+                        r.r(0.1, 0.22),
+                    )
+                });
+                let Some(kid) = made else {
+                    continue;
+                };
+                count += 1;
+                let klen: f32 = kid
+                    .windows(2)
+                    .map(|q| ((q[1].x - q[0].x).powi(2) + (q[1].y - q[0].y).powi(2)).sqrt())
+                    .sum();
+                self.claws(&kid, s2, klen, wf);
+                placed.push(kid.clone());
+                if klen > unit * 0.3 {
+                    frontier.push_back((kid, -s2, klen, depth + 1));
+                }
+            }
+        }
+        // Вузька форма не вмістила віяла — язики виходять за її межі.
+        if count * 2 < budget {
+            self.slack = true;
+            for p in &placed {
+                let bend = self.rng.sign();
+                self.sprout(p, bend);
+            }
+            self.slack = false;
+        }
+    }
+
+    /// Язики-серпи вздовж штриха вузької форми: виходять навскіс по черзі
+    /// з обох боків і загинаються вперед по ходу штриха, на кожному — пазурі.
+    fn sprout(&mut self, pts: &[Pt], bend: f32) {
+        let n = pts.len();
+        let total: f32 = pts
+            .windows(2)
+            .map(|p| ((p[1].x - p[0].x).powi(2) + (p[1].y - p[0].y).powi(2)).sqrt())
+            .sum();
+        let wmax = pts.iter().fold(0.0f32, |m, q| m.max(q.r));
+        if n < 8 || wmax < 1.2 || total < wmax * 6.0 {
+            return;
+        }
+        let k = ((total / (wmax * 5.0)) * (0.6 + self.spikes))
+            .round()
+            .clamp(1.0, 9.0) as usize;
+        let curl = 0.6 + 0.8 * self.curl;
+        for i in 0..k {
+            let side = if i % 2 == 0 { bend } else { -bend };
+            let made = self.try_sickle(8, self.thick * 0.25, &|r: &mut Rng| {
+                let t = ((i as f32 + r.r(0.15, 0.85)) / k as f32) * 0.85 + 0.05;
+                let j = (t * (n - 1) as f32) as usize;
+                let q = pts[j];
+                let len = (wmax * r.r(5.0, 10.0) * (1.15 - t * 0.5)).min(total * 0.45);
+                Self::sickle(
+                    q.x,
+                    q.y,
+                    Self::heading(pts, j) + side * r.r(0.55, 1.25),
+                    len,
+                    -side * r.r(0.4, 1.2) * curl,
+                    (q.r * 0.95).min(len * 0.13),
+                    r.r(0.3, 0.5),
+                    0.15,
+                )
+            });
+            if let Some(kid) = made {
+                let klen: f32 = kid
+                    .windows(2)
+                    .map(|q| ((q[1].x - q[0].x).powi(2) + (q[1].y - q[0].y).powi(2)).sqrt())
+                    .sum();
+                let kw = kid.iter().fold(0.0f32, |m, q| m.max(q.r));
+                self.claws(&kid, -side, klen, kw / (klen * 0.12 * 0.5).max(1e-3) * 0.5);
+            }
+        }
+    }
+
+    /// Пазурі: короткі серпи з опуклого боку, загнуті назад.
+    fn claws(&mut self, par: &[Pt], s2: f32, plen: f32, wf: f32) {
+        let k = (1.0 + 2.0 * self.spikes * self.rng.f()).round() as usize;
+        let n = par.len();
+        let curl = 0.6 + 0.8 * self.curl;
+        for _ in 0..k {
+            self.try_sickle(4, self.thick * 0.2, &|r: &mut Rng| {
+                let j = (r.r(0.3, 0.65) * (n - 1) as f32) as usize;
+                let hj = Self::heading(par, j);
+                let len = plen * r.r(0.35, 0.6);
+                Self::sickle(
+                    par[j].x,
+                    par[j].y,
+                    hj - s2 * r.r(0.9, 1.6),
+                    len,
+                    s2 * r.r(1.0, 2.2) * curl,
+                    len * 0.12 * wf,
+                    0.25,
+                    0.08,
+                )
+            });
+        }
+    }
+
     /// Напрям шляху в точці `i`.
     fn heading(pts: &[Pt], i: usize) -> f32 {
         let (a, b) = (pts[i.saturating_sub(1)], pts[(i + 1).min(pts.len() - 1)]);
@@ -1336,155 +1609,6 @@ impl Gen<'_> {
                     self.stamp(&e);
                     self.els.push(El::Stroke(e));
                 }
-            }
-        }
-    }
-
-    /// Хромовий трайбл із лез: хребет на осі симетрії, великі леза з нього
-    /// й деталі на кожному; далі леза доростають у вільні місця форми.
-    fn blade_fill(&mut self, mains: usize, w: f32, max_len: f32) {
-        let (gw, gh, g) = (self.guide.gw, self.guide.gh, self.guide.g);
-        let mut spine: Vec<Pt> = Vec::new();
-        if self.sym == "mirror" && !self.outline {
-            // Найдовший відрізок осі всередині форми.
-            let (mut best, mut cur) = ((0usize, 0usize), None::<usize>);
-            let xx = ((self.cx * g) as usize).min(gw - 1);
-            for yy in 0..=gh {
-                let inn = yy < gh && self.guide.m[yy * gw + xx] > 0.5;
-                match (inn, cur) {
-                    (true, None) => cur = Some(yy),
-                    (false, Some(a)) => {
-                        if yy - a > best.1 - best.0 {
-                            best = (a, yy);
-                        }
-                        cur = None;
-                    }
-                    _ => {}
-                }
-            }
-            let (y0, y1) = (best.0 as f32 / g, best.1 as f32 / g);
-            if y1 - y0 > w * 6.0 {
-                let n = (((y1 - y0) / (w * 0.35)) as usize).clamp(16, 240);
-                let sw = w * 0.8;
-                spine = (0..n)
-                    .map(|i| {
-                        let t = i as f32 / (n - 1) as f32;
-                        Pt {
-                            x: self.cx,
-                            y: y0 + (y1 - y0) * t,
-                            r: sw * Self::blade_prof(t, 0.0, true),
-                        }
-                    })
-                    .collect();
-                self.stamp(&spine);
-                self.els.push(El::Stroke(spine.clone()));
-            }
-        }
-        let mut made = 0;
-        for attempt in 0..mains * 4 {
-            if made >= mains {
-                break;
-            }
-            // Корінь: на хребті, або найвільніша глибока точка форми.
-            let mut toward: Option<f32> = None;
-            let (x, y, grace) = if !spine.is_empty() && attempt < mains * 2 {
-                let n = spine.len();
-                let i = ((made as f32 + self.rng.r(0.15, 0.85)) / mains as f32 * (n - 1) as f32)
-                    as usize;
-                let q = spine[i.min(n - 1)];
-                (q.x, q.y, q.r * 2.0 + w * 2.0)
-            } else {
-                let mut best = (0.0f32, 0.0, 0.0);
-                for yy in (0..gh).step_by(2) {
-                    for xx in (0..gw).step_by(2) {
-                        let (x, y) = ((xx as f32 + 0.5) / g, (yy as f32 + 0.5) / g);
-                        if !self.in_sector(x, y, 0.0) || self.region(x, y) < 0.5 {
-                            continue;
-                        }
-                        let room = self.occ[yy * gw + xx] / g;
-                        if room < w * 2.2 {
-                            continue;
-                        }
-                        let deep = self.guide.dt[yy * gw + xx] / g;
-                        let v = room.min(deep * 2.5 + w) * (0.8 + 0.4 * self.rng.f());
-                        if v > best.0 {
-                            best = (v, x, y);
-                        }
-                    }
-                }
-                if best.0 <= 0.0 {
-                    break;
-                }
-                let (_, fx, fy) = best;
-                // Проростаємо з найближчого леза, якщо шлях до місця лежить у формі.
-                let mut root: Option<(f32, f32, f32, f32)> = None;
-                for e in &self.els {
-                    if let El::Stroke(pts) = e {
-                        for q in pts.iter().step_by(2) {
-                            if q.r < w * 0.4 {
-                                continue;
-                            }
-                            let d = ((q.x - fx).powi(2) + (q.y - fy).powi(2)).sqrt() - q.r;
-                            if root.is_none_or(|r| d < r.2) {
-                                root = Some((q.x, q.y, d, q.r));
-                            }
-                        }
-                    }
-                }
-                let inside_path = |rx: f32, ry: f32| {
-                    (1..10).all(|k| {
-                        let t = k as f32 / 10.0;
-                        self.region(rx + (fx - rx) * t, ry + (fy - ry) * t) > 0.4
-                    })
-                };
-                match root {
-                    Some((rx, ry, d, rr)) if d < max_len * 0.7 && inside_path(rx, ry) => {
-                        toward = Some((fy - ry).atan2(fx - rx));
-                        (rx, ry, rr * 3.0 + w * 1.5)
-                    }
-                    _ => (fx, fy, 0.0),
-                }
-            };
-            let up = y < self.cy;
-            let mirror = self.sym == "mirror" && toward.is_none();
-            let curl = self.curl;
-            let heads = move |r: &mut Rng| {
-                let a0 = if mirror {
-                    // Ліва половина: леза йдуть убік і вгору/вниз.
-                    PI + if up { r.r(0.2, 1.3) } else { -r.r(0.2, 1.3) }
-                        * if r.f() < 0.8 { 1.0 } else { -1.0 }
-                } else if let Some(t) = toward {
-                    t + r.r(-0.5, 0.5)
-                } else {
-                    r.r(0.0, TAU)
-                };
-                let s = if r.f() < 0.5 { 1.0 } else { -1.0 };
-                (
-                    a0,
-                    max_len * r.r(0.5, 1.2),
-                    s * r.r(0.6, 1.2 + 1.4 * curl),
-                    -s * r.r(0.0, 0.45),
-                )
-            };
-            let ww = w * self.rng.r(0.85, 1.1);
-            let tries = 28;
-            if let Some(b) = self.try_blade(x, y, &heads, ww, 0.14, grace, w * 5.0, tries) {
-                made += 1;
-                // Бік опуклості: куди загнулось лезо.
-                let n = b.len();
-                let (h0, h1) = (Self::heading(&b, 1), Self::heading(&b, n - 2));
-                let mut dh = h1 - h0;
-                while dh > PI {
-                    dh -= TAU;
-                }
-                while dh < -PI {
-                    dh += TAU;
-                }
-                let bend = if dh >= 0.0 { 1.0 } else { -1.0 };
-                self.branch_out(&b, 0, bend);
-            } else if attempt >= mains * 2 || spine.is_empty() {
-                // Невдалий посів більше не обираємо.
-                self.stamp(&[Pt { x, y, r: w }, Pt { x, y, r: w }]);
             }
         }
     }
@@ -2272,10 +2396,6 @@ impl Effect for Ornaments {
         let grown = matches!(style, "tribal" | "mixed");
         if grown {
             // Трайбл заповнює форму: стовбури ростуть, поки є вільне місце.
-            let trunks = ((2.0 + 0.15 * p.num("amount") as f32) * per * 2.0)
-                .round()
-                .max(1.0) as usize;
-            let (tw, tl) = (gn.thick, gn.len * 2.5);
             gn.outline = follow == "outline";
             // Вузька форма — леза по скелету, решту місця доростить заповнення.
             if guide.feat < raw_thick * 7.0 && follow != "outline" {
@@ -2283,13 +2403,12 @@ impl Effect for Ornaments {
                 gn.skeleton_fill(raw_thick);
             }
             if !gn.slack {
-                gn.blade_fill(trunks, tw * 1.4, tl);
-            }
-            // Контурний прохід — лише для широких форм: у вузьких (літери, лінії)
-            // він дає дрібні уламки.
-            if follow == "both" && guide.feat > tw * 10.0 {
-                gn.outline = true;
-                gn.blade_fill(trunks / 2 + 1, tw, tl * 0.6);
+                let budget = ((6.0 + 0.25 * p.num("amount") as f32)
+                    * if sym == "none" { 1.0 } else { 0.75 })
+                .round() as usize;
+                let wf = (raw_thick / (side * 0.033)).clamp(0.3, 2.5);
+                let lf = 0.6 + 0.9 * (p.num("length") / 100.0) as f32;
+                gn.sickle_fill(budget, wf, lf);
             }
             if style == "mixed" {
                 // Спалахи-зірочки біля кінчиків лез.
