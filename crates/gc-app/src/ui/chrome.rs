@@ -85,6 +85,10 @@ pub fn menu(ui: &mut egui::Ui, s: &mut Shell) {
         ui.menu_button(s.tr("menu-image"), |ui| super::image_menu::menu(ui, s));
         ui.menu_button(s.tr("menu-layer"), |ui| layer_menu(ui, s));
         ui.menu_button(s.tr("menu-effects"), |ui| {
+            if item(ui, s.tr("menu-library"), "A", has_doc) {
+                s.open_library(super::library::LibTab::Effects);
+            }
+            ui.separator();
             lens_menu(ui, s);
             ui.separator();
             for cat in CATEGORIES {
@@ -220,6 +224,23 @@ pub fn options(ui: &mut egui::Ui, s: &mut Shell) {
         tool_options(ui, s);
         layer_options(ui, s);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let open = s.library_open;
+            if ui
+                .add_enabled(
+                    s.tab().is_some(),
+                    egui::Button::new(format!("⊞ {}", s.tr("lib-open"))).selected(open),
+                )
+                .on_hover_text(s.tr("lib-open-tip"))
+                .clicked()
+            {
+                if open {
+                    s.cancel_try_on();
+                    s.library_open = false;
+                } else {
+                    s.open_library(s.library_tab);
+                }
+            }
+            ui.separator();
             zoom(ui, s);
             ui.separator();
             compare_and_random(ui, s);
@@ -759,7 +780,11 @@ pub fn documents(ui: &mut egui::Ui, s: &mut Shell) {
     }
     super::tools::canvas(ui, s, &resp, pan_mode);
     rendering_badge(ui, s, rect);
-    try_on_bar(ui, s, rect);
+    if s.library_open {
+        super::library::drawer(ui, s, rect);
+    } else {
+        try_on_bar(ui, s, rect);
+    }
     if pan_mode {
         let icon = if resp.dragged() {
             egui::CursorIcon::Grabbing

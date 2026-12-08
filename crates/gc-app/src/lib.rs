@@ -121,7 +121,12 @@ pub struct Shell {
     pub use_gpu: bool,
     pub renders: HashMap<u64, TabRender>,
     pub message: Option<Message>,
+    /// Пошук і категорія ефектів у «Бібліотеці».
     pub effects_filter: String,
+    pub effects_cat: Option<gc_algos::Category>,
+    /// Шухляда «Бібліотека» над полотном і її вкладка.
+    pub library_open: bool,
+    pub library_tab: ui::library::LibTab,
     /// Пошук і категорія в галереї пресетів.
     pub presets_filter: String,
     pub presets_cat: Option<presets::PresetCat>,
@@ -151,8 +156,6 @@ pub struct Shell {
     thumbs: thumbs::ThumbWorker,
     thumb_tex: HashMap<String, TextureHandle>,
     thumb_src: HashMap<(u64, [u32; 2]), Arc<Image>>,
-    /// Панель «Ефекти»: сітка мініатюр (true) або список.
-    pub effects_grid: bool,
     /// Кисть маски (спільна для кисті й гумки).
     pub brush: mask_paint::Brush,
     /// Розтушовування нового виділення, пікселі документа.
@@ -203,6 +206,9 @@ impl Shell {
             renders: HashMap::new(),
             message: None,
             effects_filter: String::new(),
+            effects_cat: None,
+            library_open: false,
+            library_tab: ui::library::LibTab::default(),
             presets_filter: String::new(),
             presets_cat: None,
             space_down: false,
@@ -218,7 +224,6 @@ impl Shell {
             thumbs: thumbs::ThumbWorker::new(repaint.clone()),
             thumb_tex: HashMap::new(),
             thumb_src: HashMap::new(),
-            effects_grid: true,
             brush: mask_paint::Brush::default(),
             feather: 0.0,
             sel_drag: None,
@@ -386,12 +391,22 @@ impl Shell {
         }
     }
 
+    /// Відкрити «Бібліотеку» на вкладці: шухляду або закріплену панель.
+    pub fn open_library(&mut self, tab: ui::library::LibTab) {
+        self.library_tab = tab;
+        if self.open_panels.contains(&ui::Panel::Library) {
+            self.focus_panel = Some(ui::Panel::Library);
+        } else {
+            self.library_open = true;
+        }
+    }
+
     /// Новий документ зі зразка; одразу показуємо «Пресети», щоб було що приміряти.
     pub fn open_sample(&mut self, sample: samples::Sample) {
         let img = sample.image(1200, 800);
         let title = format!("{}.png", self.tr(sample.key()));
         self.add_tab(DocTab::new(gc_core::Document::new(img), &title));
-        self.focus_panel = Some(ui::Panel::Presets);
+        self.open_library(ui::library::LibTab::Presets);
     }
 
     /// Мініатюра зразка для стартового екрана.
@@ -1108,9 +1123,21 @@ impl Shell {
                 }
             }
         }
+        if !typing && self.library_open && pressed(sc(Modifiers::NONE, Key::Escape)) {
+            self.cancel_try_on();
+            self.library_open = false;
+        }
+        if !typing && !self.tabs.is_empty() && pressed(sc(Modifiers::NONE, Key::A)) {
+            if self.library_open {
+                self.library_open = false;
+            } else {
+                self.open_library(self.library_tab);
+            }
+        }
         if !typing && self.try_on.is_some() {
             if pressed(sc(Modifiers::NONE, Key::Enter)) {
                 self.apply_try_on();
+                self.library_open = false;
             } else if pressed(sc(Modifiers::NONE, Key::Escape)) {
                 self.cancel_try_on();
             }

@@ -1,7 +1,6 @@
 //! Розкладка вікна: меню, options bar, тулбар, вкладки документів + полотно, dock-панелі, статус.
 mod chrome;
 pub mod curves;
-mod effects;
 mod export;
 pub mod falloff;
 mod help;
@@ -9,9 +8,9 @@ mod history;
 pub mod image_menu;
 mod inspector;
 pub mod layers;
+pub mod library;
 mod palettes;
 mod postfx;
-mod presets;
 mod timeline;
 mod tools;
 pub mod widgets;
@@ -25,12 +24,12 @@ pub enum Panel {
     /// Вкладки документів і полотно (не закривається).
     Canvas,
     Timeline,
-    Effects,
-    Presets,
     /// Усе про вибраний шар (колишні «Властивості» й «Постобробка»).
     Inspector,
     Layers,
     History,
+    /// Закріплена «Бібліотека» (зазвичай — шухляда над полотном).
+    Library,
 }
 
 /// Зробити панель активною вкладкою (якщо вона є в розкладці).
@@ -41,12 +40,11 @@ pub fn focus_panel(dock: &mut DockState<Panel>, p: Panel) {
 }
 
 /// Панелі, які можна закрити й знову відкрити з меню «Вікно» (усі, крім полотна).
-pub const WINDOW_PANELS: [Panel; 6] = [
-    Panel::Effects,
-    Panel::Presets,
-    Panel::History,
+pub const WINDOW_PANELS: [Panel; 5] = [
     Panel::Inspector,
     Panel::Layers,
+    Panel::History,
+    Panel::Library,
     Panel::Timeline,
 ];
 
@@ -55,25 +53,19 @@ pub fn panel_key(p: Panel) -> &'static str {
     match p {
         Panel::Canvas => "panel-canvas",
         Panel::Timeline => "panel-timeline",
-        Panel::Effects => "panel-effects",
-        Panel::Presets => "panel-presets",
         Panel::Inspector => "panel-inspector",
         Panel::Layers => "panel-layers",
         Panel::History => "panel-history",
+        Panel::Library => "panel-library",
     }
 }
 
-/// Полотно ліворуч; праворуч: Ефекти / Пресети / Історія, нижче Інспектор, ще нижче Шари.
+/// Полотно ліворуч; праворуч Інспектор, під ним Шари / Історія. Бібліотека — шухляда.
 pub fn default_dock() -> DockState<Panel> {
     let mut d = DockState::new(vec![Panel::Canvas]);
     let s = d.main_surface_mut();
-    let [_, right] = s.split_right(
-        NodeIndex::root(),
-        0.72,
-        vec![Panel::Effects, Panel::Presets, Panel::History],
-    );
-    let [_, rest] = s.split_below(right, 0.42, vec![Panel::Inspector]);
-    s.split_below(rest, 0.56, vec![Panel::Layers]);
+    let [_, right] = s.split_right(NodeIndex::root(), 0.72, vec![Panel::Inspector]);
+    s.split_below(right, 0.6, vec![Panel::Layers, Panel::History]);
     d
 }
 
@@ -126,10 +118,9 @@ pub fn ensure_panel(dock: &mut DockState<Panel>, p: Panel) {
     }
     let neighbour = [
         Panel::Inspector,
-        Panel::Effects,
         Panel::Layers,
-        Panel::Presets,
         Panel::History,
+        Panel::Library,
     ]
     .iter()
     .find_map(|q| s.find_tab(q));
@@ -178,8 +169,7 @@ impl TabViewer for Viewer<'_> {
                 chrome::documents(ui, self.shell);
             }
             Panel::Timeline => timeline::show(ui, self.shell),
-            Panel::Effects => effects::show(ui, self.shell),
-            Panel::Presets => presets::show(ui, self.shell),
+            Panel::Library => library::show(ui, self.shell),
             Panel::Inspector => inspector::show(ui, self.shell),
             Panel::Layers => layers::show(ui, self.shell),
             Panel::History => history::show(ui, self.shell),
@@ -198,9 +188,7 @@ impl TabViewer for Viewer<'_> {
         // Шари й Ефекти прокручуються самі (щоб кнопки/пошук лишалися на місці).
         match tab {
             Panel::Inspector | Panel::History => [false, true],
-            Panel::Effects | Panel::Presets | Panel::Layers | Panel::Canvas | Panel::Timeline => {
-                [false, false]
-            }
+            Panel::Library | Panel::Layers | Panel::Canvas | Panel::Timeline => [false, false],
         }
     }
 }
