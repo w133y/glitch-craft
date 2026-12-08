@@ -389,7 +389,8 @@ pub fn ascii_grid(img: &Image, p: &ParamMap, pal: &Palette) -> Grid {
     let text_mode = p.text("mode") == "text" && phrase.iter().any(|c| !c.is_whitespace());
     let threshold = (p.num("threshold") / 100.0) as f32;
     let repeat = p.flag("repeat");
-    let multiline = phrase.contains(&'\n');
+    // Між повторами — пробіл, якщо фраза ним не закінчується.
+    let gap_at_end = phrase.last().is_some_and(|c| c.is_whitespace());
     let mut cells = Vec::with_capacity(stats.len());
     let mut k = 0usize;
     let mut done = false;
@@ -399,7 +400,8 @@ pub fn ascii_grid(img: &Image, p: &ParamMap, pal: &Palette) -> Grid {
             let c = stats[(cy * cols + cx) as usize];
             let d = density(p, c, bright_bg);
             let ch_ = if text_mode {
-                // Фраза лягає по черзі на «темні» клітинки; новий рядок фрази — новий рядок сітки.
+                // Фраза лягає по черзі на «темні» клітинки. Без повтору (вірш один раз) новий
+                // рядок фрази — новий рядок сітки; з повтором текст суцільний, рядки — пробіли.
                 if done || skip_row || d < threshold {
                     ' '
                 } else {
@@ -407,9 +409,7 @@ pub fn ascii_grid(img: &Image, p: &ParamMap, pal: &Palette) -> Grid {
                         if k >= phrase.len() {
                             if repeat {
                                 k = 0;
-                                // Багаторядкова фраза (вірш) повторюється з нового рядка.
-                                if multiline {
-                                    skip_row = true;
+                                if !gap_at_end {
                                     break ' ';
                                 }
                             } else {
@@ -420,6 +420,9 @@ pub fn ascii_grid(img: &Image, p: &ParamMap, pal: &Palette) -> Grid {
                         let n = phrase[k];
                         k += 1;
                         if n == '\n' {
+                            if repeat {
+                                break ' ';
+                            }
                             skip_row = true;
                             break ' ';
                         }
@@ -447,6 +450,94 @@ pub fn ascii_grid(img: &Image, p: &ParamMap, pal: &Palette) -> Grid {
         cells,
         bg,
     }
+}
+
+/// Сітка ASCII-шару `id` для експорту: вхід — рендер шарів під ним (`render`) і «перед ефектом».
+/// `None` — шару немає або це не ASCII.
+pub fn layer_grid(
+    doc: &gc_core::Document,
+    id: gc_core::LayerId,
+    render: impl FnOnce(&gc_core::Document) -> Image,
+) -> Option<Grid> {
+    let mut below = doc.upto(id)?;
+    let layer = below.layers.pop()?;
+    let gc_core::LayerKind::Effect(e) = &layer.kind else {
+        return None;
+    };
+    if e.algo_id != ASCII_META.id {
+        return None;
+    }
+    let input = render(&below);
+    let pre = crate::adjust::apply_adjustments(&input, &e.pre);
+    let p = gc_core::params::sanitize(ASCII_META.controls, &e.params);
+    let pal = e.palette.reduced(e.color_depth.clamp(2, 256));
+    Some(ascii_grid(&pre, &p, &pal))
+}
+
+/// Текст сітки (`.txt`).
+pub fn to_txt(g: &Grid) -> String {
+    let mut s = g.lines().join("\n");
+    s.push('\n');
+    s
+}
+
+fn hex(c: [u8; 3]) -> String {
+    format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
+}
+
+/// Кольоровий HTML (`<pre>` з відрізками однакового кольору).
+pub fn to_html(g: &Grid, title: &str) -> String {
+    let esc = |s: &str| {
+        s.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+    };
+    let bg = match g.bg {
+        Background::Solid(c) => hex(c),
+        Background::Dimmed => "#111111".into(),
+    };
+    let mut body = String::new();
+    for y in 0..g.rows {
+        let mut run: Option<([u8; 3], String)> = None;
+        let flush = |run: &mut Option<([u8; 3], String)>, body: &mut String| {
+            if let Some((c, t)) = run.take() {
+                body.push_str(&format!(
+                    "<span style=\"color:{}\">{}</span>",
+                    hex(c),
+                    esc(&t)
+                ));
+            }
+        };
+        for x in 0..g.cols {
+            let c = g.at(x, y);
+            if c.ch == ' ' {
+                // Пробіли без кольору — приєднуємо до поточного відрізка.
+                match &mut run {
+                    Some((_, t)) => t.push(' '),
+                    None => body.push(' '),
+                }
+                continue;
+            }
+            match &mut run {
+                Some((col, t)) if *col == c.fg => t.push(c.ch),
+                _ => {
+                    flush(&mut run, &mut body);
+                    run = Some((c.fg, c.ch.to_string()));
+                }
+            }
+        }
+        flush(&mut run, &mut body);
+        body.push('\n');
+    }
+    format!(
+        "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>{}</title></head>\n\
+         <body style=\"margin:0;background:{bg}\">\n\
+         <pre style=\"margin:0;padding:16px;font:{}px/1 monospace\">{body}</pre>\n\
+         </body></html>\n",
+        esc(title),
+        g.cell_h,
+    )
 }
 
 /// Перетворення клітинки з тремтінням: поворот і зсув (детерміновано за seed).
@@ -506,6 +597,20 @@ fn paint(
             }
         });
     out
+}
+
+/// Чи має контрол сенс за поточних параметрів (зайві ховаються у Властивостях).
+pub fn control_shown(effect: &str, control: &str, p: &ParamMap) -> bool {
+    let text = p.text("mode") == "text";
+    match (effect, control) {
+        ("ascii", "charset") => !text,
+        ("ascii", "chars") => !text && p.text("charset") == "custom",
+        ("ascii", "text" | "repeat" | "threshold") => text,
+        ("shape-grid", "symbol") => p.text("source") != "image",
+        ("shape-grid", "image") => p.text("source") == "image",
+        ("shape-grid", "minSize") => p.flag("sizeByBrightness"),
+        _ => true,
+    }
 }
 
 // ---------- ASCII ----------
@@ -739,16 +844,99 @@ mod tests {
         assert_eq!(lines[0], "AB");
         assert_eq!(lines[1], "CD");
         assert!(lines[2..].iter().all(|l| l.is_empty()));
-        // З повтором — фраза повторюється до кінця сітки.
+        // З повтором — суцільний текст: рядки фрази й повтори розділені пробілами.
         let g = ascii_grid(&img, &p.clone().with("repeat", true), &pal());
-        let lines = g.lines();
-        assert_eq!(&lines[..4], ["AB", "CD", "AB", "CD"]);
+        assert!(
+            g.lines()[0].starts_with("AB CD AB CD"),
+            "{:?}",
+            g.lines()[0]
+        );
         let g = ascii_grid(
             &img,
             &p.clone().with("repeat", true).with("text", "xy"),
             &pal(),
         );
-        assert!(g.lines().iter().all(|l| l.len() as u32 == g.cols));
+        // Без пропусків: кожен рядок заповнений до краю (останній пробіл обрізає `lines`).
+        assert!(g.lines().iter().all(|l| l.len() as u32 + 1 >= g.cols));
+    }
+
+    #[test]
+    fn layer_grid_and_exports_match_the_grid() {
+        use gc_core::{Document, EffectInstance, Layer, LayerKind};
+        let src = Image::from_fn(120, 48, |x, _| {
+            let v = (x * 2) as u8;
+            image::Rgba([v, v, v, 255])
+        });
+        let mut doc = Document::new(src.clone());
+        let id = doc.alloc_id();
+        let mut e = EffectInstance::new("ascii");
+        e.params = e.params.clone().with("text", "<a&b>").with("mode", "text");
+        doc.layers
+            .push(Layer::new(id, "ASCII", LayerKind::Effect(Box::new(e))));
+        let g = layer_grid(&doc, id, |d| {
+            assert!(d.layers.is_empty(), "input excludes the layer itself");
+            d.source.clone()
+        })
+        .expect("ascii layer");
+        let txt = to_txt(&g);
+        assert_eq!(txt.lines().count() as u32, g.rows);
+        assert_eq!(txt.lines().next().unwrap(), g.lines()[0]);
+        let html = to_html(&g, "t");
+        assert!(html.contains("&lt;a&amp;b&gt;"), "escaped phrase");
+        assert!(!html.contains("<a&b>"));
+        // Текст HTML без тегів — ті самі рядки.
+        let pre = &html[html.find("<pre").unwrap()..html.find("</pre>").unwrap()];
+        let pre = &pre[pre.find('>').unwrap() + 1..];
+        let mut plain = String::new();
+        let mut tag = false;
+        for c in pre.chars() {
+            match c {
+                '<' => tag = true,
+                '>' => tag = false,
+                c if !tag => plain.push(c),
+                _ => {}
+            }
+        }
+        let plain = plain
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&");
+        let lines: Vec<&str> = plain.lines().map(str::trim_end).collect();
+        assert_eq!(lines, g.lines());
+        // Не-ASCII шар — None.
+        let id2 = doc.alloc_id();
+        doc.layers.push(Layer::new(
+            id2,
+            "B",
+            LayerKind::Effect(Box::new(EffectInstance::new("atkinson"))),
+        ));
+        assert!(layer_grid(&doc, id2, |d| d.source.clone()).is_none());
+    }
+
+    #[test]
+    fn irrelevant_controls_are_hidden() {
+        let p = defaults(ASCII_META.controls);
+        assert!(control_shown("ascii", "charset", &p));
+        assert!(!control_shown("ascii", "chars", &p));
+        assert!(!control_shown("ascii", "text", &p));
+        let p = p.with("mode", "text");
+        assert!(control_shown("ascii", "text", &p) && !control_shown("ascii", "charset", &p));
+        let s = defaults(SHAPE_META.controls);
+        assert!(control_shown("shape-grid", "symbol", &s));
+        assert!(!control_shown("shape-grid", "image", &s));
+        assert!(control_shown("atkinson", "anything", &s));
+        // Усі названі контроли справді існують.
+        for (m, ids) in [
+            (
+                &ASCII_META,
+                &["charset", "chars", "text", "repeat", "threshold"][..],
+            ),
+            (&SHAPE_META, &["symbol", "image", "minSize"][..]),
+        ] {
+            for id in ids {
+                assert!(m.controls.iter().any(|c| c.id == *id), "{id}");
+            }
+        }
     }
 
     #[test]

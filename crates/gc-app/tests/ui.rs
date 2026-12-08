@@ -1300,3 +1300,52 @@ fn lens_tool_and_falloff_handles() {
     settle(&mut h);
     snap(&mut h, "25-colour-gradient");
 }
+
+#[test]
+fn ascii_layer_text_controls_and_export() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    let mut tab = sample_tab();
+    let id = tab.add_effect("ascii");
+    if let gc_core::LayerKind::Effect(e) = &mut tab.doc.find_mut(id).unwrap().kind {
+        e.params.set("mode", "text");
+        e.params.set("text", "ГЛІТЧ\nКРАФТ");
+        e.params.set("color", "image");
+        e.params.set("background", "dimmed");
+    }
+    tab.selected = Some(id);
+    h.state_mut().shell.add_tab(tab);
+    settle(&mut h);
+    show_panel(&mut h, gc_app::ui::Panel::Properties);
+    h.run_steps(3);
+    assert_eq!(h.state().shell.ascii_layer(), Some(id));
+    // Текстове поле фрази й кнопка експорту — у властивостях шару.
+    h.get_by_label("Експорт ASCII…");
+    h.get_by_value("ГЛІТЧ\nКРАФТ");
+    h.event(egui::Event::PointerMoved(egui::pos2(1200.0, 560.0)));
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -150.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run_steps(3);
+    snap(&mut h, "26-ascii-layer");
+
+    let dir = out_dir();
+    let (txt, html) = (dir.join("test-ascii.txt"), dir.join("test-ascii.html"));
+    assert!(h.state_mut().shell.write_ascii(id, &txt));
+    assert!(h.state_mut().shell.write_ascii(id, &html));
+    let t = std::fs::read_to_string(&txt).unwrap();
+    // Фраза лягає на світлі клітинки по черзі (з пропусками).
+    let letters: String = t.chars().filter(|c| !c.is_whitespace()).take(10).collect();
+    assert_eq!(letters, "ГЛІТЧКРАФТ");
+    let html_s = std::fs::read_to_string(&html).unwrap();
+    assert!(html_s.starts_with("<!DOCTYPE html>") && html_s.contains("<span style=\"color:#"));
+    std::fs::remove_file(&txt).ok();
+    std::fs::remove_file(&html).ok();
+    // Інший шар вибрано — експорт недоступний.
+    h.state_mut().shell.with_tab(|t| t.selected = None);
+    assert_eq!(h.state().shell.ascii_layer(), None);
+}

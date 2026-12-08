@@ -658,3 +658,6 @@ props-file-none = (built-in)
 props-file-pick = Choose file…
 props-file-clear = Remove file
 dlg-fonts = Fonts
+file-export-ascii = Export ASCII…
+file-export-ascii-tip = Save the selected ASCII layer's characters as text (.txt) or colour HTML. Select an ASCII layer first.
+dlg-text = Text

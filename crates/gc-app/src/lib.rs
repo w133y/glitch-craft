@@ -657,6 +657,71 @@ impl Shell {
         }
     }
 
+    /// Вибраний шар активної вкладки, якщо це ASCII.
+    pub fn ascii_layer(&self) -> Option<gc_core::LayerId> {
+        let t = self.tab()?;
+        let id = t.selected?;
+        match &t.doc.find(id)?.kind {
+            gc_core::LayerKind::Effect(e) if e.algo_id == "ascii" => Some(id),
+            _ => None,
+        }
+    }
+
+    /// «Експорт ASCII…»: символи вибраного ASCII-шару в `.txt` або кольоровий `.html`.
+    pub fn export_ascii(&mut self) {
+        let Some(id) = self.ascii_layer() else { return };
+        let stem = self.tab().map_or_else(String::new, |t| {
+            std::path::Path::new(&t.title)
+                .file_stem()
+                .map_or_else(String::new, |s| s.to_string_lossy().to_string())
+        });
+        let mut d = rfd::FileDialog::new()
+            .add_filter("HTML", &["html"])
+            .add_filter(self.tr("dlg-text"), &["txt"])
+            .set_file_name(format!("{stem}-ascii.html"));
+        if let Some(dir) = &self.export.last_dir {
+            d = d.set_directory(dir);
+        }
+        let Some(out) = d.save_file() else { return };
+        self.write_ascii(id, &out);
+    }
+
+    /// Записати ASCII шару `id` у файл (формат за розширенням: `.txt`, інакше HTML).
+    pub fn write_ascii(&mut self, id: gc_core::LayerId, out: &std::path::Path) -> bool {
+        let Some(t) = self.tabs.get_mut(self.active) else {
+            return false;
+        };
+        t.commit_edit();
+        let doc = &self.tabs[self.active].doc;
+        let Some(grid) = gc_algos::text::layer_grid(doc, id, |d| self.render_now(d)) else {
+            return false;
+        };
+        let file = out
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().to_string());
+        let txt = out
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("txt"));
+        let body = if txt {
+            gc_algos::text::to_txt(&grid)
+        } else {
+            gc_algos::text::to_html(&grid, &file)
+        };
+        self.export.last_dir = out.parent().map(|p| p.to_path_buf());
+        match std::fs::write(out, body) {
+            Ok(()) => {
+                let text = self.tr1("msg-exported", "file", file);
+                self.notify(text, false);
+                true
+            }
+            Err(e) => {
+                let text = self.tr1("msg-export-failed", "err", e.to_string());
+                self.notify(text, true);
+                false
+            }
+        }
+    }
+
     /// Діалог збереження з розширенням вибраного формату.
     pub fn export_dialog(&self) -> Option<PathBuf> {
         let t = self.tab()?;
