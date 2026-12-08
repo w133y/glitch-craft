@@ -330,6 +330,7 @@ impl DocTab {
                 self.doc.find(id).is_some_and(|l| match flag {
                     Flag::Visible => l.visible != v,
                     Flag::Locked => l.locked != v,
+                    Flag::Clip => l.clip != v,
                 })
             })
             .collect();
@@ -343,6 +344,24 @@ impl DocTab {
             .iter()
             .any(|&id| self.doc.find(id).is_some_and(|l| !l.locked));
         self.set_flag(Flag::Locked, ids.into_iter().map(|id| (id, lock)).collect())
+    }
+
+    /// Обтравити вибрані (або зняти обтравку, якщо всі вже обтравлені); заблоковані — ні.
+    pub fn toggle_clip(&mut self) -> bool {
+        let targets = self.targets();
+        let ids = self.unlocked(targets);
+        let clip = ids
+            .iter()
+            .any(|&id| self.doc.find(id).is_some_and(|l| !l.clip));
+        self.set_flag(Flag::Clip, ids.into_iter().map(|id| (id, clip)).collect())
+    }
+
+    /// Обтравити / зняти обтравку одного шару.
+    pub fn set_clip(&mut self, id: LayerId, clip: bool) -> bool {
+        if self.check_locked(id) {
+            return false;
+        }
+        self.set_flag(Flag::Clip, vec![(id, clip)])
     }
 
     pub fn set_visible(&mut self, id: LayerId, visible: bool) -> bool {

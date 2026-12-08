@@ -1127,7 +1127,9 @@ impl Shell {
             }
             use ui::layers::{Act, run};
             // Спершу довші комбінації: consume_shortcut не перевіряє зайві Shift / Alt.
+            let cmd_alt = Modifiers::COMMAND | Modifiers::ALT;
             for (m, k, a) in [
+                (cmd_alt, Key::G, Act::Clip),
                 (cmd_shift, Key::G, Act::Ungroup),
                 (cmd, Key::G, Act::Group),
                 (cmd, Key::J, Act::Duplicate),

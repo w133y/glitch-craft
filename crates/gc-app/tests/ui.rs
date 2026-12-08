@@ -1850,3 +1850,65 @@ fn text_tool_types_and_transforms() {
     assert!(h.state().shell.text_session.is_some());
     assert!(text(&h).is_some());
 }
+
+#[test]
+fn clipping_mask_from_context_bar_keys_and_alt_click() {
+    use egui::{Key, Modifiers};
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    // Текст, над ним — корекція «Інверсія».
+    h.state_mut().shell.add_text_layer(None);
+    h.state_mut().shell.with_tab(|t| {
+        let id = t.add_adjustment("Clip me");
+        if let gc_core::LayerKind::Adjustment(a) = &mut t.doc.find_mut(id).unwrap().kind {
+            a.invert = true;
+        }
+    });
+    h.run_steps(2);
+    let clip = |h: &Harness<'static, GlitchApp>| {
+        let t = h.state().shell.tab().unwrap();
+        t.doc.find(t.selected.unwrap()).unwrap().clip
+    };
+    let last = |h: &Harness<'static, GlitchApp>| {
+        h.state()
+            .shell
+            .tab()
+            .unwrap()
+            .history
+            .labels()
+            .last()
+            .unwrap()
+            .clone()
+    };
+    h.get_by_label("⤵ Clip").click();
+    h.run_steps(2);
+    assert!(clip(&h));
+    assert_eq!(last(&h), "Clipping mask");
+    settle(&mut h);
+    snap(&mut h, "36-clipping-mask");
+    // Ctrl+Alt+G — знову без обтравки.
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::G);
+    h.run_steps(2);
+    assert!(!clip(&h));
+    // Alt+клік по нижній межі рядка «Clip me».
+    let row = h.get_by_label("Clip me").rect();
+    let p = egui::pos2(row.center().x, row.bottom() - 2.0);
+    h.event(egui::Event::ModifiersChanged(Modifiers::ALT));
+    h.event(egui::Event::PointerMoved(p));
+    h.run_steps(1);
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: p,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::ALT,
+        });
+        h.run_steps(1);
+    }
+    h.event(egui::Event::ModifiersChanged(Modifiers::NONE));
+    h.run_steps(2);
+    assert!(clip(&h));
+}
