@@ -20,6 +20,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     let id = layer.id;
     let mut name = layer.name.clone();
     let mut opacity = layer.opacity;
+    let mut falloff = layer.falloff.clone();
     let mut kind = match &layer.kind {
         LayerKind::Effect(e) => Some(LayerKind::Effect(e.clone())),
         LayerKind::Adjustment(a) => Some(LayerKind::Adjustment(a.clone())),
@@ -87,8 +88,11 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         }
         _ => {}
     }
+    ui.separator();
+    super::falloff::section(ui, t18, id, &mut falloff);
     let changed = name != layer.name
         || opacity != layer.opacity
+        || falloff != layer.falloff
         || kind.as_ref().is_some_and(|k| *k != layer.kind);
     if changed {
         s.with_tab(|t| {
@@ -96,6 +100,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
             let l = t.doc.find_mut(id).expect("selected");
             l.name = name;
             l.opacity = opacity;
+            l.falloff = falloff;
             if let Some(k) = kind {
                 l.kind = k;
             }

@@ -1187,3 +1187,116 @@ fn curves_editor_points_and_presets() {
     settle(&mut h);
     snap(&mut h, "23-curves");
 }
+
+#[test]
+fn lens_tool_and_falloff_handles() {
+    use egui_kittest::kittest::Queryable;
+    use gc_app::ui::Panel;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    let mut d = egui_dock::DockState::new(vec![Panel::Canvas]);
+    d.main_surface_mut()
+        .split_right(egui_dock::NodeIndex::root(), 0.66, vec![Panel::Properties]);
+    h.state_mut().dock = d;
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    let steps = |h: &Harness<'static, GlitchApp>| h.state().shell.tab().unwrap().history.position();
+    let s0 = steps(&h);
+    // Шар ⏵ Лінза й світло ⏵ Віньєтка — один крок, шар вибрано, розподіл є.
+    h.get_by_label("Layer").click();
+    h.run_steps(2);
+    h.get_by_label("Lens and light").click();
+    h.run_steps(2);
+    h.get_by_label("Vignette").click();
+    h.run_steps(3);
+    assert_eq!(steps(&h), s0 + 1);
+    let falloff = |h: &Harness<'static, GlitchApp>| {
+        let t = h.state().shell.tab().unwrap();
+        t.doc
+            .find(t.selected.unwrap())
+            .unwrap()
+            .falloff
+            .clone()
+            .unwrap()
+    };
+    let f0 = falloff(&h);
+    assert!(f0.invert && f0.enabled);
+    settle(&mut h);
+    // Екранні координати точки документа.
+    let screen = |h: &Harness<'static, GlitchApp>, p: [f32; 2]| {
+        let canvas = h
+            .ctx
+            .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("canvas-rect")))
+            .unwrap();
+        let t = h.state().shell.tab().unwrap();
+        let img = egui::vec2(t.doc.width as f32, t.doc.height as f32);
+        let r = t.view.image_rect(canvas, img);
+        egui::pos2(r.min.x + p[0] * t.view.zoom, r.min.y + p[1] * t.view.zoom)
+    };
+    let (w, hgt) = (960.0f32, 640.0f32);
+    // Центр: тягнемо ручку — центр зсувається, один крок «Falloff».
+    let c = screen(&h, [w * 0.5, hgt * 0.5]);
+    drag(&mut h, c, c + egui::vec2(-120.0, -60.0));
+    h.run_steps(3);
+    let f1 = falloff(&h);
+    assert!(
+        f1.center[0] < 0.45 && f1.center[1] < 0.45,
+        "{:?}",
+        f1.center
+    );
+    assert_eq!(steps(&h), s0 + 2);
+    assert_eq!(
+        h.state()
+            .shell
+            .tab()
+            .unwrap()
+            .history
+            .labels()
+            .last()
+            .unwrap(),
+        "Falloff"
+    );
+    // Ручка розміру (кут 0 — праворуч від центру): ближче — менший розмір, і кут.
+    let half_diag = (w * w + hgt * hgt).sqrt() / 2.0;
+    let cx = [f1.center[0] * w, f1.center[1] * hgt];
+    let rh = screen(&h, [cx[0] + f1.radius * half_diag * f1.aspect, cx[1]]);
+    let cs = screen(&h, cx);
+    drag(&mut h, rh, cs + (rh - cs) * 0.5 + egui::vec2(0.0, 40.0));
+    h.run_steps(3);
+    let f2 = falloff(&h);
+    assert!(
+        f2.radius < f1.radius * 0.8,
+        "{} -> {}",
+        f1.radius,
+        f2.radius
+    );
+    assert!(f2.angle > 1.0 && f2.angle < 90.0, "{}", f2.angle);
+    assert_eq!(f2.center, f1.center);
+    assert_eq!(steps(&h), s0 + 3);
+    // Undo повертає попередній розмір.
+    h.state_mut().shell.tab_mut().unwrap().undo();
+    assert_eq!(falloff(&h).radius, f1.radius);
+    h.state_mut().shell.tab_mut().unwrap().redo();
+    settle(&mut h);
+    snap(&mut h, "24-falloff-handles");
+    // Кольоровий градієнт — шар із кольором за відстанню, розділ «Розподіл» відкритий.
+    h.get_by_label("Layer").click();
+    h.run_steps(2);
+    h.get_by_label("Lens and light").click();
+    h.run_steps(2);
+    h.get_by_label("Colour gradient").click();
+    h.run_steps(3);
+    assert!(falloff(&h).color.enabled && !falloff(&h).affects_strength);
+    // Прокрутити Властивості до розділу «Розподіл» (він розгорнутий для нового шару).
+    h.get_by_label("Colour by distance");
+    h.event(egui::Event::PointerMoved(egui::pos2(1200.0, 500.0)));
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -2000.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    });
+    settle(&mut h);
+    snap(&mut h, "25-colour-gradient");
+}

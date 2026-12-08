@@ -159,6 +159,8 @@ pub struct Shell {
     /// Перетягування шару-зображення інструментом «Переміщення»:
     /// (шар, його позиція на початку, точка натискання в координатах документа).
     pub move_drag: Option<(LayerId, [i32; 2], [f32; 2])>,
+    /// Перетягування ручки розподілу на полотні.
+    pub falloff_drag: Option<ui::falloff::HandleDrag>,
     mask_tex: Option<((u64, LayerId, u64), TextureHandle)>,
     /// Останні готові мініатюри шарів (uid вкладки, шар).
     layer_thumbs: HashMap<(u64, LayerId), TextureHandle>,
@@ -216,6 +218,7 @@ impl Shell {
             feather: 0.0,
             sel_drag: None,
             move_drag: None,
+            falloff_drag: None,
             mask_tex: None,
             layer_thumbs: HashMap::new(),
             layer_src: None,

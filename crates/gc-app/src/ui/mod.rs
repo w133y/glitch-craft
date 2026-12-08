@@ -3,6 +3,7 @@ mod chrome;
 pub mod curves;
 mod effects;
 mod export;
+pub mod falloff;
 mod help;
 mod history;
 pub mod image_menu;

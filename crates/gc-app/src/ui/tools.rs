@@ -86,7 +86,12 @@ pub fn canvas(ui: &mut egui::Ui, s: &mut Shell, resp: &egui::Response, pan_mode:
                     s.with_tab(|t| t.selection = None);
                 }
             }
-            Tool::Move => move_image(ui, s, resp, r, zoom, pointer),
+            Tool::Move => {
+                // Ручки розподілу мають перевагу над переміщенням зображення.
+                if !super::falloff::canvas_handles(ui, s, resp, r, zoom) {
+                    move_image(ui, s, resp, r, zoom, pointer);
+                }
+            }
             Tool::Brush | Tool::Eraser => {
                 let on_canvas = resp.is_pointer_button_down_on() && primary_down;
                 if on_canvas && let Some(p) = pointer {
