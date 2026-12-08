@@ -1,5 +1,6 @@
 pub mod accel;
 pub mod adjust;
+pub mod anim;
 pub mod basic;
 pub mod blend;
 pub mod diffusion;
@@ -8,6 +9,7 @@ pub mod falloff;
 pub mod glitch;
 pub mod halftone;
 pub mod line;
+pub mod motion;
 pub mod orbs;
 pub mod ordered;
 pub mod patterned;

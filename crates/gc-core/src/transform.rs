@@ -182,6 +182,7 @@ impl Document {
             source,
             layers: ls,
             next_id: self.next_id,
+            anim: self.anim,
         }
     }
 }

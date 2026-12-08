@@ -15,6 +15,9 @@ pub fn window(ctx: &egui::Context, s: &mut Shell) {
         return;
     };
     let Some(v) = t.video.as_ref() else {
+        if t.is_animated() && s.export.anim {
+            return anim_window(ctx, s);
+        }
         return image_window(ctx, s);
     };
     let info = v.info.clone();
@@ -137,6 +140,118 @@ pub fn window(ctx: &egui::Context, s: &mut Shell) {
     }
 }
 
+/// Перемикач «Картинка / Анімація» для анімованого фото.
+fn mode_switch(ui: &mut egui::Ui, s: &mut Shell) {
+    if !s.tab().is_some_and(|t| t.is_animated()) {
+        return;
+    }
+    let (img, anim) = (s.tr("exp-mode-image"), s.tr("exp-mode-anim"));
+    ui.horizontal(|ui| {
+        ui.selectable_value(&mut s.export.anim, false, img);
+        ui.selectable_value(&mut s.export.anim, true, anim);
+    });
+    ui.separator();
+}
+
+/// Вікно «Експорт анімації» (фото з шарами «Руху»).
+fn anim_window(ctx: &egui::Context, s: &mut Shell) {
+    let Some((w, h, a)) = s.tab().map(|t| (t.doc.width, t.doc.height, t.doc.anim)) else {
+        return;
+    };
+    let webm = s.video_tools().is_some_and(|t| t.has_encoder("libvpx-vp9"));
+    let progress = s.export.progress();
+    let mut open = true;
+    let mut start = false;
+    egui::Window::new(s.tr("exp-anim-title"))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ctx, |ui| {
+            mode_switch(ui, s);
+            ui.add_enabled_ui(progress.is_none(), |ui| {
+                let labels = (
+                    s.tr("exp-format"),
+                    s.tr("exp-quality"),
+                    s.tr("exp-scale"),
+                    s.tr("exp-repeat"),
+                );
+                let repeat = &mut s.export.repeat;
+                let o = &mut s.export.opts;
+                egui::Grid::new("export-anim-grid")
+                    .num_columns(2)
+                    .spacing([12.0, 8.0])
+                    .show(ui, |ui| {
+                        ui.label(&labels.0);
+                        ui.horizontal(|ui| {
+                            ui.selectable_value(&mut o.format, Format::Mp4, "MP4 (H.264)");
+                            ui.add_enabled_ui(webm, |ui| {
+                                ui.selectable_value(&mut o.format, Format::WebM, "WebM (VP9)");
+                            });
+                            ui.selectable_value(&mut o.format, Format::Gif, "GIF");
+                        });
+                        ui.end_row();
+                        if o.format != Format::Gif {
+                            ui.label(&labels.1);
+                            ui.add(egui::Slider::new(&mut o.quality, 1..=100));
+                            ui.end_row();
+                        }
+                        ui.label(&labels.2);
+                        ui.horizontal(|ui| {
+                            let mut pct = (o.scale * 100.0).round() as u32;
+                            ui.add(egui::Slider::new(&mut pct, 10..=100).suffix(" %"));
+                            o.scale = pct as f32 / 100.0;
+                            let (sw, sh) = (
+                                ((w as f32 * o.scale) as u32).max(2),
+                                ((h as f32 * o.scale) as u32).max(2),
+                            );
+                            ui.label(RichText::new(format!("{sw} × {sh}")).color(theme::TEXT_DIM));
+                        });
+                        ui.end_row();
+                        ui.label(&labels.3);
+                        ui.add(egui::Slider::new(repeat, 1..=20).suffix("×"));
+                        ui.end_row();
+                    });
+            });
+            let secs = a.duration() * s.export.repeat as f32;
+            ui.label(s.i18n.tr_args(
+                "exp-anim-info",
+                &[
+                    ("frames", (a.frames() * s.export.repeat).into()),
+                    ("fps", a.fps().into()),
+                    ("secs", format!("{secs:.1}").into()),
+                ],
+            ));
+            ui.add_space(6.0);
+            match progress {
+                Some((done, total)) => {
+                    let f = done as f32 / total.max(1) as f32;
+                    let text = s.i18n.tr_args(
+                        "exp-progress",
+                        &[("done", done.into()), ("total", total.into())],
+                    );
+                    ui.add(egui::ProgressBar::new(f).text(text).desired_width(360.0));
+                    if ui.button(s.tr("exp-cancel")).clicked() {
+                        s.export.cancel();
+                    }
+                    ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                }
+                None => {
+                    start = ui
+                        .add(egui::Button::new(RichText::new(s.tr("exp-start")).strong()))
+                        .clicked();
+                }
+            }
+        });
+    if start && let Some(out) = s.export_dialog() {
+        s.start_anim_export(out);
+    }
+    if !open {
+        s.export.cancel();
+        s.export.open = false;
+    }
+}
+
 /// Вікно «Експорт зображення».
 fn image_window(ctx: &egui::Context, s: &mut Shell) {
     use crate::image_export::{ImageFormat, scaled_size};
@@ -151,6 +266,7 @@ fn image_window(ctx: &egui::Context, s: &mut Shell) {
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ctx, |ui| {
+            mode_switch(ui, s);
             let o = &mut s.export.image;
             egui::Grid::new("export-image-grid")
                 .num_columns(2)

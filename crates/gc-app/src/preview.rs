@@ -110,6 +110,7 @@ pub fn scale_document_by(doc: &Document, s: f64, source: Option<&Image>) -> Docu
         source: src,
         layers,
         next_id: doc.next_id,
+        anim: doc.anim,
     }
 }
 

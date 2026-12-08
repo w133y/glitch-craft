@@ -1,5 +1,6 @@
 //! Застосунок Glitch Craft: Photoshop-подібна оболонка над gc-core / gc-algos / gc-gpu.
 pub mod ai;
+pub mod anim;
 pub mod canvas;
 mod clipboard;
 pub mod export;
@@ -616,12 +617,17 @@ impl Shell {
     }
 
     fn render_doc(&self, tab: &DocTab) -> gc_core::Document {
-        match &self.try_on {
+        let mut d = match &self.try_on {
             Some(tr) if tr.uid == tab.uid && tr.generation == tab.generation => {
                 tab.preview_addition(&tr.addition)
             }
             _ => tab.doc.clone(),
+        };
+        // Фото з анімацією показується на поточному кадрі (і під час примірки).
+        if tab.video.is_none() && gc_algos::anim::is_animated(&d) {
+            gc_algos::anim::apply_frame(&mut d.layers, d.anim, tab.anim.frame);
         }
+        d
     }
 
     /// Колір показаного результату в точці документа (піпетка).
@@ -891,7 +897,7 @@ impl Shell {
             return;
         };
         let dragging = tab.edit.is_open() && ctx.input(|i| i.pointer.any_down());
-        let playing = tab.video.as_ref().is_some_and(|v| v.playing());
+        let playing = tab.video.as_ref().is_some_and(|v| v.playing()) || tab.anim.playing();
         let interactive = dragging || playing;
         // Зменшене прев'ю — лише для відтворення відео: дизеринг залежить від роздільності,
         // тож зменшена копія фото мала б інший візерунок, і після відпускання картинка
@@ -953,8 +959,9 @@ impl Shell {
         // значення, що дорахувалося саме в мить відпускання, було б «стрибком назад».
         let interactive = ctx.input(|i| i.pointer.any_down());
         let outdated = self.tabs.iter().find(|t| t.uid == uid).is_some_and(|t| {
-            let live =
-                (t.edit.is_open() && interactive) || t.video.as_ref().is_some_and(|v| v.playing());
+            let live = (t.edit.is_open() && interactive)
+                || t.video.as_ref().is_some_and(|v| v.playing())
+                || t.anim.playing();
             generation != t.generation && !live
         });
         let r = self.renders.entry(uid).or_default();
@@ -1284,6 +1291,31 @@ impl Shell {
             self.space_tap = false;
         }
         let tap = released && std::mem::take(&mut self.space_tap);
+        if let Some(t) = self.tabs.get_mut(self.active)
+            && t.is_animated()
+        {
+            if tap {
+                t.anim.toggle();
+            }
+            let step = ctx.input(|i| {
+                let n = if i.modifiers.shift { 10 } else { 1 };
+                if !(i.modifiers.is_none() || i.modifiers.shift_only()) {
+                    0
+                } else if i.key_pressed(Key::ArrowLeft) {
+                    -n
+                } else if i.key_pressed(Key::ArrowRight) {
+                    n
+                } else {
+                    0
+                }
+            });
+            if step != 0 {
+                let a = t.doc.anim;
+                let k = (t.anim.frame as i64 + step).rem_euclid(a.frames() as i64) as u32;
+                t.seek_anim(k);
+            }
+            return;
+        }
         let Some(v) = self
             .tabs
             .get_mut(self.active)
@@ -1338,6 +1370,68 @@ impl Shell {
                 ctx.request_repaint_after(d);
             }
         }
+    }
+
+    /// Відтворення анімації фото: наступний кадр, коли попередній уже порахований
+    /// (повільний стек пропускає кадри, а не відстає).
+    fn tick_anim(&mut self, ctx: &egui::Context) {
+        let (active, busy) = (self.active, self.worker.busy());
+        // Перший рухомий ефект: показати таймлайн і одразу запустити цикл.
+        if let Some(t) = self.tabs.get_mut(active)
+            && !t.anim.introduced
+            && t.is_animated()
+        {
+            t.anim.introduced = true;
+            t.anim.play();
+            self.focus_panel = Some(ui::Panel::Timeline);
+        }
+        for (i, t) in self.tabs.iter_mut().enumerate() {
+            if !t.anim.playing() {
+                continue;
+            }
+            if i != active || !t.is_animated() {
+                t.anim.pause();
+                continue;
+            }
+            let a = t.doc.anim;
+            let due = t.anim.due(&a);
+            if !busy && due != t.anim.frame {
+                t.anim.frame = due;
+                t.generation += 1;
+            }
+            ctx.request_repaint_after(anim::AnimPlayer::frame_interval(&a));
+        }
+    }
+
+    /// Почати експорт анімації активного фото у файл `out`.
+    pub fn start_anim_export(&mut self, out: PathBuf) {
+        let Some(tools) = self.video_tools() else {
+            let text = self.tr("msg-no-ffmpeg");
+            self.notify(text, true);
+            return;
+        };
+        let Some(t) = self.tabs.get_mut(self.active) else {
+            return;
+        };
+        t.commit_edit();
+        let doc = &self.tabs[self.active].doc;
+        let s = self.export.opts.scale.clamp(0.05, 1.0) as f64;
+        let doc = preview::scale_document_by(doc, s, None);
+        let mut opts = self.export.opts.clone();
+        opts.scale = 1.0;
+        let req = export::AnimRequest {
+            tools,
+            doc,
+            accel: if self.use_gpu {
+                self.accel.clone()
+            } else {
+                None
+            },
+            out,
+        };
+        let keep = std::mem::replace(&mut self.export.opts, opts);
+        self.export.start_anim(req, self.repaint.clone());
+        self.export.opts = keep;
     }
 
     /// Новий текстовий шар (центр — `at` або середина документа).
@@ -1593,6 +1687,7 @@ impl Shell {
         self.drop_stale_try_on();
         self.hotkeys(ctx);
         self.receive_video(ctx);
+        self.tick_anim(ctx);
         self.receive_export();
         self.serve_ai();
         self.receive(ctx);

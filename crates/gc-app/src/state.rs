@@ -59,6 +59,8 @@ pub struct DocTab {
     stroke: Option<(LayerId, Stroke, Option<Layer>)>,
     /// Відео-джерело: `doc.source` — поточний кадр.
     pub video: Option<crate::video::VideoTab>,
+    /// Відтворення анімації фото.
+    pub anim: crate::anim::AnimPlayer,
 }
 
 impl DocTab {
@@ -82,6 +84,7 @@ impl DocTab {
             selection: None,
             stroke: None,
             video: None,
+            anim: Default::default(),
         }
     }
 
@@ -92,6 +95,41 @@ impl DocTab {
     }
 
     /// Змінилося джерело (кадр відео): перерендерити без позначки «не збережено».
+    /// Фото з анімованими шарами (у відео анімація не застосовується).
+    pub fn is_animated(&self) -> bool {
+        self.video.is_none() && gc_algos::anim::is_animated(&self.doc)
+    }
+
+    /// Документ на поточному кадрі анімації (без анімації — сам документ).
+    pub fn doc_now(&self) -> Document {
+        let mut d = self.doc.clone();
+        if self.is_animated() {
+            gc_algos::anim::apply_frame(&mut d.layers, d.anim, self.anim.frame);
+        }
+        d
+    }
+
+    /// Показати кадр анімації `k`.
+    pub fn seek_anim(&mut self, k: u32) {
+        let a = self.doc.anim;
+        let before = self.anim.frame;
+        self.anim.seek(&a, k);
+        if self.anim.frame != before {
+            self.generation += 1;
+        }
+    }
+
+    /// Змінити тривалість / частоту кадрів (крок історії).
+    pub fn set_animation(&mut self, a: gc_core::Animation) -> bool {
+        if a == self.doc.anim {
+            return false;
+        }
+        let ok = self.push(Box::new(gc_core::history::SetAnimation(a)));
+        let k = self.anim.frame % self.doc.anim.frames();
+        self.seek_anim(k);
+        ok
+    }
+
     pub fn set_source(&mut self, img: gc_core::Image) {
         self.doc.source = img;
         self.generation += 1;

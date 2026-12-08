@@ -1,4 +1,5 @@
 //! Модель документа: джерело + дерево шарів (ефекти, корекції, зображення, групи) з масками.
+use crate::anim::{Animation, Motion};
 use crate::fx::{Adjustments, BlendMode, PostFx};
 use crate::{Image, ParamMap};
 use gc_palette::{Palette, find_builtin};
@@ -72,6 +73,17 @@ pub struct EffectInstance {
     pub seed: u64,
     pub pre: Adjustments,
     pub post: PostFx,
+    /// Рух у анімації (кипіння, коливання параметрів).
+    #[serde(skip_serializing_if = "Motion::is_off")]
+    pub motion: Motion,
+    /// Фаза циклу анімації 0…1 для цього кадру (ставить знімок кадру; у збереженому
+    /// документі — 0).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub phase: f32,
+}
+
+fn is_zero(v: &f32) -> bool {
+    *v == 0.0
 }
 
 impl Default for EffectInstance {
@@ -95,6 +107,8 @@ impl EffectInstance {
                 ..Adjustments::default()
             },
             post: PostFx::default(),
+            motion: Motion::default(),
+            phase: 0.0,
         }
     }
 }
@@ -214,6 +228,9 @@ pub struct Document {
     pub source: Image,
     pub layers: Vec<Layer>,
     pub next_id: LayerId,
+    /// Тривалість і частота кадрів анімації.
+    #[serde(default, skip_serializing_if = "Animation::is_default")]
+    pub anim: Animation,
 }
 
 impl Document {
@@ -224,6 +241,7 @@ impl Document {
             source,
             layers: Vec::new(),
             next_id: 1,
+            anim: Animation::default(),
         }
     }
 
@@ -237,6 +255,7 @@ impl Document {
             source: self.source.clone(),
             layers,
             next_id: self.next_id,
+            anim: self.anim,
         })
     }
 

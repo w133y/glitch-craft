@@ -113,6 +113,7 @@ pub fn specs() -> Vec<ToolSpec> {
                     "palette": { "description": "Palette name (list_palettes) or an array of hex colors." },
                     "blend": { "type": "string", "description": "Blend mode, e.g. normal, multiply, screen, overlay." },
                     "opacity": { "type": "number", "minimum": 0, "maximum": 1 },
+                    "motion": { "type": "object", "description": "Animation of this effect: {\"boil\": N (new random seed every N frames, 0 = off), \"lfos\": [{\"target\": control id or field such as opacity, post.glow.intensity, \"from\": n, \"to\": n, \"cycles\": whole loops per animation, \"wave\": sine|triangle|saw|square, \"offset\": 0..1}]}. Effects in the motion category move on their own." },
                     "name": { "type": "string" }
                 }),
                 &["effect"],
@@ -173,6 +174,7 @@ pub fn specs() -> Vec<ToolSpec> {
                     "clip": { "type": "boolean", "description": "Clipping mask: limit to the alpha of the layer below." },
                     "params": { "type": "object" },
                     "palette": { "description": "Palette name or an array of hex colors." },
+                    "motion": { "type": "object", "description": "Animation of this effect: {\"boil\": N (new random seed every N frames, 0 = off), \"lfos\": [{\"target\": control id or field such as opacity, post.glow.intensity, \"from\": n, \"to\": n, \"cycles\": whole loops per animation, \"wave\": sine|triangle|saw|square, \"offset\": 0..1}]}. Effects in the motion category move on their own." },
                     "patch": { "type": "object" }
                 }),
                 &["layer"],
@@ -224,9 +226,12 @@ pub fn specs() -> Vec<ToolSpec> {
         tool("redo", "Redo an undone step.", obj(json!({}), &[])),
         tool(
             "render_preview",
-            "Render the active document and return it as a PNG image (longest side at most max_size, up to 1024).",
+            "Render the active document and return it as a PNG image (longest side at most max_size, up to 1024). For an animated document, `frame` picks the animation frame (default 0).",
             obj(
-                json!({ "max_size": { "type": "integer", "minimum": 64, "maximum": 1024 } }),
+                json!({
+                    "max_size": { "type": "integer", "minimum": 64, "maximum": 1024 },
+                    "frame": { "type": "integer", "minimum": 0 }
+                }),
                 &[],
             ),
         ),
@@ -285,8 +290,32 @@ pub fn specs() -> Vec<ToolSpec> {
             ),
         ),
         tool(
+            "set_animation",
+            "Set the photo animation length and frame rate of the active document. The animation loops seamlessly; it plays when an effect moves (motion category, boil or lfos).",
+            obj(
+                json!({
+                    "duration": { "type": "number", "minimum": 0.5, "maximum": 60, "description": "Seconds per loop." },
+                    "fps": { "type": "integer", "minimum": 1, "maximum": 60 }
+                }),
+                &[],
+            ),
+        ),
+        tool(
+            "export_animation",
+            "Export the animated active document in the background as .mp4, .webm or .gif. Needs FFmpeg. Returns a job id for video_status.",
+            obj(
+                json!({
+                    "path": path("Absolute output path: .mp4, .webm or .gif."),
+                    "scale": { "type": "number", "minimum": 0.1, "maximum": 1 },
+                    "repeat": { "type": "integer", "minimum": 1, "maximum": 20, "description": "How many times the loop repeats." },
+                    "quality": { "type": "integer", "minimum": 1, "maximum": 100 }
+                }),
+                &["path"],
+            ),
+        ),
+        tool(
             "video_status",
-            "Progress of background video exports.",
+            "Progress of background video and animation exports.",
             obj(json!({ "job": { "type": "integer" } }), &[]),
         ),
     ]

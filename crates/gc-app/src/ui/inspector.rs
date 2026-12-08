@@ -406,6 +406,24 @@ fn effect_sections(
             e.params = default_params(&e.algo_id);
         }
     }
+    let n = super::motion::active_count(e);
+    let natural = meta.is_some_and(|m| m.category == gc_algos::Category::Motion);
+    let title = if n > 0 {
+        format!("{} ({n})", t.tr("insp-motion"))
+    } else {
+        t.tr("insp-motion")
+    };
+    if section(
+        ui,
+        ("insp-motion", id),
+        &title,
+        n > 0 || natural,
+        Some(&t.tr("insp-motion-tip")),
+        Some(&t.tr("props-reset")),
+        |ui| super::motion::editor(ui, t, e),
+    ) {
+        e.motion = Default::default();
+    }
     if section(
         ui,
         ("insp-pre", id),

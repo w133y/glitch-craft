@@ -25,7 +25,6 @@ pub enum Outcome {
     Failed(String),
 }
 
-#[derive(Default)]
 pub struct ExportState {
     /// Вікно експорту відкрите (для фото — експорт картинки, для відео — відео).
     pub open: bool,
@@ -35,6 +34,18 @@ pub struct ExportState {
     pub image: crate::image_export::ImageOptions,
     /// Остання тека експорту (у межах сеансу).
     pub last_dir: Option<PathBuf>,
+    /// Для анімованого фото: експортувати анімацію (а не картинку).
+    pub anim: bool,
+    /// Повторів циклу анімації у файлі.
+    pub repeat: u32,
+}
+
+/// Анімація фото для експорту (документ уже в потрібному масштабі).
+pub struct AnimRequest {
+    pub tools: Arc<Tools>,
+    pub doc: gc_core::Document,
+    pub accel: Option<Arc<dyn Accel>>,
+    pub out: PathBuf,
 }
 
 pub struct Request {
@@ -85,6 +96,42 @@ impl ExportState {
         });
     }
 
+    /// Експорт анімації фото у фоновому потоці.
+    pub fn start_anim(&mut self, req: AnimRequest, repaint: Option<eframe::egui::Context>) {
+        let progress = Arc::new(Progress::default());
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (tx, done) = channel();
+        let (p, c, opts, out) = (
+            progress.clone(),
+            cancel.clone(),
+            self.opts.clone(),
+            req.out.clone(),
+        );
+        let repeat = self.repeat;
+        std::thread::Builder::new()
+            .name("gc-export-anim".into())
+            .spawn(move || {
+                let job = gc_video::export::AnimJob {
+                    doc: &req.doc,
+                    repeat,
+                    opts: &opts,
+                    out: &req.out,
+                };
+                let r = gc_video::export_animation(&req.tools, &job, req.accel, &p, &c);
+                let _ = tx.send(r);
+                if let Some(ctx) = repaint {
+                    ctx.request_repaint();
+                }
+            })
+            .expect("spawn export thread");
+        self.running = Some(Running {
+            progress,
+            cancel,
+            done,
+            out,
+        });
+    }
+
     pub fn cancel(&self) {
         if let Some(r) = &self.running {
             r.cancel.store(true, Ordering::Relaxed);
@@ -116,5 +163,19 @@ impl ExportState {
             Err(_) if r.cancel.load(Ordering::Relaxed) => Outcome::Cancelled,
             Err(e) => Outcome::Failed(e),
         })
+    }
+}
+
+impl Default for ExportState {
+    fn default() -> Self {
+        Self {
+            open: false,
+            opts: Default::default(),
+            running: None,
+            image: Default::default(),
+            last_dir: None,
+            anim: true,
+            repeat: 3,
+        }
     }
 }

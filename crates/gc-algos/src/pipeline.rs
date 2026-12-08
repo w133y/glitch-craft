@@ -12,6 +12,8 @@ pub struct EffectSettings {
     /// Зсув яскравості перед ефектом, −1…1.
     pub lum_threshold: f32,
     pub seed: u64,
+    /// Фаза циклу анімації 0…1.
+    pub phase: f32,
 }
 
 impl Default for EffectSettings {
@@ -22,6 +24,7 @@ impl Default for EffectSettings {
             dpi_scale: 1,
             lum_threshold: 0.0,
             seed: 0,
+            phase: 0.0,
         }
     }
 }
@@ -63,6 +66,7 @@ pub fn run_with(
         &EffectCtx {
             palette: &pal,
             seed: s.seed,
+            phase: s.phase,
             accel,
         },
         &p,

@@ -11,6 +11,7 @@ pub mod image_menu;
 mod inspector;
 pub mod layers;
 pub mod library;
+mod motion;
 mod palettes;
 mod postfx;
 pub mod style;

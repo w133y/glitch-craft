@@ -1,5 +1,5 @@
 mod common;
-use gc_algos::{EffectSettings, all, get, run};
+use gc_algos::{Category, EffectSettings, all, get, run};
 use gc_core::{Control, ParamMap, ParamValue, params::defaults};
 use std::collections::HashSet;
 
@@ -69,7 +69,11 @@ fn palette_effects_only_emit_palette_colors() {
         .iter()
         .map(|c| [c.0, c.1, c.2])
         .collect();
-    for e in all().iter().filter(|e| e.meta().features.palette) {
+    // Рухомі ефекти накладають палітру поверх фото, а не замінюють його.
+    for e in all()
+        .iter()
+        .filter(|e| e.meta().features.palette && e.meta().category != Category::Motion)
+    {
         let out = run(*e, &src, &s, &defaults(e.meta().controls));
         for px in out.pixels() {
             assert!(
@@ -129,7 +133,10 @@ fn registry_matches_spec_appendix_a() {
     }
     assert_eq!(expected.len(), 73, "spec table rows");
     let mut actual = std::collections::BTreeMap::new();
-    for e in all() {
+    for e in all()
+        .iter()
+        .filter(|e| e.meta().category != Category::Motion)
+    {
         let m = e.meta();
         let f = m.features;
         actual.insert(m.id.to_string(), vec![f.palette, f.depth, f.dpi, f.lum]);

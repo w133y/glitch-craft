@@ -1,3 +1,4 @@
+pub mod anim;
 pub mod curves;
 pub mod doc;
 pub mod falloff;
@@ -10,6 +11,7 @@ pub mod style;
 pub mod text;
 pub mod transform;
 
+pub use anim::{Animation, Lfo, Motion, Wave};
 pub use curves::{Curve, CurvePreset, Curves};
 pub use doc::{DocError, Document, EffectInstance, ImageLayer, Layer, LayerId, LayerKind, Mask};
 pub use falloff::{ColorRamp, Falloff, Shape};

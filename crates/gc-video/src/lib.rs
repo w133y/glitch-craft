@@ -6,7 +6,7 @@ pub mod ffmpeg;
 pub mod reader;
 
 pub use encode::{Encoder, ExportOptions, Format};
-pub use export::{Progress, export_video};
+pub use export::{Progress, export_animation, export_video};
 pub use ffmpeg::{Tools, VideoInfo, probe};
 pub use reader::FrameReader;
 
