@@ -73,6 +73,7 @@ fn adjust_uniforms(w: u32, h: u32, op: u32, r: u32, amount: f32, a: &Adjustments
         .f(a.threshold_smoothing / 100.0)
         .u(a.invert as u32)
         .u((a.saturation != 100.0) as u32)
+        .u(!a.curves.is_identity() as u32)
 }
 
 /// Виконавець проходів ядра корекцій над трьома f32-буферами.
@@ -81,6 +82,8 @@ struct AdjustRun<'a> {
     src: &'a wgpu::Buffer,
     bufs: &'a [wgpu::Buffer; 3],
     out: &'a wgpu::Buffer,
+    /// Таблиці кривих (3 × 256 f32).
+    curves: &'a wgpu::Buffer,
     a: &'a Adjustments,
     w: u32,
     h: u32,
@@ -93,7 +96,13 @@ impl AdjustRun<'_> {
         job.dispatch(
             &self.pl,
             &u,
-            &[self.src, &self.bufs[x], &self.bufs[y], self.out],
+            &[
+                self.src,
+                &self.bufs[x],
+                &self.bufs[y],
+                self.out,
+                self.curves,
+            ],
             groups(self.w, self.h),
         );
     }
@@ -239,11 +248,14 @@ impl Accel for GpuAccel {
         let size = if spatial { px * 16 } else { 16 };
         let bufs = [g.scratch(size)?, g.scratch(size)?, g.scratch(size)?];
         let out = g.scratch(px * 4)?;
+        let tables: Vec<f32> = a.curves.tables().concat();
+        let curves = g.data(&tables)?;
         let r = AdjustRun {
             pl: g.pipeline("adjust", ADJUST)?,
             src: &src,
             bufs: &bufs,
             out: &out,
+            curves: &curves,
             a,
             w,
             h,

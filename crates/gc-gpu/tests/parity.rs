@@ -165,6 +165,20 @@ fn adjustments_match_cpu() {
             1,
         ),
         ("invert", set(&|a| a.invert = true), 1),
+        (
+            "curves",
+            set(&|a| a.curves = gc_core::Curves::preset(gc_core::CurvePreset::CrossProcess)),
+            1,
+        ),
+        (
+            "curves-tone",
+            set(&|a| {
+                a.contrast = 130.0;
+                a.curves = gc_core::Curves::preset(gc_core::CurvePreset::FadedFilm);
+                a.saturation = 140.0;
+            }),
+            1,
+        ),
         ("blur", set(&|a| a.blur = 45.0), 2),
         ("sharpen", set(&|a| a.sharpen = 100.0), 2),
         ("denoise", set(&|a| a.denoise = 100.0), 2),
