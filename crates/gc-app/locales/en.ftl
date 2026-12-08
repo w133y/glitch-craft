@@ -721,3 +721,6 @@ preset-words-from-photo = Words from photo
 pdesc-words-from-photo = Your text fills the bright areas in the photo's colours — change the phrase in Properties.
 preset-star-grid = Star grid
 pdesc-star-grid = Stars in the photo's colours, sized by brightness (2 layers).
+
+# Етап 4 — каркас інтерфейсу
+slider-tip = Drag the label to change (Shift for fine steps). Double-click to reset to default.

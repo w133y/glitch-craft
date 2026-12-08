@@ -44,7 +44,29 @@ pub fn apply(ctx: &egui::Context) {
     ctx.global_style_mut(|s| {
         s.spacing.item_spacing = egui::vec2(6.0, 4.0);
         s.spacing.button_padding = egui::vec2(6.0, 2.0);
-        s.spacing.interact_size.y = 20.0;
+        s.spacing.interact_size.y = 22.0;
         s.spacing.slider_width = 150.0;
+        // Читабельніший текст: основний 13.5, дрібний ≥ 11 (раніше 12.5 / 9).
+        use egui::{FontFamily, FontId, TextStyle};
+        s.text_styles = [
+            (
+                TextStyle::Heading,
+                FontId::new(18.0, FontFamily::Proportional),
+            ),
+            (TextStyle::Body, FontId::new(13.5, FontFamily::Proportional)),
+            (
+                TextStyle::Button,
+                FontId::new(13.5, FontFamily::Proportional),
+            ),
+            (
+                TextStyle::Small,
+                FontId::new(11.0, FontFamily::Proportional),
+            ),
+            (
+                TextStyle::Monospace,
+                FontId::new(13.0, FontFamily::Monospace),
+            ),
+        ]
+        .into();
     });
 }

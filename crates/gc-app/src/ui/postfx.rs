@@ -79,12 +79,10 @@ fn card(
         .inner_margin(8);
     frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.checkbox(enabled, RichText::new(t.tr(key)).strong());
-        ui.label(
-            RichText::new(t.tr(&format!("{key}-desc")))
-                .small()
-                .color(theme::TEXT_DIM),
-        );
+        ui.horizontal(|ui| {
+            ui.checkbox(enabled, RichText::new(t.tr(key)).strong());
+            widgets::info(ui, &t.tr(&format!("{key}-desc")));
+        });
         if *enabled {
             ui.add_space(4.0);
             body(ui);
@@ -94,6 +92,7 @@ fn card(
 }
 
 pub fn cards(ui: &mut egui::Ui, t: &I18n, p: &mut PostFx) {
+    let d = PostFx::default();
     // Повзунки корекції беруть увесь `Adjustments`, тому перемикач — через копію.
     let a = &mut p.adjust;
     let mut on = a.enabled;
@@ -108,87 +107,175 @@ pub fn cards(ui: &mut egui::Ui, t: &I18n, p: &mut PostFx) {
             ui.label(t.tr("fx-blend"));
             widgets::blend_combo(ui, "tint-blend", t, &mut tint.blend);
             ui.end_row();
-            widgets::slider(ui, &t.tr("fx-opacity"), &mut tint.opacity, 0.0..=100.0, 1.0);
+            widgets::slider_d(
+                ui,
+                &t.tr("fx-opacity"),
+                &mut tint.opacity,
+                0.0..=100.0,
+                1.0,
+                d.tint.opacity,
+            );
         });
     });
     let c = &mut p.chromatic;
     card(ui, t, "fx-chromatic", &mut c.enabled, |ui| {
         grid(ui, "chromatic", |ui| {
-            widgets::slider(
+            widgets::slider_d(
                 ui,
                 &t.tr("fx-max-displace"),
                 &mut c.max_displace,
                 0.0..=20.0,
                 0.1,
+                d.chromatic.max_displace,
             );
-            widgets::slider(ui, &t.tr("fx-red"), &mut c.red, 0.0..=100.0, 1.0);
-            widgets::slider(ui, &t.tr("fx-green"), &mut c.green, 0.0..=100.0, 1.0);
-            widgets::slider(ui, &t.tr("fx-blue"), &mut c.blue, 0.0..=100.0, 1.0);
+            widgets::slider_d(
+                ui,
+                &t.tr("fx-red"),
+                &mut c.red,
+                0.0..=100.0,
+                1.0,
+                d.chromatic.red,
+            );
+            widgets::slider_d(
+                ui,
+                &t.tr("fx-green"),
+                &mut c.green,
+                0.0..=100.0,
+                1.0,
+                d.chromatic.green,
+            );
+            widgets::slider_d(
+                ui,
+                &t.tr("fx-blue"),
+                &mut c.blue,
+                0.0..=100.0,
+                1.0,
+                d.chromatic.blue,
+            );
         });
     });
     let j = &mut p.jpeg;
     card(ui, t, "fx-jpeg", &mut j.enabled, |ui| {
         grid(ui, "jpeg", |ui| {
-            let rows: [(&str, &mut f32, std::ops::RangeInclusive<f32>, f64); 6] = [
-                ("jpeg-block-shift", &mut j.block_shift, 0.0..=20.0, 0.1),
+            let dj = &d.jpeg;
+            let rows: [(&str, &mut f32, std::ops::RangeInclusive<f32>, f64, f32); 6] = [
+                (
+                    "jpeg-block-shift",
+                    &mut j.block_shift,
+                    0.0..=20.0,
+                    0.1,
+                    dj.block_shift,
+                ),
                 (
                     "jpeg-block-scramble",
                     &mut j.block_scramble,
                     0.0..=20.0,
                     0.1,
+                    dj.block_scramble,
                 ),
-                ("jpeg-channel-swap", &mut j.channel_swap, 0.0..=100.0, 1.0),
-                ("jpeg-interlace", &mut j.interlace, 0.0..=100.0, 1.0),
-                ("jpeg-scanline", &mut j.scanline_offset, 0.0..=100.0, 1.0),
-                ("jpeg-quality", &mut j.quality, 1.0..=100.0, 1.0),
+                (
+                    "jpeg-channel-swap",
+                    &mut j.channel_swap,
+                    0.0..=100.0,
+                    1.0,
+                    dj.channel_swap,
+                ),
+                (
+                    "jpeg-interlace",
+                    &mut j.interlace,
+                    0.0..=100.0,
+                    1.0,
+                    dj.interlace,
+                ),
+                (
+                    "jpeg-scanline",
+                    &mut j.scanline_offset,
+                    0.0..=100.0,
+                    1.0,
+                    dj.scanline_offset,
+                ),
+                ("jpeg-quality", &mut j.quality, 1.0..=100.0, 1.0, dj.quality),
             ];
-            for (k, v, r, st) in rows {
-                widgets::slider(ui, &t.tr(k), v, r, st);
+            for (k, v, r, st, def) in rows {
+                widgets::slider_d(ui, &t.tr(k), v, r, st, def);
             }
         });
     });
     let g = &mut p.glow;
     card(ui, t, "fx-glow", &mut g.enabled, |ui| {
         grid(ui, "glow", |ui| {
-            widgets::slider(
+            widgets::slider_d(
                 ui,
                 &t.tr("glow-threshold"),
                 &mut g.threshold,
                 0.0..=100.0,
                 1.0,
+                d.glow.threshold,
             );
-            widgets::slider(
+            widgets::slider_d(
                 ui,
                 &t.tr("glow-smoothing"),
                 &mut g.threshold_smoothing,
                 0.0..=100.0,
                 1.0,
+                d.glow.threshold_smoothing,
             );
-            widgets::slider(ui, &t.tr("glow-radius"), &mut g.radius, 1.0..=200.0, 1.0);
+            widgets::slider_d(
+                ui,
+                &t.tr("glow-radius"),
+                &mut g.radius,
+                1.0..=200.0,
+                1.0,
+                d.glow.radius,
+            );
             widgets::check(ui, &t.tr("glow-compensation"), &mut g.radius_compensation);
-            widgets::slider(
+            widgets::slider_d(
                 ui,
                 &t.tr("glow-intensity"),
                 &mut g.intensity,
                 0.0..=1000.0,
                 1.0,
+                d.glow.intensity,
             );
-            widgets::slider(ui, &t.tr("glow-aspect"), &mut g.aspect, 25.0..=400.0, 1.0);
-            widgets::slider(
+            widgets::slider_d(
+                ui,
+                &t.tr("glow-aspect"),
+                &mut g.aspect,
+                25.0..=400.0,
+                1.0,
+                d.glow.aspect,
+            );
+            widgets::slider_d(
                 ui,
                 &t.tr("glow-direction"),
                 &mut g.direction,
                 0.0..=360.0,
                 1.0,
+                d.glow.direction,
             );
-            widgets::slider(ui, &t.tr("glow-falloff"), &mut g.falloff, 10.0..=50.0, 0.5);
-            widgets::slider(ui, &t.tr("glow-epsilon"), &mut g.epsilon, 0.0..=100.0, 1.0);
-            widgets::slider(
+            widgets::slider_d(
+                ui,
+                &t.tr("glow-falloff"),
+                &mut g.falloff,
+                10.0..=50.0,
+                0.5,
+                d.glow.falloff,
+            );
+            widgets::slider_d(
+                ui,
+                &t.tr("glow-epsilon"),
+                &mut g.epsilon,
+                0.0..=100.0,
+                1.0,
+                d.glow.epsilon,
+            );
+            widgets::slider_d(
                 ui,
                 &t.tr("glow-distance"),
                 &mut g.distance_scale,
                 1.0..=500.0,
                 1.0,
+                d.glow.distance_scale,
             );
         });
     });

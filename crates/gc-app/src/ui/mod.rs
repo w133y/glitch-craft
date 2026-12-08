@@ -234,6 +234,9 @@ impl TabViewer for Viewer<'_> {
 }
 
 pub fn show(ui: &mut egui::Ui, shell: &mut Shell, dock: &mut DockState<Panel>) {
+    let tip = shell.tr("slider-tip");
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(egui::Id::unique(widgets::SLIDER_TIP), tip));
     let bar = egui::Frame::new()
         .fill(theme::PANEL)
         .inner_margin(egui::Margin::symmetric(6, 3));
