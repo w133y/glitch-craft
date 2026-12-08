@@ -609,6 +609,7 @@ pub fn control_shown(effect: &str, control: &str, p: &ParamMap) -> bool {
         ("shape-grid", "symbol") => p.text("source") != "image",
         ("shape-grid", "image") => p.text("source") == "image",
         ("shape-grid", "minSize") => p.flag("sizeByBrightness"),
+        ("led-screen", c) => crate::motion::led_control_shown(c, p),
         _ => true,
     }
 }
