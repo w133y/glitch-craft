@@ -1021,8 +1021,12 @@ fn random_style_and_random_params() {
     ));
     let before = tab.doc.find(group).unwrap().clone();
     let steps = tab.history.position();
-    h.get_by_label_contains("Strength");
-    h.get_by_label_contains("Variation").click();
+    // Те саме — і в картці «Застосовано» панелі пресетів.
+    assert!(h.query_all_by_label_contains("Strength").count() >= 2);
+    h.query_all_by_label_contains("Variation")
+        .next()
+        .unwrap()
+        .click();
     h.run_steps(3);
     let tab = h.state().shell.tab().unwrap();
     assert_eq!(
@@ -1348,4 +1352,70 @@ fn ascii_layer_text_controls_and_export() {
     // Інший шар вибрано — експорт недоступний.
     h.state_mut().shell.with_tab(|t| t.selected = None);
     assert_eq!(h.state().shell.ascii_layer(), None);
+}
+
+#[test]
+fn presets_gallery_filter_apply_strength() {
+    use egui_kittest::kittest::Queryable;
+    use gc_app::ui::Panel;
+    let mut h = harness();
+    let mut d = egui_dock::DockState::new(vec![Panel::Canvas]);
+    d.main_surface_mut()
+        .split_right(egui_dock::NodeIndex::root(), 0.55, vec![Panel::Presets]);
+    h.state_mut().dock = d;
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    // Розділи всіх категорій; чіп «Друк» лишає лише його.
+    let count = |cat| {
+        gc_app::presets::BUILTIN
+            .iter()
+            .filter(|p| p.cat == cat)
+            .count()
+    };
+    use gc_app::presets::PresetCat;
+    let video = format!("Відео ({})", count(PresetCat::Video));
+    let print = format!("Друк ({})", count(PresetCat::Print));
+    h.get_by_label(&video);
+    h.get_by_label("Друк").click();
+    h.run_steps(2);
+    assert_eq!(h.state().shell.presets_cat, Some(PresetCat::Print));
+    assert!(h.query_by_label(&video).is_none());
+    h.get_by_label(&print);
+    settle(&mut h);
+    snap(&mut h, "27-presets-print");
+    // Пошук: нічого не знайдено.
+    h.state_mut().shell.presets_filter = "zzzz".into();
+    h.run_steps(2);
+    h.get_by_label("Нічого не знайдено.");
+    h.state_mut().shell.presets_filter.clear();
+    h.state_mut().shell.presets_cat = None;
+
+    // Застосувати «Нуар» → картка з силою; повзунок — один крок історії.
+    let noir = gc_app::presets::BUILTIN
+        .iter()
+        .find(|p| p.key == "noir")
+        .unwrap();
+    let addition = gc_app::state::Addition::Group {
+        name: "Нуар".into(),
+        layers: (noir.layers)(),
+    };
+    h.state_mut()
+        .shell
+        .set_try_on("preset/noir", "Нуар".into(), addition);
+    h.state_mut().shell.apply_try_on();
+    settle(&mut h);
+    h.get_by_label("Застосовано: «Нуар»");
+    let steps = h.state().shell.tab().unwrap().history.position();
+    let slider = h.get_by_role(egui::accesskit::Role::Slider).rect();
+    drag(
+        &mut h,
+        slider.center(),
+        egui::pos2(slider.left() + slider.width() * 0.2, slider.center().y),
+    );
+    settle(&mut h);
+    let t = h.state().shell.tab().unwrap();
+    let g = t.doc.find(t.selected.unwrap()).unwrap();
+    assert!(g.opacity < 0.6, "{}", g.opacity);
+    assert_eq!(t.history.position(), steps + 1);
+    snap(&mut h, "28-preset-applied");
 }

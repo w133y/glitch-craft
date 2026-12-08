@@ -91,8 +91,19 @@ pub fn tile(
     name: &str,
     selected: bool,
 ) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(TILE.x, TILE.y + 18.0), Sense::click());
-    let img = egui::Rect::from_min_size(rect.min, TILE);
+    tile_sized(ui, tex, name, selected, TILE)
+}
+
+/// Плитка заданого розміру мініатюри (підпис — під нею).
+pub fn tile_sized(
+    ui: &mut egui::Ui,
+    tex: Option<&TextureHandle>,
+    name: &str,
+    selected: bool,
+    size: egui::Vec2,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(size.x, size.y + 18.0), Sense::click());
+    let img = egui::Rect::from_min_size(rect.min, size);
     paint_thumb(ui, img, tex);
     let stroke = if selected {
         egui::Stroke::new(2.0, theme::ACCENT)

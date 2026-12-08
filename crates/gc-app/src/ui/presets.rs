@@ -1,13 +1,15 @@
 //! Панель «Пресети»: вбудовані стилі з мініатюрами на поточному зображенні;
 //! клік — примірити, «Застосувати» / подвійний клік — додати стиль групою шарів
 //! (з виділенням — лише в області). Збереження / завантаження.
-use super::effects::{TILE_SIZE, paint_thumb, tile};
-use crate::presets::BUILTIN;
+use super::effects::{TILE_SIZE, paint_thumb, tile_sized};
+use crate::presets::{BUILTIN, BuiltinPreset, PresetCat};
 use crate::{Shell, theme};
 use eframe::egui::{self, RichText, Sense, vec2};
 use gc_core::preset::{Preset, PresetKind};
 
 const BIG: egui::Vec2 = vec2(280.0, 190.0);
+/// Плитки пресетів більші за плитки ефектів: стиль видно краще.
+const TILE: egui::Vec2 = vec2(TILE_SIZE.x * 1.3, TILE_SIZE.y * 1.3);
 
 fn px(ui: &egui::Ui, size: egui::Vec2) -> [u32; 2] {
     let ppp = ui.ctx().pixels_per_point();
@@ -133,36 +135,73 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         };
         s.set_try_on(&format!("random/{seed}"), name, addition);
     }
+    if has_doc {
+        applied_card(ui, s);
+    }
     ui.separator();
     if !has_doc {
         ui.label(RichText::new(s.tr("effects-no-doc")).color(theme::TEXT_DIM));
         return;
     }
+    filters(ui, s);
+    let query = s.presets_filter.to_lowercase();
+    let only = s.presets_cat;
+    let matches = |s: &Shell, p: &BuiltinPreset| {
+        only.is_none_or(|c| c == p.cat)
+            && (query.is_empty()
+                || s.tr(&format!("preset-{}", p.key))
+                    .to_lowercase()
+                    .contains(&query)
+                || s.tr(&format!("pdesc-{}", p.key))
+                    .to_lowercase()
+                    .contains(&query))
+    };
     let trying = s.try_on.as_ref().map(|t| t.key.clone());
     let mut action = None;
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                for (i, p) in BUILTIN.iter().enumerate() {
-                    let name = s.tr(&format!("preset-{}", p.key));
-                    let tex = thumb(ui, s, p.key, p.layers, TILE_SIZE);
-                    let on = trying.as_deref() == Some(&preset_key(p.key));
-                    let r = tile(ui, tex.as_ref(), &name, on);
-                    if r.clicked() || r.double_clicked() {
-                        action = Some((i, r.double_clicked()));
-                    }
-                    r.on_hover_ui(|ui| {
-                        let big = thumb(ui, s, p.key, p.layers, BIG);
-                        let (rect, _) = ui.allocate_exact_size(BIG, Sense::hover());
-                        paint_thumb(ui, rect, big.as_ref());
-                        ui.label(RichText::new(&name).strong());
-                        ui.set_max_width(BIG.x);
-                        ui.label(s.tr(&format!("pdesc-{}", p.key)));
-                    });
+            let mut any = false;
+            for cat in PresetCat::ALL {
+                let items: Vec<usize> = (0..BUILTIN.len())
+                    .filter(|&i| BUILTIN[i].cat == cat && matches(s, &BUILTIN[i]))
+                    .collect();
+                if items.is_empty() {
+                    continue;
                 }
-            });
+                any = true;
+                let header = format!("{} ({})", s.tr(cat.key()), items.len());
+                egui::CollapsingHeader::new(RichText::new(header).strong())
+                    .id_salt(("pcat", cat as u8))
+                    .default_open(true)
+                    .open((!query.is_empty() || only.is_some()).then_some(true))
+                    .show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                            for i in items {
+                                let p = &BUILTIN[i];
+                                let name = s.tr(&format!("preset-{}", p.key));
+                                let tex = thumb(ui, s, p.key, p.layers, TILE);
+                                let on = trying.as_deref() == Some(&preset_key(p.key));
+                                let r = tile_sized(ui, tex.as_ref(), &name, on, TILE);
+                                if r.clicked() || r.double_clicked() {
+                                    action = Some((i, r.double_clicked()));
+                                }
+                                r.on_hover_ui(|ui| {
+                                    let big = thumb(ui, s, p.key, p.layers, BIG);
+                                    let (rect, _) = ui.allocate_exact_size(BIG, Sense::hover());
+                                    paint_thumb(ui, rect, big.as_ref());
+                                    ui.label(RichText::new(&name).strong());
+                                    ui.set_max_width(BIG.x);
+                                    ui.label(s.tr(&format!("pdesc-{}", p.key)));
+                                });
+                            }
+                        });
+                    });
+            }
+            if !any {
+                ui.label(RichText::new(s.tr("presets-none-found")).color(theme::TEXT_DIM));
+            }
         });
     if let Some((i, now)) = action {
         let p = &BUILTIN[i];
@@ -175,6 +214,84 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         if now {
             s.apply_try_on();
         }
+    }
+}
+
+/// Пошук і чіпи категорій.
+fn filters(ui: &mut egui::Ui, s: &mut Shell) {
+    let hint = s.tr("presets-search");
+    ui.add(
+        egui::TextEdit::singleline(&mut s.presets_filter)
+            .hint_text(hint)
+            .desired_width(f32::INFINITY),
+    );
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+        if ui
+            .selectable_label(s.presets_cat.is_none(), s.tr("pcat-all"))
+            .clicked()
+        {
+            s.presets_cat = None;
+        }
+        for c in PresetCat::ALL {
+            let on = s.presets_cat == Some(c);
+            if ui.selectable_label(on, s.tr(c.key())).clicked() {
+                s.presets_cat = if on { None } else { Some(c) };
+            }
+        }
+    });
+    ui.add_space(2.0);
+}
+
+/// Вибрана група (зазвичай щойно застосований стиль): сила й варіація просто тут.
+fn applied_card(ui: &mut egui::Ui, s: &mut Shell) {
+    let Some((id, name, opacity)) = s.tab().and_then(|t| {
+        let id = t.selected?;
+        let l = t.doc.find(id)?;
+        matches!(l.kind, gc_core::LayerKind::Group { .. }).then(|| (id, l.name.clone(), l.opacity))
+    }) else {
+        return;
+    };
+    if s.tab().is_some_and(|t| t.is_locked(id)) {
+        return;
+    }
+    let title = s.tr1("presets-applied", "name", name);
+    let strength = s.tr("props-strength");
+    let vary = s.tr("props-vary");
+    let vary_tip = s.tr("props-vary-tip");
+    let hint = s.tr("presets-applied-hint");
+    let mut new_opacity = None;
+    let mut do_vary = false;
+    egui::Frame::group(ui.style())
+        .fill(theme::CANVAS)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(title).strong().color(theme::ACCENT));
+            ui.horizontal(|ui| {
+                let before = (opacity * 100.0).round();
+                let mut pct = before;
+                super::widgets::slider(ui, &strength, &mut pct, 0.0..=100.0, 1.0);
+                if pct != before {
+                    new_opacity = Some(pct / 100.0);
+                }
+            });
+            ui.horizontal(|ui| {
+                do_vary = ui.button(vary).on_hover_text(vary_tip).clicked();
+                ui.label(RichText::new(hint).small().color(theme::TEXT_DIM));
+            });
+        });
+    if let Some(o) = new_opacity {
+        s.with_tab(|t| {
+            t.begin_edit(id);
+            if let Some(l) = t.doc.find_mut(id) {
+                l.opacity = o;
+            }
+        });
+    }
+    if do_vary {
+        s.with_tab(|t| {
+            t.randomize_selected(crate::random::fresh_seed());
+        });
     }
 }
 
