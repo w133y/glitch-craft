@@ -127,6 +127,8 @@ pub struct Shell {
     /// Шухляда «Бібліотека» над полотном і її вкладка.
     pub library_open: bool,
     pub library_tab: ui::library::LibTab,
+    /// Відкрита палітра команд (Ctrl+K).
+    pub command: Option<ui::command::CommandPalette>,
     /// Пошук і категорія в галереї пресетів.
     pub presets_filter: String,
     pub presets_cat: Option<presets::PresetCat>,
@@ -209,6 +211,7 @@ impl Shell {
             effects_cat: None,
             library_open: false,
             library_tab: ui::library::LibTab::default(),
+            command: None,
             presets_filter: String::new(),
             presets_cat: None,
             space_down: false,
@@ -1075,6 +1078,12 @@ impl Shell {
         let pressed = |s: KeyboardShortcut| ctx.input_mut(|i| i.consume_shortcut(&s));
         if pressed(sc(cmd, Key::O)) {
             self.open_dialog();
+        }
+        if pressed(sc(cmd, Key::K)) {
+            self.command = match self.command {
+                Some(_) => None,
+                None => Some(Default::default()),
+            };
         }
         if pressed(sc(Modifiers::NONE, Key::F1)) {
             self.show_shortcuts = !self.show_shortcuts;

@@ -1,5 +1,6 @@
 //! Розкладка вікна: меню, options bar, тулбар, вкладки документів + полотно, dock-панелі, статус.
 mod chrome;
+pub mod command;
 pub mod curves;
 mod export;
 pub mod falloff;
@@ -232,4 +233,5 @@ pub fn show(ui: &mut egui::Ui, shell: &mut Shell, dock: &mut DockState<Panel>) {
     palettes::window(ui.ctx(), shell);
     image_menu::resize_window(ui.ctx(), shell);
     help::window(ui.ctx(), shell);
+    command::window(ui.ctx(), shell);
 }

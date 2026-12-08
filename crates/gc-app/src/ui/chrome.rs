@@ -202,7 +202,7 @@ pub(super) fn lens_menu(ui: &mut egui::Ui, s: &mut Shell) {
     });
 }
 
-fn tool_key(t: Tool) -> &'static str {
+pub(super) fn tool_key(t: Tool) -> &'static str {
     match t {
         Tool::Move => "tool-move",
         Tool::Hand => "tool-hand",
@@ -224,6 +224,13 @@ pub fn options(ui: &mut egui::Ui, s: &mut Shell) {
         tool_options(ui, s);
         layer_options(ui, s);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui
+                .button(format!("🔍 {}", s.tr("cmd-open")))
+                .on_hover_text(s.tr("cmd-open-tip"))
+                .clicked()
+            {
+                s.command = Some(Default::default());
+            }
             let open = s.library_open;
             if ui
                 .add_enabled(

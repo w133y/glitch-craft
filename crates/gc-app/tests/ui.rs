@@ -1550,3 +1550,46 @@ fn layers_add_menu_opens_library_and_adds_lens() {
     settle(&mut h);
     snap(&mut h, "30-lens-added");
 }
+
+#[test]
+fn command_palette_search_and_run() {
+    use egui::{Key, Modifiers};
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    // Ctrl+K, «noir», Enter — примірка пресета.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    h.run_steps(2);
+    assert!(h.state().shell.command.is_some());
+    h.event(egui::Event::Text("noir".into()));
+    h.run_steps(2);
+    snap(&mut h, "31-command-palette");
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+    let s = &h.state().shell;
+    assert!(s.command.is_none());
+    assert_eq!(
+        s.try_on.as_ref().map(|t| t.key.as_str()),
+        Some("preset/noir")
+    );
+    // Esc закриває палітру й нічого не робить.
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    h.run_steps(2);
+    h.event(egui::Event::Text("dupl".into()));
+    h.run_steps(2);
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    assert!(h.state().shell.command.is_none());
+    // Дія меню: «Duplicate» додає шар.
+    let n = h.state().shell.tab().unwrap().doc.layers.len();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    h.run_steps(2);
+    h.event(egui::Event::Text("duplicate".into()));
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+    assert_eq!(h.state().shell.tab().unwrap().doc.layers.len(), n + 1);
+}
