@@ -20,6 +20,7 @@ pub mod sanitize;
 pub mod shapes;
 pub mod structure;
 pub mod text;
+pub mod typeset;
 pub mod util;
 pub mod waves;
 
