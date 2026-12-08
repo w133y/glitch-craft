@@ -139,7 +139,7 @@ struct Guide {
     g: f32,
     m: Vec<f32>,
     s: Vec<f32>,
-    /// Середня ширина форми в пікселях кадру (2·площа/периметр).
+    /// Середня ширина форми в пікселях кадру (4 × середня глибина).
     feat: f32,
     /// Відстань до краю всередині форми (у клітинках сітки).
     dt: Vec<f32>,
@@ -302,6 +302,20 @@ fn text_mask(t: &str, gw: usize, gh: usize, cx: f32, cy: f32, size: f32) -> Vec<
     out
 }
 
+/// Морфологічне закриття: заливає щілини й штрихування ескізу, щоб скелет
+/// і ширина форми не розсипались на волокна.
+fn close_mask(m: &[f32], gw: usize, gh: usize) -> Vec<f32> {
+    let r = ((gw.max(gh) as f32 * 0.007).round() as u32).max(1);
+    let grow: Vec<f32> = crate::util::box_blur(m, gw as u32, gh as u32, r)
+        .into_iter()
+        .map(|v| smoothstep(0.15, 0.3, v))
+        .collect();
+    crate::util::box_blur(&grow, gw as u32, gh as u32, r)
+        .into_iter()
+        .map(|v| smoothstep(0.7, 0.85, v))
+        .collect()
+}
+
 /// Центр симетрії й маска напрямної.
 fn build_guide(p: &ParamMap, src: &Src, w: f32, h: f32) -> (Guide, (f32, f32)) {
     let g = (360.0 / w.max(h)).min(1.0);
@@ -334,14 +348,18 @@ fn build_guide(p: &ParamMap, src: &Src, w: f32, h: f32) -> (Guide, (f32, f32)) {
                 .map(|v| smoothstep(0.12, 0.3, v))
                 .collect()
         }
-        "image" => (0..gw * gh)
-            .map(|i| {
-                let (x, y) = ((i % gw) as f32 + 0.5, (i / gw) as f32 + 0.5);
-                let l = luma(rgb(src.sample(x / g, y / g)));
-                let l = if inv { 1.0 - l } else { l };
-                smoothstep(thr - 0.04, thr + 0.04, l)
-            })
-            .collect(),
+        "image" => close_mask(
+            &(0..gw * gh)
+                .map(|i| {
+                    let (x, y) = ((i % gw) as f32 + 0.5, (i / gw) as f32 + 0.5);
+                    let l = luma(rgb(src.sample(x / g, y / g)));
+                    let l = if inv { 1.0 - l } else { l };
+                    smoothstep(thr - 0.04, thr + 0.04, l)
+                })
+                .collect::<Vec<f32>>(),
+            gw,
+            gh,
+        ),
         "file" => load_sketch(p.text("guideFile"), gw, gh)
             .map(|v| {
                 v.into_iter()
@@ -349,8 +367,9 @@ fn build_guide(p: &ParamMap, src: &Src, w: f32, h: f32) -> (Guide, (f32, f32)) {
                         let l = if inv { 1.0 - l } else { l };
                         smoothstep(thr - 0.04, thr + 0.04, l)
                     })
-                    .collect()
+                    .collect::<Vec<f32>>()
             })
+            .map(|v| close_mask(&v, gw, gh))
             .unwrap_or_else(|| vec![0.0; gw * gh]),
         _ => {
             let shape = p.text("guideShape");
@@ -378,15 +397,6 @@ fn build_guide(p: &ParamMap, src: &Src, w: f32, h: f32) -> (Guide, (f32, f32)) {
         gh as u32,
         r,
     );
-    let (mut area, mut perim) = (0.0f32, 0.0f32);
-    for y in 1..gh.saturating_sub(1) {
-        for x in 1..gw - 1 {
-            let i = y * gw + x;
-            area += m[i];
-            let (dx, dy) = ((m[i + 1] - m[i - 1]) * 0.5, (m[i + gw] - m[i - gw]) * 0.5);
-            perim += (dx * dx + dy * dy).sqrt();
-        }
-    }
     // Відстань до краю (фаска 3-4), у клітинках.
     let mut dt: Vec<f32> = m.iter().map(|&v| if v > 0.5 { 1e6 } else { 0.0 }).collect();
     for pass in 0..2 {
@@ -421,8 +431,14 @@ fn build_guide(p: &ParamMap, src: &Src, w: f32, h: f32) -> (Guide, (f32, f32)) {
             }
         }
     }
-    let feat = if perim > 1e-3 {
-        2.0 * area / perim / g
+    // Ширина форми: для смуги ширини W середня глибина — W/4. Стійко до зубчастих
+    // країв ескізу (на відміну від площа/периметр).
+    let (sum, cnt) = dt
+        .iter()
+        .filter(|&&d| d > 0.0)
+        .fold((0.0f32, 0usize), |(s, c), &d| (s + d, c + 1));
+    let feat = if cnt > 0 {
+        4.0 * sum / cnt as f32 / g
     } else {
         f32::MAX
     };
@@ -438,6 +454,124 @@ fn build_guide(p: &ParamMap, src: &Src, w: f32, h: f32) -> (Guide, (f32, f32)) {
         },
         (cx, cy),
     )
+}
+
+/// Скелет маски (стоншення Чжана — Суня) і його гілки: ламані між кінцями
+/// й розгалуженнями. Повертає (точки в клітинках сітки, кінець-голка на початку,
+/// кінець-голка в кінці).
+/// Гілка скелета: точки й чи є вільним кінцем її початок / кінець.
+type Branch = (Vec<(f32, f32)>, bool, bool);
+
+fn skeleton_paths(m: &[f32], gw: usize, gh: usize) -> Vec<Branch> {
+    let mut b: Vec<bool> = m.iter().map(|&v| v > 0.5).collect();
+    let at = |b: &[bool], x: i64, y: i64| -> bool {
+        x >= 0 && y >= 0 && x < gw as i64 && y < gh as i64 && b[y as usize * gw + x as usize]
+    };
+    // Сусіди P2..P9 за годинниковою, починаючи згори.
+    const N8: [(i64, i64); 8] = [
+        (0, -1),
+        (1, -1),
+        (1, 0),
+        (1, 1),
+        (0, 1),
+        (-1, 1),
+        (-1, 0),
+        (-1, -1),
+    ];
+    loop {
+        let mut changed = false;
+        for step in 0..2 {
+            let mut del = Vec::new();
+            for y in 0..gh as i64 {
+                for x in 0..gw as i64 {
+                    if !at(&b, x, y) {
+                        continue;
+                    }
+                    let p: Vec<bool> = N8.iter().map(|&(dx, dy)| at(&b, x + dx, y + dy)).collect();
+                    let n = p.iter().filter(|&&v| v).count();
+                    if !(2..=6).contains(&n) {
+                        continue;
+                    }
+                    let a = (0..8).filter(|&i| !p[i] && p[(i + 1) % 8]).count();
+                    if a != 1 {
+                        continue;
+                    }
+                    let ok = if step == 0 {
+                        !(p[0] && p[2] && p[4]) && !(p[2] && p[4] && p[6])
+                    } else {
+                        !(p[0] && p[2] && p[6]) && !(p[0] && p[4] && p[6])
+                    };
+                    if ok {
+                        del.push(y as usize * gw + x as usize);
+                    }
+                }
+            }
+            changed |= !del.is_empty();
+            for i in del {
+                b[i] = false;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let nb = |i: usize| -> Vec<usize> {
+        let (x, y) = ((i % gw) as i64, (i / gw) as i64);
+        N8.iter()
+            .filter(|&&(dx, dy)| at(&b, x + dx, y + dy))
+            .map(|&(dx, dy)| (y + dy) as usize * gw + (x + dx) as usize)
+            .collect()
+    };
+    let deg: Vec<usize> = (0..gw * gh)
+        .map(|i| if b[i] { nb(i).len() } else { 0 })
+        .collect();
+    let node = |i: usize| deg[i] != 2;
+    let mut seen = vec![false; gw * gh];
+    let mut out = Vec::new();
+    let pt = |i: usize| ((i % gw) as f32 + 0.5, (i / gw) as f32 + 0.5);
+    let trace = |start: usize, first: usize, seen: &mut Vec<bool>| {
+        let mut path = vec![pt(start), pt(first)];
+        let (mut prev, mut cur) = (start, first);
+        while !node(cur) {
+            seen[cur] = true;
+            let Some(&next) = nb(cur)
+                .iter()
+                .find(|&&q| q != prev && (!seen[q] || node(q)))
+            else {
+                break;
+            };
+            path.push(pt(next));
+            prev = cur;
+            cur = next;
+            if cur == start {
+                break;
+            }
+        }
+        seen[cur] |= !node(cur);
+        (path, deg[start] == 1, deg[cur] == 1)
+    };
+    for i in 0..gw * gh {
+        if b[i] && node(i) && deg[i] > 0 {
+            for q in nb(i) {
+                if !seen[q] && !node(q) {
+                    out.push(trace(i, q, &mut seen));
+                }
+            }
+        }
+    }
+    // Замкнені петлі без розгалужень.
+    for i in 0..gw * gh {
+        if b[i]
+            && !seen[i]
+            && !node(i)
+            && let Some(&q) = nb(i).first()
+        {
+            seen[i] = true;
+            let (p, _, _) = trace(i, q, &mut seen);
+            out.push((p, false, false));
+        }
+    }
+    out
 }
 
 // ---------- Генерація ----------
@@ -762,6 +896,7 @@ impl Gen<'_> {
         let mut out = vec![(x, y, hd)];
         while walked < max_len {
             let mut best = (f32::MIN, 0.0, 0.0);
+            let mut straight = 0.0;
             for c in -4..=4 {
                 let u = c as f32 / 4.0;
                 let a = hd + dmax * u;
@@ -773,6 +908,9 @@ impl Gen<'_> {
                 let wobble = (walked / (w * 6.0) + wob).sin() * 0.15;
                 let sc = v1 * 2.0 + v2 + (self.curl * 0.3 * bend + wobble) * u
                     - 0.1 * (u - turn / dmax).abs();
+                if c == 0 {
+                    straight = v1;
+                }
                 if sc > best.0 {
                     best = (sc, a - hd, v1);
                 }
@@ -783,8 +921,9 @@ impl Gen<'_> {
             turn = turn * 0.55 + best.1 * 0.45;
             hd += turn;
             rot += turn;
-            // Без спіралей: лезо закручується щонайбільше на півоберта з гаком.
-            if rot.abs() > max_rot {
+            // Без спіралей: лезо закручується щонайбільше на півоберта з гаком —
+            // якщо тільки поворот не змушує форма (прямо — тупик).
+            if rot.abs() > max_rot && straight > 0.6 {
                 break;
             }
             x += hd.cos() * step;
@@ -810,10 +949,22 @@ impl Gen<'_> {
         depth: u32,
         bend: f32,
         grace: f32,
-    ) {
-        let path = self.grow(x, y, hd, w, max_len, bend, grace);
+    ) -> bool {
+        let mut path = self.grow(x, y, hd, w, max_len, bend, grace);
         if path.len() < 3 {
-            return;
+            return false;
+        }
+        // Згладжування: ріст смикається між кандидатами, а лезо має бути чистою кривою.
+        let passes = ((w / 1.5) as usize).clamp(2, 8);
+        for _ in 0..passes {
+            let prev = path.clone();
+            for i in 1..path.len() - 1 {
+                path[i].0 = (prev[i - 1].0 + 2.0 * prev[i].0 + prev[i + 1].0) * 0.25;
+                path[i].1 = (prev[i - 1].1 + 2.0 * prev[i].1 + prev[i + 1].1) * 0.25;
+            }
+        }
+        for i in 1..path.len() {
+            path[i].2 = (path[i].1 - path[i - 1].1).atan2(path[i].0 - path[i - 1].0);
         }
         let mut acc = vec![0.0f32];
         for p in path.windows(2) {
@@ -822,7 +973,7 @@ impl Gen<'_> {
         }
         let total = acc[acc.len() - 1].max(1e-3);
         if total < w * 1.5 {
-            return;
+            return false;
         }
         let prof = move |t: f32| {
             if depth == 0 {
@@ -842,53 +993,18 @@ impl Gen<'_> {
             .collect();
         // Короткий самотній стовбур — «пігулка»: не малюємо, лише позначаємо
         // точку посіву, щоб не сіяти туди знову.
-        if depth == 0 && total < w * 6.0 {
+        if depth == 0 && total < w * 3.5 {
             self.stamp(&[Pt { x, y, r: w * 1.2 }, Pt { x, y, r: w * 1.2 }]);
-            return;
+            return false;
         }
         self.stamp(&pts);
+        let radii: Vec<f32> = pts.iter().map(|q| q.r).collect();
         self.els.push(El::Stroke(pts));
-        // Голки назовні: короткі загнуті леза з опуклого боку, нахилені по ходу.
-        if depth <= 1 && self.spikes > 0.0 {
-            let gap = w * (9.0 - 6.0 * self.spikes);
-            let mut s = gap * self.rng.r(0.5, 1.0) + grace;
-            while s < total * 0.8 {
-                let i = acc.partition_point(|&a| a < s).clamp(1, path.len() - 2);
-                let (bx, by, bh) = path[i];
-                let r = w * prof(s / total);
-                if r < 1.5 {
-                    break;
-                }
-                let ks = Self::turn_at(&path, i, bend);
-                let side = match self.guide.grad(bx, by) {
-                    Some((gx, gy)) if self.rng.f() < 0.7 => {
-                        if -bh.sin() * -gx + bh.cos() * -gy >= 0.0 {
-                            1.0
-                        } else {
-                            -1.0
-                        }
-                    }
-                    _ => -ks,
-                };
-                let a = bh + side * self.rng.r(0.55, 1.05);
-                let (ox, oy) = (
-                    bx + (bh + side * PI * 0.5).cos() * r * 0.5,
-                    by + (bh + side * PI * 0.5).sin() * r * 0.5,
-                );
-                let len = r * self.rng.r(2.5, 4.5);
-                // Вільно там, куди дивиться голка?
-                let (tx, ty) = (ox + a.cos() * len, oy + a.sin() * len);
-                if self.occ_at(tx, ty) > r * 0.8 {
-                    let tip = self.curve(ox, oy, a, len, false, -side, 1.2);
-                    let sp = Self::taper(&tip, r * 0.75, |t, _| (1.0 - t).powf(1.4));
-                    self.stamp(&sp);
-                    self.els.push(El::Stroke(sp));
-                }
-                s += gap * self.rng.r(0.7, 1.4);
-            }
+        if depth <= 1 {
+            self.needles(&path, &acc, &radii, w, bend, grace);
         }
         if depth >= 2 {
-            return;
+            return true;
         }
         let spacing = w * (8.0 - 4.0 * self.spikes);
         let mut s = grace + spacing * self.rng.r(0.4, 0.9);
@@ -927,12 +1043,149 @@ impl Gen<'_> {
             }
             s += spacing * self.rng.r(0.8, 1.25);
         }
+        true
+    }
+
+    /// Голки назовні: короткі загнуті леза з опуклого боку, нахилені по ходу.
+    #[allow(clippy::too_many_arguments)]
+    fn needles(
+        &mut self,
+        path: &[(f32, f32, f32)],
+        acc: &[f32],
+        radii: &[f32],
+        w: f32,
+        bend: f32,
+        grace: f32,
+    ) {
+        let total = acc[acc.len() - 1];
+        // Голки назовні: короткі загнуті леза з опуклого боку, нахилені по ходу.
+        if self.spikes > 0.0 {
+            let gap = w * (9.0 - 6.0 * self.spikes);
+            let mut s = gap * self.rng.r(0.5, 1.0) + grace;
+            while s < total * 0.8 {
+                let i = acc.partition_point(|&a| a < s).clamp(1, path.len() - 2);
+                let (bx, by, bh) = path[i];
+                let r = radii[i];
+                if r < 1.5 {
+                    break;
+                }
+                let ks = Self::turn_at(path, i, bend);
+                let side = match self.guide.grad(bx, by) {
+                    Some((gx, gy)) if self.rng.f() < 0.7 => {
+                        if -bh.sin() * -gx + bh.cos() * -gy >= 0.0 {
+                            1.0
+                        } else {
+                            -1.0
+                        }
+                    }
+                    _ => -ks,
+                };
+                let a = bh + side * self.rng.r(0.55, 1.05);
+                let (ox, oy) = (
+                    bx + (bh + side * PI * 0.5).cos() * r * 0.5,
+                    by + (bh + side * PI * 0.5).sin() * r * 0.5,
+                );
+                let len = r * self.rng.r(2.5, 4.5);
+                // Вільно там, куди дивиться голка?
+                let (tx, ty) = (ox + a.cos() * len, oy + a.sin() * len);
+                if self.occ_at(tx, ty) > r * 0.8 {
+                    let tip = self.curve(ox, oy, a, len, false, -side, 1.2);
+                    let sp = Self::taper(&tip, r * 0.75, |t, _| (1.0 - t).powf(1.4));
+                    self.stamp(&sp);
+                    self.els.push(El::Stroke(sp));
+                }
+                s += gap * self.rng.r(0.7, 1.4);
+            }
+        }
+    }
+
+    /// Вузька форма (літери, лінії ескізу): леза йдуть уздовж її скелета,
+    /// товщина — за місцевою шириною, вільні кінці — голками.
+    fn skeleton_fill(&mut self, w: f32) {
+        let (gw, gh, g) = (self.guide.gw, self.guide.gh, self.guide.g);
+        let spur = self.guide.feat * 0.6;
+        for (raw, tip0, tip1) in skeleton_paths(&self.guide.m, gw, gh) {
+            let pts: Vec<(f32, f32)> = raw.iter().map(|&(x, y)| (x / g, y / g)).collect();
+            let len: f32 = pts
+                .windows(2)
+                .map(|p| ((p[1].0 - p[0].0).powi(2) + (p[1].1 - p[0].1).powi(2)).sqrt())
+                .sum();
+            if (tip0 || tip1) && len < spur || len < w {
+                continue;
+            }
+            // Лише свій сектор: за віссю домалює симетрія (там кінці не голки).
+            let mut runs: Vec<Branch> = Vec::new();
+            let mut cur: Vec<(f32, f32)> = Vec::new();
+            let mut cur_tip = tip0;
+            for (k, &q) in pts.iter().enumerate() {
+                if self.in_sector(q.0, q.1, w * 0.3) {
+                    cur.push(q);
+                } else if !cur.is_empty() {
+                    runs.push((std::mem::take(&mut cur), cur_tip, false));
+                    cur_tip = false;
+                } else {
+                    cur_tip = false;
+                }
+                if k == pts.len() - 1 && !cur.is_empty() {
+                    runs.push((std::mem::take(&mut cur), cur_tip, tip1));
+                }
+            }
+            for (run, t0, t1) in runs {
+                if run.len() < 3 {
+                    continue;
+                }
+                let mut path: Vec<(f32, f32, f32)> =
+                    run.iter().map(|&(x, y)| (x, y, 0.0)).collect();
+                for _ in 0..4 {
+                    let prev = path.clone();
+                    for i in 1..path.len() - 1 {
+                        path[i].0 = (prev[i - 1].0 + 2.0 * prev[i].0 + prev[i + 1].0) * 0.25;
+                        path[i].1 = (prev[i - 1].1 + 2.0 * prev[i].1 + prev[i + 1].1) * 0.25;
+                    }
+                }
+                for i in 1..path.len() {
+                    path[i].2 = (path[i].1 - path[i - 1].1).atan2(path[i].0 - path[i - 1].0);
+                }
+                path[0].2 = path[1].2;
+                let mut acc = vec![0.0f32];
+                for p in path.windows(2) {
+                    let d = ((p[1].0 - p[0].0).powi(2) + (p[1].1 - p[0].1).powi(2)).sqrt();
+                    acc.push(acc[acc.len() - 1] + d);
+                }
+                let total = acc[acc.len() - 1].max(1e-3);
+                let taper_len = (total * 0.4).min(w * 6.0).max(1.0);
+                let pts: Vec<Pt> = path
+                    .iter()
+                    .zip(&acc)
+                    .map(|(&(x, y, _), &s)| {
+                        let deep = Guide::at(&self.guide.dt, gw, gh, x * g, y * g) / g;
+                        let mut r = (deep * 0.9).min(w * 1.3).max(1.0);
+                        if t0 {
+                            r *= (s / taper_len).min(1.0).powf(0.8);
+                        }
+                        if t1 {
+                            r *= ((total - s) / taper_len).min(1.0).powf(0.8);
+                        }
+                        Pt { x, y, r }
+                    })
+                    .collect();
+                self.stamp(&pts);
+                let radii: Vec<f32> = pts.iter().map(|q| q.r).collect();
+                self.els.push(El::Stroke(pts));
+                let bend = self.rng.sign();
+                self.needles(&path, &acc, &radii, w, bend, 0.0);
+            }
+        }
     }
 
     /// Заповнити форму стовбурами: кожен проростає з найвільнішої точки.
     fn tribal_fill(&mut self, trunks: usize, w: f32, max_len: f32) {
         let (gw, gh, g) = (self.guide.gw, self.guide.gh, self.guide.g);
-        for _ in 0..trunks {
+        let mut made = 0;
+        for _ in 0..trunks * 4 {
+            if made >= trunks {
+                break;
+            }
             let mut best = (0.0f32, 0.0, 0.0);
             for yy in (0..gh).step_by(2) {
                 for xx in (0..gw).step_by(2) {
@@ -945,14 +1198,18 @@ impl Gen<'_> {
                         continue;
                     }
                     let room = self.occ[yy * gw + xx] / g;
+                    // Посів — лише там, де лезу справді є куди рости.
+                    if room < w * 2.4 {
+                        continue;
+                    }
                     let deep = self.guide.dt[yy * gw + xx] / g;
-                    let v = room.min(deep.max(w)) * (0.8 + 0.4 * self.rng.f());
+                    let v = room.min(deep * 2.5 + w) * (0.8 + 0.4 * self.rng.f());
                     if v > best.0 {
                         best = (v, x, y);
                     }
                 }
             }
-            if best.0 < w * 0.9 {
+            if best.0 <= 0.0 {
                 break;
             }
             let (_, fx, fy) = best;
@@ -987,7 +1244,11 @@ impl Gen<'_> {
                 let r0 = (d - (((fx - rx).powi(2) + (fy - ry).powi(2)).sqrt())).abs();
                 let tw = w * self.rng.r(0.7, 0.95);
                 let bend = self.rng.sign();
-                self.tribal_grow(rx, ry, hd, tw, max_len * 0.8, 1, bend, r0 + tw);
+                if self.tribal_grow(rx, ry, hd, tw, max_len * 0.8, 1, bend, r0 + tw) {
+                    made += 1;
+                } else {
+                    self.stamp(&[Pt { x: fx, y: fy, r: w }, Pt { x: fx, y: fy, r: w }]);
+                }
                 continue;
             }
             let (x, y) = (fx, fy);
@@ -1011,7 +1272,9 @@ impl Gen<'_> {
             }
             let bend = self.rng.sign();
             let tw = w * self.rng.r(0.85, 1.15);
-            self.tribal_grow(x, y, hd, tw, max_len, 0, bend, 0.0);
+            if self.tribal_grow(x, y, hd, tw, max_len, 0, bend, 0.0) {
+                made += 1;
+            }
         }
     }
 
@@ -1660,6 +1923,7 @@ impl Effect for Ornaments {
             els: Vec::new(),
         };
         // Тонка форма (літери, лінії ескізу) — тонші штрихи.
+        let raw_thick = gn.thick;
         gn.thick = gn.thick.min(guide.feat * 0.3).max(1.0);
         let per = match sym {
             "quad" => 0.3,
@@ -1687,8 +1951,14 @@ impl Effect for Ornaments {
                 .max(1.0) as usize;
             let (tw, tl) = (gn.thick, gn.len * 2.5);
             gn.outline = follow == "outline";
+            // Вузька форма — леза по скелету, решту місця доростить заповнення.
+            if guide.feat < raw_thick * 7.0 && follow != "outline" {
+                gn.skeleton_fill(raw_thick);
+            }
             gn.tribal_fill(trunks, tw, tl);
-            if follow == "both" {
+            // Контурний прохід — лише для широких форм: у вузьких (літери, лінії)
+            // він дає дрібні уламки.
+            if follow == "both" && guide.feat > tw * 10.0 {
                 gn.outline = true;
                 gn.tribal_fill(trunks / 2 + 1, tw * 0.7, tl * 0.6);
             }
