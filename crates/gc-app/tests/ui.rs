@@ -309,6 +309,90 @@ fn mouse_selection_then_brush() {
     assert_eq!(m.get(p.x as u32, p.y as u32), 255);
 }
 
+fn click(h: &mut Harness<'static, GlitchApp>, at: egui::Pos2) {
+    use egui::{Event, Modifiers, PointerButton};
+    h.event(Event::PointerMoved(at));
+    h.run_steps(1);
+    for pressed in [true, false] {
+        h.event(Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        h.run_steps(1);
+    }
+    h.run_steps(1);
+}
+
+#[test]
+fn pen_path_masks_new_effect() {
+    use gc_app::selection::Shape;
+    let mut h = harness();
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    let rect = h
+        .ctx
+        .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("canvas-rect")))
+        .expect("canvas");
+    let c = rect.center();
+    h.key_press(egui::Key::P);
+    h.run_steps(1);
+    assert_eq!(h.state().shell.tool, gc_app::Tool::Pen);
+    // Кути кліками, один гладкий вузол перетягуванням, Backspace прибирає зайву точку.
+    click(&mut h, c + egui::vec2(-120.0, 90.0));
+    click(&mut h, c + egui::vec2(120.0, 90.0));
+    drag(
+        &mut h,
+        c + egui::vec2(0.0, -110.0),
+        c + egui::vec2(-60.0, -110.0),
+    );
+    click(&mut h, c + egui::vec2(200.0, -150.0));
+    click(&mut h, c + egui::vec2(220.0, -100.0));
+    h.key_press(egui::Key::Backspace);
+    h.run_steps(1);
+    assert_eq!(h.state().shell.pen.as_ref().unwrap().nodes.len(), 4);
+    // Delete з чернеткою прибирає точку, а не шар.
+    let layers = h.state().shell.tab().unwrap().doc.layers.len();
+    h.key_press(egui::Key::Delete);
+    h.run_steps(1);
+    assert_eq!(h.state().shell.pen.as_ref().unwrap().nodes.len(), 3);
+    // Клік у перший вузол замикає контур у виділення.
+    click(&mut h, c + egui::vec2(-120.0, 90.0));
+    assert!(h.state().shell.pen.is_none());
+    let tab = h.state().shell.tab().unwrap();
+    assert_eq!(tab.doc.layers.len(), layers);
+    let Some(sel) = tab.selection.clone() else {
+        panic!("no pen selection")
+    };
+    let Shape::Pen { nodes, .. } = &sel.shape else {
+        panic!("not a pen shape: {:?}", sel.shape)
+    };
+    assert_eq!(nodes.len(), 3);
+    assert!(nodes[0].is_corner() && !nodes[2].is_corner());
+    snap(&mut h, "35-pen-path");
+    // Ефект лягає лише всередину контуру.
+    h.state_mut().shell.with_tab(|t| {
+        t.apply_effect("bayer-matrix");
+    });
+    let tab = h.state().shell.tab().unwrap();
+    let m = tab
+        .doc
+        .find(tab.selected.unwrap())
+        .unwrap()
+        .mask
+        .as_ref()
+        .expect("mask from pen");
+    let at = |p: egui::Pos2| {
+        let q = tab
+            .view
+            .to_image(p, rect, egui::vec2(m.width as f32, m.height as f32));
+        m.get(q.x as u32, q.y as u32)
+    };
+    assert_eq!(at(c + egui::vec2(0.0, 40.0)), 255);
+    assert_eq!(at(c + egui::vec2(-200.0, -120.0)), 0);
+}
+
 /// Тестове відео 320×240, 10 кадрів/с, 3 с, зі звуком (або `None` без FFmpeg).
 fn test_video(name: &str) -> Option<(Arc<gc_video::Tools>, std::path::PathBuf)> {
     let Some(t) = gc_video::Tools::locate() else {
@@ -2163,6 +2247,7 @@ fn clipboard_events_and_hotkeys_after_ui_click() {
         (Key::Z, Tool::Zoom),
         (Key::M, Tool::RectSelect),
         (Key::T, Tool::Text),
+        (Key::P, Tool::Pen),
         (Key::V, Tool::Move),
     ] {
         h.key_press(k);

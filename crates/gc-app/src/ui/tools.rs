@@ -95,6 +95,7 @@ pub fn canvas(ui: &mut egui::Ui, s: &mut Shell, resp: &egui::Response, pan_mode:
                 }
             }
             Tool::Text => super::text_tool::tool(ui, s, resp, r, zoom),
+            Tool::Pen => super::pen::tool(ui, s, resp, r, zoom),
             Tool::Brush | Tool::Eraser => {
                 let on_canvas = resp.is_pointer_button_down_on() && primary_down;
                 if on_canvas && let Some(p) = pointer {
@@ -259,6 +260,9 @@ fn overlays(
         ));
         ui.ctx().request_repaint_after(Duration::from_millis(80));
     }
+    if s.tool == Tool::Pen {
+        super::pen::overlay(s, &painter, r, zoom, pointer);
+    }
     // Курсор кисті.
     if matches!(s.tool, Tool::Brush | Tool::Eraser)
         && !pan_mode
@@ -276,8 +280,10 @@ fn overlays(
             );
         }
         ui.ctx().set_cursor_icon(egui::CursorIcon::None);
-    } else if matches!(s.tool, Tool::RectSelect | Tool::EllipseSelect | Tool::Lasso)
-        && !pan_mode
+    } else if matches!(
+        s.tool,
+        Tool::RectSelect | Tool::EllipseSelect | Tool::Lasso | Tool::Pen
+    ) && !pan_mode
         && pointer.is_some_and(|p| canvas.contains(p))
     {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);

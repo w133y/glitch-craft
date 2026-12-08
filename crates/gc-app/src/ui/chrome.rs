@@ -239,6 +239,7 @@ pub(super) fn tool_key(t: Tool) -> &'static str {
         Tool::Brush => "tool-brush",
         Tool::Eraser => "tool-eraser",
         Tool::Text => "tool-text",
+        Tool::Pen => "tool-pen",
     }
 }
 
@@ -428,7 +429,7 @@ fn small_slider(
     suffix: &str,
 ) {
     ui.label(label);
-    ui.spacing_mut().slider_width = 90.0;
+    ui.spacing_mut().slider_width = 56.0;
     ui.add(egui::Slider::new(v, range).suffix(suffix).max_decimals(0));
 }
 
@@ -491,22 +492,28 @@ fn text_options(ui: &mut egui::Ui, s: &mut Shell) {
 fn tool_options(ui: &mut egui::Ui, s: &mut Shell) {
     match s.tool {
         Tool::Text => text_options(ui, s),
-        Tool::RectSelect | Tool::EllipseSelect | Tool::Lasso => {
+        Tool::RectSelect | Tool::EllipseSelect | Tool::Lasso | Tool::Pen => {
+            if s.tool == Tool::Pen {
+                let mut v = s.pen_round;
+                super::widgets::info(ui, &s.tr("pen-hint"));
+                small_slider(ui, s.tr("opt-rounding"), &mut v, 0.0..=100.0, "%");
+                super::pen::set_round(s, v);
+            }
             let mut f = s.feather;
             small_slider(ui, s.tr("opt-feather"), &mut f, 0.0..=200.0, " px");
             s.feather = f;
             let has_sel = s.tab().is_some_and(|t| t.selection.is_some());
             let has_layer = s.tab().is_some_and(|t| t.selected.is_some());
             if ui
-                .add_enabled(has_sel, egui::Button::new(s.tr("sel-deselect")))
-                .on_hover_text("Ctrl+D")
+                .add_enabled(has_sel, egui::Button::new("✖"))
+                .on_hover_text(format!("{} (Ctrl+D)", s.tr("sel-deselect")))
                 .clicked()
             {
                 s.with_tab(|t| t.selection = None);
             }
             if ui
-                .add_enabled(has_sel, egui::Button::new(s.tr("sel-invert")))
-                .on_hover_text("Ctrl+Shift+I")
+                .add_enabled(has_sel, egui::Button::new("◑"))
+                .on_hover_text(format!("{} (Ctrl+Shift+I)", s.tr("sel-invert")))
                 .clicked()
             {
                 s.with_tab(|t| {
@@ -563,6 +570,7 @@ pub fn toolbar(ui: &mut egui::Ui, s: &mut Shell) {
                 (Tool::RectSelect, "☐"),
                 (Tool::EllipseSelect, "⭕"),
                 (Tool::Lasso, "➰"),
+                (Tool::Pen, "✒"),
             ],
             &[(Tool::Brush, "🖊"), (Tool::Eraser, "💨")],
         ];

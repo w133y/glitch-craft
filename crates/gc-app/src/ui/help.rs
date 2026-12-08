@@ -63,6 +63,7 @@ const RIGHT: &[Group] = &[
             (Lit("Z"), "keys-zoom"),
             (Lit("M"), "keys-select"),
             (Lit("L"), "keys-lasso"),
+            (Lit("P"), "keys-pen"),
             (Lit("B / E"), "keys-brush"),
             (Lit("[ / ]"), "keys-brush-size"),
             (Tr("keys-k-arrows"), "keys-nudge"),

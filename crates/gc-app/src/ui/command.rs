@@ -184,6 +184,7 @@ fn entries(s: &Shell) -> Vec<Entry> {
         Tool::RectSelect,
         Tool::EllipseSelect,
         Tool::Lasso,
+        Tool::Pen,
         Tool::Brush,
         Tool::Eraser,
     ] {
