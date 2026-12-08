@@ -49,7 +49,7 @@ pub enum Act {
 }
 
 impl Act {
-    fn key(self, s: &Shell) -> &'static str {
+    pub fn key(self, s: &Shell) -> &'static str {
         match self {
             Act::PlaceImage => "layer-place-image",
             Act::NewEffect => "layer-new-effect",
