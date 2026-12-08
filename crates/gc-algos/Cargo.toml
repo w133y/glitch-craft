@@ -12,5 +12,6 @@ blake3.workspace = true
 serde_json.workspace = true
 ab_glyph.workspace = true
 epaint_default_fonts.workspace = true
+fontdb.workspace = true
 
 [dev-dependencies]

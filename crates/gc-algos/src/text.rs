@@ -17,7 +17,7 @@ fn builtin_mono() -> &'static FontArc {
     F.get_or_init(|| FontArc::try_from_slice(epaint_default_fonts::HACK_REGULAR).expect("Hack"))
 }
 
-fn builtin_emoji() -> &'static FontArc {
+pub(crate) fn builtin_emoji() -> &'static FontArc {
     static F: OnceLock<FontArc> = OnceLock::new();
     F.get_or_init(|| {
         FontArc::try_from_slice(epaint_default_fonts::NOTO_EMOJI_REGULAR).expect("Noto Emoji")
@@ -41,7 +41,7 @@ fn custom_font(path: &str) -> Option<FontArc> {
         .clone()
 }
 
-fn builtin_extra() -> &'static [FontArc; 2] {
+pub(crate) fn builtin_extra() -> &'static [FontArc; 2] {
     static F: OnceLock<[FontArc; 2]> = OnceLock::new();
     F.get_or_init(|| {
         [
