@@ -633,6 +633,29 @@ fn every_translation_glyph_exists() {
             }
         }
     }
+    // Значки в рядкових літералах коду інтерфейсу (не в коментарях).
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = vec![dir.join("lib.rs"), dir.join("canvas.rs")];
+    files.extend(
+        std::fs::read_dir(dir.join("ui"))
+            .unwrap()
+            .map(|e| e.unwrap().path()),
+    );
+    for f in files {
+        let src = std::fs::read_to_string(&f).unwrap();
+        for line in src.lines() {
+            let code = line.split("//").next().unwrap_or("");
+            for (i, lit) in code.split('"').enumerate() {
+                if i % 2 == 0 {
+                    continue;
+                }
+                for c in lit.chars().filter(|c| *c as u32 > 0x2000) {
+                    let ok = h.ctx.fonts_mut(|f| f.has_glyph(&font, c));
+                    assert!(ok, "{}: no glyph {c:?} in: {line}", f.display());
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -1496,4 +1519,34 @@ fn context_bar_opacity_is_one_history_step() {
         tab.history.labels()
     );
     snap(&mut h, "29-context-bar");
+}
+
+#[test]
+fn layers_add_menu_opens_library_and_adds_lens() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    h.get_by_label("+ Add ⏷").click();
+    h.run_steps(2);
+    h.get_by_label("Effect…").click();
+    h.run_steps(2);
+    let s = &h.state().shell;
+    assert!(s.library_open);
+    assert_eq!(s.library_tab, gc_app::ui::library::LibTab::Effects);
+    // Вкладка «Лінзи»: клік по плитці — шар корекції з розподілом, шухляда закрита.
+    settle(&mut h);
+    h.get_by_label_contains("Lenses").click();
+    h.run_steps(2);
+    let n = h.state().shell.tab().unwrap().doc.layers.len();
+    h.get_by_label("Vignette").click();
+    h.run_steps(3);
+    let s = &h.state().shell;
+    assert!(!s.library_open);
+    let t = s.tab().unwrap();
+    assert_eq!(t.doc.layers.len(), n + 1);
+    assert!(t.doc.find(t.selected.unwrap()).unwrap().falloff.is_some());
+    settle(&mut h);
+    snap(&mut h, "30-lens-added");
 }

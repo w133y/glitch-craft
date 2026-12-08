@@ -737,3 +737,7 @@ lib-close = Close (Esc) — the try-on is cancelled
 lib-pin = Pin as a dock panel
 lib-hint = Click to try it on the canvas; double-click or "Apply" to add it as a layer. Esc closes.
 lib-lens-hint = Click to add an adjustment layer with falloff; tune its handles right on the canvas.
+layers-add = Add
+layers-add-tip = New layer: effect, preset, adjustment, lens, image or group
+layers-add-effect = Effect…
+layers-add-preset = Preset…
