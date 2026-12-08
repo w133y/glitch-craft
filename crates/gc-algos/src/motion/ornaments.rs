@@ -56,9 +56,10 @@ static META: EffectMeta = EffectMeta {
         dropdown(
             "symmetry",
             "Symmetry",
-            &["mirror", "none", "quad", "radial"],
+            &["mirror", "none", "quad", "radial", "kaleido"],
             "mirror",
         ),
+        slider("copies", "Copies", 2.0, 16.0, 1.0, 6.0),
         slider("amount", "Amount", 1.0, 100.0, 1.0, 40.0),
         slider("length", "Stroke Length", 5.0, 100.0, 1.0, 45.0),
         slider("thickness", "Thickness", 1.0, 100.0, 1.0, 50.0),
@@ -105,6 +106,7 @@ pub fn ornament_control_shown(control: &str, p: &ParamMap) -> bool {
         "guideFile" => g == "file",
         "threshold" | "invert" => g == "image" || g == "file",
         "symmetry" => g != "text",
+        "copies" => g != "text" && matches!(p.text("symmetry"), "radial" | "kaleido"),
         "guideX" | "guideY" => !matches!(g, "sides" | "frame" | "corners" | "image" | "file"),
         "speed" => p.text("animation") != "none",
         _ => true,
@@ -810,6 +812,8 @@ struct Gen<'a> {
     /// Вузька форма: деталям дозволено трохи виходити за край.
     slack: bool,
     sym: &'a str,
+    /// Кількість копій для радіальної симетрії й калейдоскопа.
+    nsym: usize,
     /// Зайняте місце: відстань до намальованих лез на сітці напрямної.
     occ: Vec<f32>,
     cx: f32,
@@ -824,12 +828,13 @@ impl Gen<'_> {
         match self.sym {
             "mirror" => x <= cx + m,
             "quad" => x <= cx + m && y <= cy + m,
-            "radial" => {
+            "radial" | "kaleido" => {
                 let d = ((x - cx).powi(2) + (y - cy).powi(2)).sqrt().max(1.0);
                 let e = (m / d).min(0.5);
                 let a = (y - cy).atan2(x - cx);
                 let a = if a < -e { a + TAU } else { a };
-                a < TAU / 6.0 + e
+                let span = if self.sym == "kaleido" { PI } else { TAU };
+                a < span / self.nsym as f32 + e
             }
             _ => true,
         }
@@ -1895,7 +1900,7 @@ impl Gen<'_> {
 }
 
 /// Дзеркальні/обертальні копії.
-fn symmetrize(els: Vec<El>, mode: &str, cx: f32, cy: f32) -> Vec<El> {
+fn symmetrize(els: Vec<El>, mode: &str, n: usize, cx: f32, cy: f32) -> Vec<El> {
     let tf = |e: &El, f: &dyn Fn(f32, f32) -> (f32, f32), flip: bool, da: f32| -> El {
         let ra = |r: f32| if flip { -r } else { r } + da;
         match e {
@@ -1959,20 +1964,35 @@ fn symmetrize(els: Vec<El>, mode: &str, cx: f32, cy: f32) -> Vec<El> {
                 out.push(tf(e, &|x, y| (2.0 * cx - x, 2.0 * cy - y), false, PI));
             }
         }
-        "radial" => {
-            for k in 1..6 {
-                let a = k as f32 * TAU / 6.0;
+        "radial" | "kaleido" => {
+            let kal = mode == "kaleido";
+            for k in 0..n {
+                let a = k as f32 * TAU / n as f32;
                 let (s, c) = a.sin_cos();
                 for e in &els {
-                    out.push(tf(
-                        e,
-                        &|x, y| {
-                            let (dx, dy) = (x - cx, y - cy);
-                            (cx + dx * c - dy * s, cy + dx * s + dy * c)
-                        },
-                        false,
-                        a,
-                    ));
+                    if k > 0 {
+                        out.push(tf(
+                            e,
+                            &|x, y| {
+                                let (dx, dy) = (x - cx, y - cy);
+                                (cx + dx * c - dy * s, cy + dx * s + dy * c)
+                            },
+                            false,
+                            a,
+                        ));
+                    }
+                    // Калейдоскоп: кожен сектор ще й віддзеркалений.
+                    if kal {
+                        out.push(tf(
+                            e,
+                            &|x, y| {
+                                let (dx, dy) = (x - cx, cy - y);
+                                (cx + dx * c - dy * s, cy + dx * s + dy * c)
+                            },
+                            true,
+                            a,
+                        ));
+                    }
                 }
             }
         }
@@ -2347,6 +2367,7 @@ impl Effect for Ornaments {
         } else {
             p.text("symmetry")
         };
+        let nsym = (p.num("copies").round() as usize).clamp(2, 16);
         let k = p.num("speed").round().max(1.0) as f32;
         let anim = p.text("animation");
         let pulse = if anim == "pulse" {
@@ -2367,6 +2388,7 @@ impl Effect for Ornaments {
             outline: false,
             slack: false,
             sym,
+            nsym,
             occ: vec![1e6; guide.gw * guide.gh],
             cx,
             cy,
@@ -2377,7 +2399,8 @@ impl Effect for Ornaments {
         gn.thick = gn.thick.min(guide.feat * 0.3).max(1.0);
         let per = match sym {
             "quad" => 0.3,
-            "radial" => 0.22,
+            "radial" => 1.3 / nsym as f32,
+            "kaleido" => 0.65 / nsym as f32,
             "mirror" => 0.55,
             _ => 1.0,
         };
@@ -2489,7 +2512,7 @@ impl Effect for Ornaments {
             };
             gn.stroke(st, x, y, hd);
         }
-        let els = symmetrize(std::mem::take(&mut gn.els), sym, cx, cy);
+        let els = symmetrize(std::mem::take(&mut gn.els), sym, nsym, cx, cy);
         // Растеризація.
         let (wu, hu) = (w as usize, h as usize);
         // Тонкі готичні лінії не мають розпливатись — їм злиття слабше.
