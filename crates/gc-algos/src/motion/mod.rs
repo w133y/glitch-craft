@@ -2,9 +2,11 @@
 //!
 //! Кожен рух робить цілу кількість циклів за анімацію, тож фаза 1 збігається з фазою 0 і
 //! цикл безшовний. Розміри задаються відносно кадру, тож прев'ю й експорт однакові.
+mod led;
 mod overlay;
 mod warp;
 
+pub use led::LedScreen;
 pub use overlay::{DigitalRain, FilmProjector, FloatingDust, GlitchBursts, VhsTracking};
 pub use warp::{CameraMove, HeatHaze, IridescentSheen, LiquidGlass, RainOnGlass};
 
@@ -287,7 +289,7 @@ mod tests {
     fn every_motion_effect_moves_loops_and_keeps_size() {
         let img = photo(160, 100);
         let ids = motion_ids();
-        assert_eq!(ids.len(), 10);
+        assert_eq!(ids.len(), 11);
         for id in ids {
             let a = run(id, &img, 0.0);
             let b = run(id, &img, 0.37);

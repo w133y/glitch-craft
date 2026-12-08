@@ -31,6 +31,8 @@ static RAIN_META: EffectMeta = EffectMeta {
         slider("density", "Density", 0.0, 100.0, 1.0, 60.0),
         slider("trail", "Trail Length", 5.0, 100.0, 1.0, 40.0),
         slider("image", "Image Influence", 0.0, 100.0, 1.0, 85.0),
+        slider("fill", "Picture Fill", 0.0, 100.0, 1.0, 0.0),
+        slider("contrast", "Contrast", 50.0, 300.0, 1.0, 100.0),
         slider("background", "Background Image", 0.0, 100.0, 1.0, 12.0),
         dropdown(
             "glyphs",
@@ -88,6 +90,8 @@ impl Effect for DigitalRain {
         let density = (p.num("density") / 100.0) as f32;
         let trail = (rows as f32 * (p.num("trail") / 100.0) as f32 * 0.7).max(2.0);
         let infl = (p.num("image") / 100.0) as f32;
+        let fill = (p.num("fill") / 100.0) as f32;
+        let contrast = (p.num("contrast") / 100.0) as f32;
         let bg = (p.num("background") / 100.0) as f32;
         let len = rows as f32 + trail;
         let seed = ctx.seed;
@@ -112,7 +116,7 @@ impl Effect for DigitalRain {
         render(img, |x, y| {
             let c = ((x as f32 / cw) as u32).min(cols - 1);
             let r = ((y as f32 / chh) as u32).min(rows - 1);
-            let lum = cell_l[(r * cols + c) as usize];
+            let lum = ((cell_l[(r * cols + c) as usize] - 0.5) * contrast + 0.5).clamp(0.0, 1.0);
             let mut t: f32 = 0.0;
             let mut is_head = false;
             for &(off, mult) in &drops[c as usize] {
@@ -125,7 +129,9 @@ impl Effect for DigitalRain {
             }
             let base = infl * lum.powf(1.2) * 0.55;
             let lit = t * (1.0 - infl + infl * (0.3 + 0.7 * lum));
-            let i = base.max(lit);
+            // Заповнення: символи всюди, яскравість — від фото, а дощ підсвічує колонки.
+            let filled = lum * (0.3 + 0.95 * t);
+            let i = base.max(lit) * (1.0 - fill) + filled * fill;
             let flick = rnd(c, r, seed ^ 0xF1);
             let rate = if is_head {
                 changes * 2
