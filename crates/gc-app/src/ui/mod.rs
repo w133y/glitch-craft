@@ -61,13 +61,50 @@ pub fn panel_key(p: Panel) -> &'static str {
     }
 }
 
-/// Полотно ліворуч; праворуч Інспектор, під ним Шари / Історія. Бібліотека — шухляда.
+/// Готові розкладки панелей («Вікно ⏵ Робочий простір»).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Workspace {
+    /// Полотно ліворуч; праворуч Інспектор, під ним Шари / Історія.
+    Standard,
+    /// Як стандартний, плюс таймлайн на всю ширину внизу.
+    Video,
+    /// Полотно й Інспектор.
+    Minimal,
+}
+
+impl Workspace {
+    pub const ALL: [Workspace; 3] = [Workspace::Standard, Workspace::Video, Workspace::Minimal];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Workspace::Standard => "ws-standard",
+            Workspace::Video => "ws-video",
+            Workspace::Minimal => "ws-minimal",
+        }
+    }
+
+    pub fn dock(self) -> DockState<Panel> {
+        let mut d = DockState::new(vec![Panel::Canvas]);
+        let s = d.main_surface_mut();
+        let top = match self {
+            Workspace::Video => {
+                let [top, _] = s.split_below(NodeIndex::root(), 0.74, vec![Panel::Timeline]);
+                top
+            }
+            _ => NodeIndex::root(),
+        };
+        let [canvas, right] = s.split_right(top, 0.72, vec![Panel::Inspector]);
+        if self != Workspace::Minimal {
+            s.split_below(right, 0.6, vec![Panel::Layers, Panel::History]);
+        }
+        // Смужка з єдиною вкладкою «Полотно» не потрібна.
+        s[canvas].set_tab_bar_hidden(true);
+        d
+    }
+}
+
 pub fn default_dock() -> DockState<Panel> {
-    let mut d = DockState::new(vec![Panel::Canvas]);
-    let s = d.main_surface_mut();
-    let [_, right] = s.split_right(NodeIndex::root(), 0.72, vec![Panel::Inspector]);
-    s.split_below(right, 0.6, vec![Panel::Layers, Panel::History]);
-    d
+    Workspace::Standard.dock()
 }
 
 /// Розкладка з JSON; `None`, якщо зіпсована або без полотна.
@@ -177,8 +214,9 @@ impl TabViewer for Viewer<'_> {
         }
     }
 
-    fn is_closeable(&self, tab: &Panel) -> bool {
-        *tab != Panel::Canvas
+    /// Панелі закриваються з меню «Вікно» — хрестики на вкладках лише заважали.
+    fn is_closeable(&self, _tab: &Panel) -> bool {
+        false
     }
 
     fn allowed_in_windows(&self, tab: &mut Panel) -> bool {
@@ -225,6 +263,7 @@ pub fn show(ui: &mut egui::Ui, shell: &mut Shell, dock: &mut DockState<Panel>) {
                 .id(egui::Id::unique("workspace"))
                 .style(style)
                 .show_leaf_close_all_buttons(false)
+                .hidable_tab_bars(true)
                 .show_leaf_collapse_buttons(false)
                 .show_inside(ui, &mut Viewer { shell });
         });

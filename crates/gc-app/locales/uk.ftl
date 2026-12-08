@@ -751,3 +751,7 @@ cmd-tool = Інструмент
 cmd-effect = Ефект
 cmd-preset = Пресет
 cmd-lens = Лінза
+ws-menu = Робочий простір
+ws-standard = Стандартний
+ws-video = Відео
+ws-minimal = Мінімальний

@@ -749,3 +749,7 @@ cmd-tool = Tool
 cmd-effect = Effect
 cmd-preset = Preset
 cmd-lens = Lens
+ws-menu = Workspace
+ws-standard = Standard
+ws-video = Video
+ws-minimal = Minimal

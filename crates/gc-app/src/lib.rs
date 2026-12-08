@@ -148,7 +148,8 @@ pub struct Shell {
     source_tex: Option<((u64, u64), TextureHandle)>,
     /// Відкрите вікно «Розмір зображення».
     pub resize_dialog: Option<ui::image_menu::ResizeDialog>,
-    pub reset_layout: bool,
+    /// Застосувати робочий простір (розкладку панелей) у кінці кадру.
+    pub workspace: Option<ui::Workspace>,
     accel: Option<Arc<dyn gc_algos::Accel>>,
     worker: RenderWorker,
     /// (квиток, uid вкладки, покоління, інтерактивний) недавніх запитів.
@@ -223,7 +224,7 @@ impl Shell {
             resize_dialog: None,
             compare: None,
             source_tex: None,
-            reset_layout: false,
+            workspace: None,
             thumbs: thumbs::ThumbWorker::new(repaint.clone()),
             thumb_tex: HashMap::new(),
             thumb_src: HashMap::new(),
@@ -1536,7 +1537,7 @@ impl GlitchApp {
         });
         let mut app = Self::with_gpu(gpu, Some(cc.egui_ctx.clone()));
         app.shell.recent = recent::Recent::load(recent::Recent::default_file());
-        app.layout_file = palettes::config_dir().map(|d| d.join("layout.json"));
+        app.layout_file = palettes::config_dir().map(|d| d.join("layout-v2.json"));
         if let Some(d) = app
             .layout_file
             .as_ref()
@@ -1588,8 +1589,8 @@ impl GlitchApp {
         let ctx = ui.ctx().clone();
         self.shell.update(&ctx);
         ui::show(ui, &mut self.shell, &mut self.dock);
-        if std::mem::take(&mut self.shell.reset_layout) {
-            self.dock = ui::default_dock();
+        if let Some(w) = self.shell.workspace.take() {
+            self.dock = w.dock();
         }
         if let Some(p) = self.shell.focus_panel.take() {
             ui::ensure_panel(&mut self.dock, p);

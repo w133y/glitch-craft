@@ -42,7 +42,7 @@ enum Cmd {
     Palettes,
     Library(LibTab),
     Panel(super::Panel),
-    ResetLayout,
+    Workspace(super::Workspace),
     Tool(Tool),
     Effect(&'static str),
     Preset(usize),
@@ -192,12 +192,10 @@ fn entries(s: &Shell) -> Vec<Entry> {
         let label = format!("{window}: {}", s.tr(super::panel_key(p)));
         add(label, "", Cmd::Panel(p), true);
     }
-    add(
-        format!("{window}: {}", s.tr("window-reset")),
-        "",
-        Cmd::ResetLayout,
-        true,
-    );
+    for w in super::Workspace::ALL {
+        let label = format!("{}: {}", s.tr("ws-menu"), s.tr(w.key()));
+        add(label, "", Cmd::Workspace(w), true);
+    }
     let fx = s.tr("cmd-effect");
     for e in gc_algos::all() {
         let m = e.meta();
@@ -261,7 +259,7 @@ fn run(s: &mut Shell, cmd: Cmd, label: String) {
         Cmd::Palettes => s.palette_editor.open = true,
         Cmd::Library(t) => s.open_library(t),
         Cmd::Panel(p) => s.toggle_panel = Some(p),
-        Cmd::ResetLayout => s.reset_layout = true,
+        Cmd::Workspace(w) => s.workspace = Some(w),
         Cmd::Tool(t) => s.tool = t,
         Cmd::Effect(id) => s.set_try_on(&fx_key(id), label, Addition::Effect(id.into())),
         Cmd::Preset(i) => {
