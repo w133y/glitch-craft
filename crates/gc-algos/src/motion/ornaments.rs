@@ -61,10 +61,12 @@ static META: EffectMeta = EffectMeta {
         ),
         slider("amount", "Amount", 1.0, 100.0, 1.0, 40.0),
         slider("length", "Stroke Length", 5.0, 100.0, 1.0, 45.0),
-        slider("thickness", "Thickness", 1.0, 100.0, 1.0, 35.0),
+        slider("thickness", "Thickness", 1.0, 100.0, 1.0, 50.0),
         slider("curl", "Curl", 0.0, 100.0, 1.0, 50.0),
         slider("spikes", "Spikes", 0.0, 100.0, 1.0, 50.0),
         slider("variant", "Variant", 0.0, 99.0, 1.0, 0.0),
+        slider("melt", "Melt", 0.0, 100.0, 1.0, 60.0),
+        slider("liquid", "Liquid", 0.0, 100.0, 1.0, 30.0),
         dropdown(
             "finish",
             "Finish",
@@ -102,6 +104,7 @@ pub fn ornament_control_shown(control: &str, p: &ParamMap) -> bool {
         "guideText" => g == "text",
         "guideFile" => g == "file",
         "threshold" | "invert" => g == "image" || g == "file",
+        "symmetry" => g != "text",
         "guideX" | "guideY" => !matches!(g, "sides" | "frame" | "corners" | "image" | "file"),
         "speed" => p.text("animation") != "none",
         _ => true,
@@ -136,6 +139,10 @@ struct Guide {
     g: f32,
     m: Vec<f32>,
     s: Vec<f32>,
+    /// Середня ширина форми в пікселях кадру (2·площа/периметр).
+    feat: f32,
+    /// Відстань до краю всередині форми (у клітинках сітки).
+    dt: Vec<f32>,
 }
 
 impl Guide {
@@ -318,7 +325,15 @@ fn build_guide(p: &ParamMap, src: &Src, w: f32, h: f32) -> (Guide, (f32, f32)) {
     let thr = (p.num("threshold") / 100.0) as f32;
     let inv = p.flag("invert");
     let m: Vec<f32> = match kind {
-        "text" => text_mask(p.text("guideText"), gw, gh, cx * g, cy * g, size),
+        "text" => {
+            // Моноширинний шрифт тонкий — робимо літери жирнішими.
+            let t = text_mask(p.text("guideText"), gw, gh, cx * g, cy * g, size);
+            let r = ((gw.max(gh) as f32 * 0.006).round() as u32).max(1);
+            crate::util::box_blur(&t, gw as u32, gh as u32, r)
+                .into_iter()
+                .map(|v| smoothstep(0.12, 0.3, v))
+                .collect()
+        }
         "image" => (0..gw * gh)
             .map(|i| {
                 let (x, y) = ((i % gw) as f32 + 0.5, (i / gw) as f32 + 0.5);
@@ -363,7 +378,66 @@ fn build_guide(p: &ParamMap, src: &Src, w: f32, h: f32) -> (Guide, (f32, f32)) {
         gh as u32,
         r,
     );
-    (Guide { gw, gh, g, m, s }, (cx, cy))
+    let (mut area, mut perim) = (0.0f32, 0.0f32);
+    for y in 1..gh.saturating_sub(1) {
+        for x in 1..gw - 1 {
+            let i = y * gw + x;
+            area += m[i];
+            let (dx, dy) = ((m[i + 1] - m[i - 1]) * 0.5, (m[i + gw] - m[i - gw]) * 0.5);
+            perim += (dx * dx + dy * dy).sqrt();
+        }
+    }
+    // Відстань до краю (фаска 3-4), у клітинках.
+    let mut dt: Vec<f32> = m.iter().map(|&v| if v > 0.5 { 1e6 } else { 0.0 }).collect();
+    for pass in 0..2 {
+        let ys: Vec<usize> = if pass == 0 {
+            (0..gh).collect()
+        } else {
+            (0..gh).rev().collect()
+        };
+        for &y in &ys {
+            let xs: Vec<usize> = if pass == 0 {
+                (0..gw).collect()
+            } else {
+                (0..gw).rev().collect()
+            };
+            for &x in &xs {
+                let i = y * gw + x;
+                if dt[i] == 0.0 {
+                    continue;
+                }
+                let mut v = dt[i];
+                let (sx, sy): (i64, i64) = if pass == 0 { (-1, -1) } else { (1, 1) };
+                for (ox, oy, c) in [(sx, 0, 1.0), (0, sy, 1.0), (sx, sy, 1.4), (-sx, sy, 1.4)] {
+                    let (nx, ny) = (x as i64 + ox, y as i64 + oy);
+                    let nv = if nx < 0 || ny < 0 || nx >= gw as i64 || ny >= gh as i64 {
+                        0.0
+                    } else {
+                        dt[ny as usize * gw + nx as usize]
+                    };
+                    v = v.min(nv + c);
+                }
+                dt[i] = v;
+            }
+        }
+    }
+    let feat = if perim > 1e-3 {
+        2.0 * area / perim / g
+    } else {
+        f32::MAX
+    };
+    (
+        Guide {
+            gw,
+            gh,
+            g,
+            m,
+            s,
+            feat,
+            dt,
+        },
+        (cx, cy),
+    )
 }
 
 // ---------- Генерація ----------
@@ -398,6 +472,13 @@ enum El {
         y: f32,
         r: f32,
     },
+    /// Світловий спалах-зірочка (не метал).
+    Flare {
+        x: f32,
+        y: f32,
+        r: f32,
+        tw: f32,
+    },
 }
 
 struct Gen<'a> {
@@ -410,28 +491,68 @@ struct Gen<'a> {
     curl: f32,
     spikes: f32,
     outline: bool,
+    sym: &'a str,
+    /// Зайняте місце: відстань до намальованих лез на сітці напрямної.
+    occ: Vec<f32>,
+    cx: f32,
+    cy: f32,
     els: Vec<El>,
 }
 
 impl Gen<'_> {
-    /// Шлях: точки й напрям. `steer` — триматися форми (усередині або вздовж контуру).
-    fn walk(
+    /// Сектор, у якому ростуть штрихи (решту дає симетрія); `m` — запас за віссю.
+    fn in_sector(&self, x: f32, y: f32, m: f32) -> bool {
+        let (cx, cy) = (self.cx, self.cy);
+        match self.sym {
+            "mirror" => x <= cx + m,
+            "quad" => x <= cx + m && y <= cy + m,
+            "radial" => {
+                let d = ((x - cx).powi(2) + (y - cy).powi(2)).sqrt().max(1.0);
+                let e = (m / d).min(0.5);
+                let a = (y - cy).atan2(x - cx);
+                let a = if a < -e { a + TAU } else { a };
+                a < TAU / 6.0 + e
+            }
+            _ => true,
+        }
+    }
+
+    /// Плавна крива (клотоїда): кривизна сталої або змінної ознаки + гачок на кінчику.
+    /// `bend` — у який бік гнеться (±1), `hook` — наскільки загинається кінчик.
+    /// `steer` — триматися форми (усередині або вздовж контуру).
+    #[allow(clippy::too_many_arguments)]
+    fn curve(
         &mut self,
         x: f32,
         y: f32,
         heading: f32,
         len: f32,
         steer: bool,
+        bend: f32,
+        hook: f32,
     ) -> Vec<(f32, f32, f32)> {
-        let step = (self.thick * 0.5).max(1.5).min((len / 4.0).max(0.5));
-        let n = (len / step).ceil() as usize;
-        let kmax = (0.4 + 5.5 * self.curl) / len.max(1.0);
-        let (mut x, mut y, mut hd, mut k) = (x, y, heading, self.rng.r(-kmax, kmax));
+        let step = (self.thick * 0.3).max(1.0).min((len / 6.0).max(0.5));
+        let n = (len / step).ceil().max(2.0) as usize;
+        let l = len.max(1.0);
+        let k0 = bend * self.rng.r(0.6, 2.0) * (0.35 + 1.65 * self.curl) / l;
+        // Частина кривих — S-подібні: кривизна міняє знак посередині.
+        let flip = if self.rng.f() < 0.35 {
+            self.rng.r(1.2, 2.2)
+        } else {
+            0.0
+        };
+        let hk = bend * hook * (0.5 + 3.0 * self.curl) * 5.0 / l;
+        let wob = self.rng.r(0.0, TAU);
+        let wamp = 0.6 * self.curl / l;
+        let (mut x, mut y, mut hd) = (x, y, heading);
         let mut side = 0.0;
         let mut out = Vec::with_capacity(n + 1);
         out.push((x, y, hd));
         for i in 0..n {
-            k = (k + self.rng.r(-1.0, 1.0) * kmax * 0.35).clamp(-kmax, kmax);
+            let t = i as f32 / n as f32;
+            let k = k0 * (1.0 - flip * t)
+                + hk * smoothstep(0.55, 1.0, t).powi(2)
+                + wamp * (t * 7.0 + wob).sin();
             hd += k * step;
             if steer && let Some((gx, gy)) = self.guide.grad(x, y) {
                 let s = self.guide.s(x, y);
@@ -445,18 +566,17 @@ impl Gen<'_> {
                     }
                     let (tx, ty) = (-gy * side, gx * side);
                     let e = (0.5 - s) * 3.0;
-                    Some((tx + gx * e, ty + gy * e))
+                    Some(((tx + gx * e, ty + gy * e), 0.3))
                 } else if s < 0.65 {
                     let e = (0.65 - s) * 5.0;
-                    Some((hd.cos() + gx * e, hd.sin() + gy * e))
+                    let gain = (step / l * 25.0).min(0.3);
+                    Some(((hd.cos() + gx * e, hd.sin() + gy * e), gain))
                 } else {
                     None
                 };
-                if let Some((tx, ty)) = target {
-                    let ta = ty.atan2(tx);
-                    let mut d = ta - hd;
-                    d = (d + PI).rem_euclid(TAU) - PI;
-                    hd += d * 0.3;
+                if let Some(((tx, ty), gain)) = target {
+                    let d = (ty.atan2(tx) - hd + PI).rem_euclid(TAU) - PI;
+                    hd += d * gain;
                 }
             }
             x += hd.cos() * step;
@@ -469,11 +589,15 @@ impl Gen<'_> {
             if steer && !self.outline && i > 3 && self.guide.m(x, y) < 0.1 {
                 break;
             }
+            // За віссю симетрії малює дзеркальна копія: там штрихи сходяться.
+            if steer && i > 2 && !self.in_sector(x, y, self.thick * 0.4) {
+                break;
+            }
         }
         out
     }
 
-    /// Звужений штрих: профіль товщини `prof(t)` (0…1).
+    /// Звужений штрих: профіль товщини `prof(t, напрям)`.
     fn taper(path: &[(f32, f32, f32)], w: f32, prof: impl Fn(f32, f32) -> f32) -> Vec<Pt> {
         let n = (path.len().max(2) - 1) as f32;
         path.iter()
@@ -486,65 +610,493 @@ impl Gen<'_> {
             .collect()
     }
 
-    /// Шип/гілка від точки шляху, напрям — `hd`.
-    fn spike(&mut self, x: f32, y: f32, hd: f32, len: f32, w: f32) {
-        let curl = self.curl;
-        self.curl = (curl * 1.6).min(1.0);
-        let path = self.walk(x, y, hd, len, false);
-        self.curl = curl;
-        self.els.push(El::Stroke(Self::taper(&path, w, |t, _| {
-            (1.0 - t).powf(1.1)
-        })));
+    /// Лезо: кругла основа, найширше на п'ятій частині, голка на кінці.
+    fn blade(t: f32) -> f32 {
+        if t < 0.2 {
+            0.62 + 0.38 * (t / 0.2 * PI * 0.5).sin()
+        } else {
+            ((1.0 - t) / 0.8).powf(1.3)
+        }
     }
 
-    fn outward(&self, x: f32, y: f32, hd: f32, side: f32) -> f32 {
-        match (self.outline, self.guide.grad(x, y)) {
-            (true, Some((gx, gy))) => (-gy).atan2(-gx),
-            _ => hd + side * 0.75,
+    /// Серп: гострий з обох кінців.
+    fn crescent(t: f32) -> f32 {
+        (PI * t).sin().powf(0.7) * (1.0 - 0.4 * t) * 1.2
+    }
+
+    /// Напрям кривої в точці `i`: +1 — повертає за годинниковою, −1 — проти.
+    fn turn_at(path: &[(f32, f32, f32)], i: usize, fallback: f32) -> f32 {
+        let (a, b) = (
+            path[i.saturating_sub(1)].2,
+            path[(i + 1).min(path.len() - 1)].2,
+        );
+        let d = (b - a + PI).rem_euclid(TAU) - PI;
+        if d.abs() > 1e-4 { d.signum() } else { fallback }
+    }
+
+    /// Трайбл: лезо, від опуклого боку якого по дотичній відходять менші леза.
+    #[allow(clippy::too_many_arguments)]
+    fn tribal(
+        &mut self,
+        x: f32,
+        y: f32,
+        hd: f32,
+        len: f32,
+        w: f32,
+        depth: u32,
+        bend: f32,
+        steer: bool,
+    ) {
+        let hook = self.rng.r(0.4, 1.0) * if depth == 0 { 1.0 } else { 1.4 };
+        let path = self.curve(x, y, hd, len, steer, bend, hook);
+        let cres = depth == 0 && self.rng.f() < 0.3;
+        let prof = move |t: f32| {
+            if cres {
+                Self::crescent(t)
+            } else {
+                Self::blade(t)
+            }
+        };
+        self.els
+            .push(El::Stroke(Self::taper(&path, w, |t, _| prof(t))));
+        let n = path.len();
+        if depth >= 2 || n < 8 {
+            return;
+        }
+        let per = if depth == 0 { 4.5 } else { 2.5 };
+        let kids = (self.spikes * per + self.rng.f()).floor() as usize;
+        for j in 0..kids {
+            let t = 0.12 + (j as f32 + self.rng.r(0.15, 0.85)) / kids as f32 * 0.6;
+            let i = ((t * (n - 1) as f32) as usize).clamp(1, n - 2);
+            let (bx, by, bh) = path[i];
+            let ks = Self::turn_at(&path, i, bend);
+            // Здебільшого — з опуклого боку, як у справжніх трайблів.
+            let side = if self.rng.f() < 0.8 { -ks } else { ks };
+            let dir = bh + side * self.rng.r(0.35, 0.8);
+            let cw = w * prof(t) * self.rng.r(0.6, 0.8);
+            let cl = len * self.rng.r(0.3, 0.5) * (1.0 - 0.45 * t);
+            if cw < 0.6 || cl < 3.0 {
+                continue;
+            }
+            // Гілка загинається назад, до напряму батька — «гачок уперед».
+            self.tribal(bx, by, dir, cl, cw, depth + 1, -side, false);
+        }
+    }
+
+    // ---------- Трайбл, що заповнює форму ----------
+
+    /// Вільне місце (до найближчого вже намальованого леза), пікселі кадру.
+    fn occ_at(&self, x: f32, y: f32) -> f32 {
+        let g = self.guide.g;
+        let (gx, gy) = (x * g, y * g);
+        if gx < 0.0 || gy < 0.0 || gx >= self.guide.gw as f32 || gy >= self.guide.gh as f32 {
+            return 0.0;
+        }
+        Guide::at(&self.occ, self.guide.gw, self.guide.gh, gx, gy) / g
+    }
+
+    /// Де можна рости: усередині форми або в смузі вздовж її краю.
+    fn region(&self, x: f32, y: f32) -> f32 {
+        if self.outline {
+            (1.0 - (self.guide.s(x, y) - 0.5).abs() * 3.5).clamp(0.0, 1.0)
+        } else {
+            self.guide.m(x, y)
+        }
+    }
+
+    /// Позначити лезо зайнятим (поле відстаней на сітці напрямної).
+    fn stamp(&mut self, pts: &[Pt]) {
+        let (gw, gh, g) = (self.guide.gw, self.guide.gh, self.guide.g);
+        let reach = self.thick * 6.0;
+        for ab in pts.windows(2) {
+            let (a, b) = (ab[0], ab[1]);
+            let m = a.r.max(b.r) + reach;
+            let x0 = ((a.x.min(b.x) - m) * g).floor().max(0.0) as usize;
+            let y0 = ((a.y.min(b.y) - m) * g).floor().max(0.0) as usize;
+            let x1 = (((a.x.max(b.x) + m) * g).ceil().max(0.0) as usize).min(gw);
+            let y1 = (((a.y.max(b.y) + m) * g).ceil().max(0.0) as usize).min(gh);
+            let (dx, dy) = (b.x - a.x, b.y - a.y);
+            let l2 = (dx * dx + dy * dy).max(1e-6);
+            for yy in y0..y1 {
+                for xx in x0..x1 {
+                    let (px, py) = ((xx as f32 + 0.5) / g, (yy as f32 + 0.5) / g);
+                    let (qx, qy) = (px - a.x, py - a.y);
+                    let t = ((qx * dx + qy * dy) / l2).clamp(0.0, 1.0);
+                    let r = a.r + (b.r - a.r) * t;
+                    let d = ((qx - dx * t).powi(2) + (qy - dy * t).powi(2)).sqrt() - r;
+                    let o = &mut self.occ[yy * gw + xx];
+                    *o = o.min(d * g);
+                }
+            }
+        }
+    }
+
+    /// Наскільки точка вільна для леза товщини `w` (0 — зайнято, 1 — простір).
+    fn free(&self, x: f32, y: f32, w: f32) -> f32 {
+        ((self.occ_at(x, y) - w * 1.3) / (w * 2.0)).clamp(0.0, 1.0)
+    }
+
+    /// Ріст леза: на кожному кроці обираємо поворот туди, де є форма й вільне місце;
+    /// уперлися — кінчик. `bend` — у який бік лезо любить закручуватись,
+    /// `grace` — скільки пройти, не зважаючи на зайнятість (вихід із батька).
+    #[allow(clippy::too_many_arguments)]
+    fn grow(
+        &mut self,
+        x: f32,
+        y: f32,
+        hd: f32,
+        w: f32,
+        max_len: f32,
+        bend: f32,
+        grace: f32,
+    ) -> Vec<(f32, f32, f32)> {
+        let step = (w * 0.4).clamp(1.0, 6.0);
+        let dmax = (step / (w * 2.0).max(3.0)).min(0.45);
+        let mut rot = 0.0f32;
+        let max_rot = 2.2 + self.curl * 1.2;
+        let (l1, l2) = (w * 1.1 + step, w * 3.0 + step);
+        let (mut x, mut y, mut hd) = (x, y, hd);
+        let mut turn = bend * dmax * 0.3;
+        let mut walked = 0.0;
+        let wob = self.rng.r(0.0, TAU);
+        let mut out = vec![(x, y, hd)];
+        while walked < max_len {
+            let mut best = (f32::MIN, 0.0, 0.0);
+            for c in -4..=4 {
+                let u = c as f32 / 4.0;
+                let a = hd + dmax * u;
+                let a2 = a + dmax * u * (l1 / step) * 0.5;
+                let (p1x, p1y) = (x + a.cos() * l1, y + a.sin() * l1);
+                let (p2x, p2y) = (x + a2.cos() * l2, y + a2.sin() * l2);
+                let v1 = self.region(p1x, p1y).min(self.free(p1x, p1y, w));
+                let v2 = self.region(p2x, p2y).min(self.free(p2x, p2y, w));
+                let wobble = (walked / (w * 6.0) + wob).sin() * 0.15;
+                let sc = v1 * 2.0 + v2 + (self.curl * 0.3 * bend + wobble) * u
+                    - 0.1 * (u - turn / dmax).abs();
+                if sc > best.0 {
+                    best = (sc, a - hd, v1);
+                }
+            }
+            if walked > grace && best.2 < 0.3 {
+                break;
+            }
+            turn = turn * 0.55 + best.1 * 0.45;
+            hd += turn;
+            rot += turn;
+            // Без спіралей: лезо закручується щонайбільше на півоберта з гаком.
+            if rot.abs() > max_rot {
+                break;
+            }
+            x += hd.cos() * step;
+            y += hd.sin() * step;
+            walked += step;
+            out.push((x, y, hd));
+            if walked > grace && !self.in_sector(x, y, w * 0.3) {
+                break;
+            }
+        }
+        out
+    }
+
+    /// Лезо з гілками, що теж ростуть у вільне місце.
+    #[allow(clippy::too_many_arguments)]
+    fn tribal_grow(
+        &mut self,
+        x: f32,
+        y: f32,
+        hd: f32,
+        w: f32,
+        max_len: f32,
+        depth: u32,
+        bend: f32,
+        grace: f32,
+    ) {
+        let path = self.grow(x, y, hd, w, max_len, bend, grace);
+        if path.len() < 3 {
+            return;
+        }
+        let mut acc = vec![0.0f32];
+        for p in path.windows(2) {
+            let d = ((p[1].0 - p[0].0).powi(2) + (p[1].1 - p[0].1).powi(2)).sqrt();
+            acc.push(acc[acc.len() - 1] + d);
+        }
+        let total = acc[acc.len() - 1].max(1e-3);
+        if total < w * 1.5 {
+            return;
+        }
+        let prof = move |t: f32| {
+            if depth == 0 {
+                (PI * (0.14 + 0.86 * t)).sin().powf(0.6)
+            } else {
+                Self::blade(t)
+            }
+        };
+        let pts: Vec<Pt> = path
+            .iter()
+            .zip(&acc)
+            .map(|(&(px, py, _), &s)| Pt {
+                x: px,
+                y: py,
+                r: w * prof(s / total),
+            })
+            .collect();
+        // Короткий самотній стовбур — «пігулка»: не малюємо, лише позначаємо
+        // точку посіву, щоб не сіяти туди знову.
+        if depth == 0 && total < w * 6.0 {
+            self.stamp(&[Pt { x, y, r: w * 1.2 }, Pt { x, y, r: w * 1.2 }]);
+            return;
+        }
+        self.stamp(&pts);
+        self.els.push(El::Stroke(pts));
+        // Голки назовні: короткі загнуті леза з опуклого боку, нахилені по ходу.
+        if depth <= 1 && self.spikes > 0.0 {
+            let gap = w * (9.0 - 6.0 * self.spikes);
+            let mut s = gap * self.rng.r(0.5, 1.0) + grace;
+            while s < total * 0.8 {
+                let i = acc.partition_point(|&a| a < s).clamp(1, path.len() - 2);
+                let (bx, by, bh) = path[i];
+                let r = w * prof(s / total);
+                if r < 1.5 {
+                    break;
+                }
+                let ks = Self::turn_at(&path, i, bend);
+                let side = match self.guide.grad(bx, by) {
+                    Some((gx, gy)) if self.rng.f() < 0.7 => {
+                        if -bh.sin() * -gx + bh.cos() * -gy >= 0.0 {
+                            1.0
+                        } else {
+                            -1.0
+                        }
+                    }
+                    _ => -ks,
+                };
+                let a = bh + side * self.rng.r(0.55, 1.05);
+                let (ox, oy) = (
+                    bx + (bh + side * PI * 0.5).cos() * r * 0.5,
+                    by + (bh + side * PI * 0.5).sin() * r * 0.5,
+                );
+                let len = r * self.rng.r(2.5, 4.5);
+                // Вільно там, куди дивиться голка?
+                let (tx, ty) = (ox + a.cos() * len, oy + a.sin() * len);
+                if self.occ_at(tx, ty) > r * 0.8 {
+                    let tip = self.curve(ox, oy, a, len, false, -side, 1.2);
+                    let sp = Self::taper(&tip, r * 0.75, |t, _| (1.0 - t).powf(1.4));
+                    self.stamp(&sp);
+                    self.els.push(El::Stroke(sp));
+                }
+                s += gap * self.rng.r(0.7, 1.4);
+            }
+        }
+        if depth >= 2 {
+            return;
+        }
+        let spacing = w * (8.0 - 4.0 * self.spikes);
+        let mut s = grace + spacing * self.rng.r(0.4, 0.9);
+        while s < total * 0.88 {
+            let i = acc.partition_point(|&a| a < s).min(path.len() - 1);
+            let (bx, by, bh) = path[i];
+            let t = s / total;
+            let r = w * prof(t);
+            if r < 1.0 {
+                break;
+            }
+            // Бік, де більше місця.
+            let probe = |gn: &Self, side: f32| {
+                let a = bh + side * PI * 0.5;
+                let d = r + w * 2.0;
+                gn.region(bx + a.cos() * d, by + a.sin() * d).min(gn.free(
+                    bx + a.cos() * d,
+                    by + a.sin() * d,
+                    r * 0.6,
+                ))
+            };
+            let (pl, pr) = (probe(self, -1.0), probe(self, 1.0));
+            let side = if (pl - pr).abs() < 0.1 {
+                self.rng.sign()
+            } else if pr > pl {
+                1.0
+            } else {
+                -1.0
+            };
+            if pl.max(pr) > 0.15 || depth >= 2 {
+                let dir = bh + side * self.rng.r(0.35, 0.8);
+                let cw = r * self.rng.r(0.6, 0.85);
+                let cl = total * self.rng.r(0.35, 0.7);
+                let cb = if self.rng.f() < 0.6 { -side } else { side };
+                self.tribal_grow(bx, by, dir, cw, cl, depth + 1, cb, r + cw);
+            }
+            s += spacing * self.rng.r(0.8, 1.25);
+        }
+    }
+
+    /// Заповнити форму стовбурами: кожен проростає з найвільнішої точки.
+    fn tribal_fill(&mut self, trunks: usize, w: f32, max_len: f32) {
+        let (gw, gh, g) = (self.guide.gw, self.guide.gh, self.guide.g);
+        for _ in 0..trunks {
+            let mut best = (0.0f32, 0.0, 0.0);
+            for yy in (0..gh).step_by(2) {
+                for xx in (0..gw).step_by(2) {
+                    let (x, y) = ((xx as f32 + 0.5) / g, (yy as f32 + 0.5) / g);
+                    if !self.in_sector(x, y, 0.0) {
+                        continue;
+                    }
+                    let reg = self.region(x, y);
+                    if reg < 0.5 {
+                        continue;
+                    }
+                    let room = self.occ[yy * gw + xx] / g;
+                    let deep = self.guide.dt[yy * gw + xx] / g;
+                    let v = room.min(deep.max(w)) * (0.8 + 0.4 * self.rng.f());
+                    if v > best.0 {
+                        best = (v, x, y);
+                    }
+                }
+            }
+            if best.0 < w * 0.9 {
+                break;
+            }
+            let (_, fx, fy) = best;
+            // Наступні стовбури проростають із уже намальованого — виходить одне ціле.
+            let mut root: Option<(f32, f32, f32)> = None;
+            for e in &self.els {
+                if let El::Stroke(pts) = e {
+                    for q in pts.iter().step_by(2) {
+                        if q.r < w * 0.45 {
+                            continue;
+                        }
+                        let d = ((q.x - fx).powi(2) + (q.y - fy).powi(2)).sqrt() - q.r;
+                        if root.is_none_or(|r| d < r.2) {
+                            root = Some((q.x, q.y, d));
+                        }
+                    }
+                }
+            }
+            // Приєднуємось, лише якщо шлях до вільного місця лежить у формі
+            // (інакше — окремий стовбур: сусідня літера, інша частина ескізу).
+            let inside_path = |rx: f32, ry: f32| {
+                (1..8).all(|k| {
+                    let t = k as f32 / 8.0;
+                    self.region(rx + (fx - rx) * t, ry + (fy - ry) * t) > 0.4
+                })
+            };
+            if let Some((rx, ry, d)) = root
+                && d < max_len * 0.8
+                && inside_path(rx, ry)
+            {
+                let hd = (fy - ry).atan2(fx - rx) + self.rng.r(-0.4, 0.4);
+                let r0 = (d - (((fx - rx).powi(2) + (fy - ry).powi(2)).sqrt())).abs();
+                let tw = w * self.rng.r(0.7, 0.95);
+                let bend = self.rng.sign();
+                self.tribal_grow(rx, ry, hd, tw, max_len * 0.8, 1, bend, r0 + tw);
+                continue;
+            }
+            let (x, y) = (fx, fy);
+            // Напрям — у бік найбільшого простору.
+            let mut hd = self.rng.r(0.0, TAU);
+            let mut bv = -1.0;
+            for k in 0..16 {
+                let a = k as f32 / 16.0 * TAU;
+                let mut v = 0.0;
+                for d in [w * 3.0, w * 6.0, w * 10.0] {
+                    let (px, py) = (x + a.cos() * d, y + a.sin() * d);
+                    if self.in_sector(px, py, 0.0) {
+                        v += self.region(px, py).min(self.free(px, py, w));
+                    }
+                }
+                v += self.rng.f() * 0.3;
+                if v > bv {
+                    bv = v;
+                    hd = a;
+                }
+            }
+            let bend = self.rng.sign();
+            let tw = w * self.rng.r(0.85, 1.15);
+            self.tribal_grow(x, y, hd, tw, max_len, 0, bend, 0.0);
+        }
+    }
+
+    /// Трайбл уздовж контуру: довгий серп-хребет і «язики полум'я» назовні,
+    /// усі нахилені по ходу хребта й загнуті гачком.
+    fn tribal_spine(&mut self, x: f32, y: f32, hd: f32, len: f32, w: f32, bend: f32) {
+        let path = self.curve(x, y, hd, len * 2.0, true, bend, 0.2);
+        let n = path.len();
+        let spine = |t: f32| Self::crescent(t) * 0.85;
+        self.els
+            .push(El::Stroke(Self::taper(&path, w, |t, _| spine(t))));
+        if n < 8 {
+            return;
+        }
+        let total: f32 = path
+            .windows(2)
+            .map(|p| ((p[1].0 - p[0].0).powi(2) + (p[1].1 - p[0].1).powi(2)).sqrt())
+            .sum();
+        let step = (total / (n - 1) as f32).max(0.5);
+        let every = (len * (0.34 - 0.22 * self.spikes) / step).max(3.0);
+        let mut i = every * self.rng.r(0.3, 0.8);
+        while (i as usize) < n - 2 {
+            let k = i as usize;
+            let (px, py, ph) = path[k];
+            let t = k as f32 / (n - 1) as f32;
+            // Назовні — проти градієнта напрямної (він дивиться всередину).
+            let mut side = match self.guide.grad(px, py) {
+                Some((gx, gy)) => {
+                    if -ph.sin() * -gx + ph.cos() * -gy >= 0.0 {
+                        1.0
+                    } else {
+                        -1.0
+                    }
+                }
+                None => self.rng.sign(),
+            };
+            let mut scale = 1.0;
+            if self.rng.f() < 0.2 {
+                side = -side;
+                scale = 0.5;
+            }
+            let dir = ph + side * self.rng.r(0.45, 0.9);
+            let fl = len
+                * self.rng.r(0.35, 0.75)
+                * (0.4 + 0.6 * (PI * t).sin())
+                * scale
+                * (0.5 + self.spikes);
+            let fw = w * spine(t) * self.rng.r(0.75, 0.95) * scale.sqrt();
+            if fw > 0.6 && fl > 3.0 {
+                self.tribal(px, py, dir, fl, fw, 1, -side, false);
+            }
+            i += every * self.rng.r(0.7, 1.3);
         }
     }
 
     fn stroke(&mut self, style: &str, x: f32, y: f32, hd: f32) {
-        let len = self.len * self.rng.r(0.6, 1.3);
-        let w = self.thick * self.rng.r(0.7, 1.25);
+        let len = self.len * self.rng.r(0.7, 1.2);
+        // Готичні лінії тонші за трайбл.
+        let w = self.thick * 0.6 * self.rng.r(0.8, 1.2);
+        let bend = self.rng.sign();
         match style {
-            "tribal" => {
-                let path = self.walk(x, y, hd, len, true);
-                let pts = Self::taper(&path, w, |t, _| {
-                    (PI * t).sin().powf(0.55) * (1.0 - t).powf(0.35) + 0.04
-                });
-                let n = pts.len();
-                self.els.push(El::Stroke(pts));
-                let branches = (self.spikes * 4.0).round() as usize;
-                for _ in 0..branches {
-                    if n < 6 {
-                        break;
-                    }
-                    let i = (self.rng.r(0.2, 0.75) * n as f32) as usize;
-                    let (bx, by, bh) = path[i.min(path.len() - 1)];
-                    let side = self.rng.sign();
-                    let dir = self.outward(bx, by, bh, side);
-                    let t = i as f32 / n as f32;
-                    let bw = w * (PI * t).sin().powf(0.55) * 0.8;
-                    let sl = len * self.rng.r(0.25, 0.5);
-                    self.spike(bx, by, dir, sl, bw);
-                }
-            }
+            "tribal" if self.outline => self.tribal_spine(x, y, hd, len, w, bend),
+            "tribal" => self.tribal(x, y, hd, len, w, 0, bend, true),
             "thorns" => {
-                let path = self.walk(x, y, hd, len, true);
-                let pts = Self::taper(&path, w * 0.32, |t, _| 0.35 + 0.65 * (1.0 - t));
-                self.els.push(El::Stroke(pts));
-                let every = ((w * 2.5) / (self.thick * 0.5).max(1.5)).max(2.0) as usize;
+                let path = self.curve(x, y, hd, len, true, bend, 0.3);
+                let sw = w * 0.42;
+                let stem = |t: f32| (1.0 - t).powf(0.6) * 0.8 + 0.2;
+                self.els
+                    .push(El::Stroke(Self::taper(&path, sw, |t, _| stem(t))));
+                let step = (self.thick * 0.3).max(1.0);
+                let every = ((sw * 5.0) / step).max(2.0) as usize;
                 let mut side = 1.0;
-                for i in (every..path.len().saturating_sub(2)).step_by(every) {
+                let n = path.len();
+                for i in (every..n.saturating_sub(2)).step_by(every) {
                     if self.rng.f() > 0.35 + 0.65 * self.spikes {
                         continue;
                     }
                     let (tx, ty, th) = path[i];
-                    let t = i as f32 / path.len() as f32;
-                    let a = th + side * self.rng.r(0.7, 1.2) + PI * 0.15 * -side;
-                    let tl = w * self.rng.r(1.6, 3.0) * (1.0 - t * 0.6);
-                    let base = w * 0.42 * (1.0 - t * 0.6);
+                    let t = i as f32 / n as f32;
+                    let base = sw * stem(t) * 1.05;
+                    let tl = base * self.rng.r(2.8, 4.5);
+                    // Шип троянди: широка основа, кінчик загнутий уперед.
+                    let a = th + side * self.rng.r(0.95, 1.3);
+                    let (mx, my) = (tx + a.cos() * tl * 0.5, ty + a.sin() * tl * 0.5);
+                    let b = th + side * 0.45;
                     self.els.push(El::Stroke(vec![
                         Pt {
                             x: tx,
@@ -552,68 +1104,81 @@ impl Gen<'_> {
                             r: base,
                         },
                         Pt {
-                            x: tx + a.cos() * tl * 0.5,
-                            y: ty + a.sin() * tl * 0.5,
-                            r: base * 0.45,
+                            x: tx + a.cos() * tl * 0.25,
+                            y: ty + a.sin() * tl * 0.25,
+                            r: base * 0.7,
                         },
                         Pt {
-                            x: tx + a.cos() * tl,
-                            y: ty + a.sin() * tl,
-                            r: 0.3,
+                            x: mx,
+                            y: my,
+                            r: base * 0.38,
+                        },
+                        Pt {
+                            x: mx + b.cos() * tl * 0.55,
+                            y: my + b.sin() * tl * 0.55,
+                            r: 0.25,
                         },
                     ]));
                     side = -side;
                 }
                 if self.rng.f() < self.curl {
                     let &(ex, ey, eh) = path.last().expect("path");
-                    let curl = self.curl;
-                    self.curl = 1.0;
-                    let tip = self.walk(ex, ey, eh, len * 0.35, false);
-                    self.curl = curl;
+                    let tip = self.curve(ex, ey, eh, len * 0.35, false, bend, 2.0);
                     self.els
-                        .push(El::Stroke(Self::taper(&tip, w * 0.32, |t, _| {
-                            0.35 * (1.0 - t) + 0.05
+                        .push(El::Stroke(Self::taper(&tip, sw * 0.2, |t, _| {
+                            1.0 - t * 0.9
                         })));
                 }
             }
             "barbed" => {
-                let path = self.walk(x, y, hd, len * 1.3, true);
-                let period = w * 1.6;
+                let path = self.curve(x, y, hd, len * 1.3, true, bend, 0.0);
+                let period = w * 1.8;
                 let mut acc = 0.0;
                 let mut strands = [Vec::new(), Vec::new()];
                 let mut last = (path[0].0, path[0].1);
-                let mut next_barb = period * 2.0;
+                let mut next_barb = period * 1.5;
                 for &(px, py, ph) in &path {
                     acc += ((px - last.0).powi(2) + (py - last.1).powi(2)).sqrt();
                     last = (px, py);
                     let (nx, ny) = (-ph.sin(), ph.cos());
                     for (k, s) in strands.iter_mut().enumerate() {
-                        let o = (acc / period * TAU + k as f32 * PI).sin() * w * 0.32;
+                        let o = (acc / period * TAU + k as f32 * PI).sin() * w * 0.34;
                         s.push(Pt {
                             x: px + nx * o,
                             y: py + ny * o,
-                            r: w * 0.16,
+                            r: w * 0.22,
                         });
                     }
                     if acc > next_barb {
-                        next_barb += period * self.rng.r(2.5, 4.0);
-                        for a in [ph + 0.8, ph - 0.8] {
-                            let l = w * 1.1;
+                        next_barb += period * self.rng.r(2.2, 3.4);
+                        // Колючка: два дроти, скручені хрестом, з гострими кінцями.
+                        for a in [ph + 0.9, ph - 0.9] {
+                            let l = w * 1.4;
                             self.els.push(El::Stroke(vec![
                                 Pt {
                                     x: px - a.cos() * l,
                                     y: py - a.sin() * l,
-                                    r: 0.4,
+                                    r: 0.3,
+                                },
+                                Pt {
+                                    x: px - a.cos() * l * 0.4,
+                                    y: py - a.sin() * l * 0.4,
+                                    r: w * 0.18,
                                 },
                                 Pt {
                                     x: px,
                                     y: py,
-                                    r: w * 0.17,
+                                    r: w * 0.24,
+                                },
+                                Pt {
+                                    x: px + a.cos() * l * 0.4,
+                                    y: py + a.sin() * l * 0.4,
+                                    r: w * 0.18,
                                 },
                                 Pt {
                                     x: px + a.cos() * l,
                                     y: py + a.sin() * l,
-                                    r: 0.4,
+                                    r: 0.3,
                                 },
                             ]));
                         }
@@ -624,71 +1189,73 @@ impl Gen<'_> {
                 }
             }
             "sigil" => {
-                let path = self.walk(x, y, hd, len, true);
-                let pts = Self::taper(&path, w * 0.32, |t, _| (PI * t).sin().powf(0.45) + 0.05);
+                let path = self.curve(x, y, hd, len, true, bend, 0.4);
+                let pts = Self::taper(&path, w * 0.4, |t, _| (PI * t).sin().powf(0.45) + 0.05);
                 self.els.push(El::Stroke(pts));
                 let n = path.len();
                 for _ in 0..(self.spikes * 3.0).round() as usize {
                     let i = (self.rng.r(0.15, 0.85) * n as f32) as usize;
                     let (bx, by, bh) = path[i.min(n - 1)];
-                    let a = bh + self.rng.sign() * self.rng.r(0.5, 1.4);
+                    let a = bh + self.rng.sign() * self.rng.r(0.4, 1.2);
                     let l = len * self.rng.r(0.12, 0.3);
                     self.els.push(El::Stroke(vec![
                         Pt {
                             x: bx,
                             y: by,
-                            r: w * 0.22,
+                            r: w * 0.3,
+                        },
+                        Pt {
+                            x: bx + a.cos() * l * 0.5,
+                            y: by + a.sin() * l * 0.5,
+                            r: w * 0.14,
                         },
                         Pt {
                             x: bx + a.cos() * l,
                             y: by + a.sin() * l,
-                            r: 0.3,
+                            r: 0.25,
                         },
                     ]));
                 }
                 let &(ex, ey, _) = path.last().expect("path");
-                match (self.rng.f() * 3.0) as u32 {
-                    0 => self.els.push(El::Dot {
+                match (self.rng.f() * 5.0) as u32 {
+                    0 | 3 => self.els.push(El::Dot {
                         x: ex,
                         y: ey,
-                        r: w * 0.55,
+                        r: w * 0.6,
                     }),
                     1 => self.els.push(El::Ring {
                         x: ex,
                         y: ey,
-                        rx: w * 1.3,
-                        ry: w * 1.3,
+                        rx: w * 1.4,
+                        ry: w * 1.4,
                         rot: 0.0,
-                        w: w * 0.12,
+                        w: w * 0.16,
                     }),
                     _ => self.els.push(El::Star {
                         x: ex,
                         y: ey,
-                        r: w * 2.2,
+                        r: w * 2.4,
                         rot: 0.0,
                         tw: self.rng.f(),
                     }),
                 }
             }
             "flourish" => {
-                let curl = self.curl;
-                self.curl = (curl * 1.3).min(1.0);
-                let mut path = self.walk(x, y, hd, len, true);
-                self.curl = curl;
+                let mut path = self.curve(x, y, hd, len, true, bend, 0.0);
                 // Завиток на кінці: кривизна наростає.
                 let &(mut ex, mut ey, mut eh) = path.last().expect("path");
-                let turn = self.rng.sign();
-                let step = (self.thick * 0.5).max(1.5);
+                let turn = Self::turn_at(&path, path.len() - 1, bend);
+                let step = (self.thick * 0.3).max(1.0);
                 let mut k = 1.0 / (len * 0.18).max(4.0);
                 for _ in 0..((len * 0.6) / step) as usize {
                     eh += turn * k * step;
-                    k *= 1.025;
+                    k *= 1.0 + 0.025 * step / 1.5;
                     ex += eh.cos() * step;
                     ey += eh.sin() * step;
                     path.push((ex, ey, eh));
                 }
                 // Широке перо під 45°: товщина залежить від напряму.
-                let pts = Self::taper(&path, w, |t, hd| {
+                let pts = Self::taper(&path, w * 1.1, |t, hd| {
                     let nib = 0.22 + 0.78 * (hd - PI / 4.0).sin().abs();
                     nib * ((PI * t.min(0.97)).sin().powf(0.35) * (1.0 - t * 0.7))
                 });
@@ -712,7 +1279,7 @@ impl Gen<'_> {
                         rx,
                         ry: rx * 0.35,
                         rot: self.rng.r(-0.6, 0.6),
-                        w: w * 0.1,
+                        w: w * 0.14,
                     });
                 }
                 for _ in 0..(self.rng.f() * 3.0) as usize {
@@ -721,7 +1288,7 @@ impl Gen<'_> {
                     self.els.push(El::Dot {
                         x: x + a.cos() * d,
                         y: y + a.sin() * d,
-                        r: w * self.rng.r(0.15, 0.4),
+                        r: w * self.rng.r(0.2, 0.45),
                     });
                 }
             }
@@ -774,6 +1341,10 @@ fn symmetrize(els: Vec<El>, mode: &str, cx: f32, cy: f32) -> Vec<El> {
                 let (x, y) = f(x, y);
                 El::Dot { x, y, r }
             }
+            &El::Flare { x, y, r, tw } => {
+                let (x, y) = f(x, y);
+                El::Flare { x, y, r, tw }
+            }
         }
     };
     let mut out = Vec::new();
@@ -816,29 +1387,101 @@ fn symmetrize(els: Vec<El>, mode: &str, cx: f32, cy: f32) -> Vec<El> {
 
 // ---------- Растеризація ----------
 
-/// Покриття, освітленість і «край» (0 — середина штриха, 1 — обідок).
+/// Поле відстаней усього орнаменту. Різні елементи зливаються гладким мінімумом —
+/// між гілкою й тілом виростає перетинка, як у краплі рідкого металу.
+/// Висота — фаска від краю, нормалі рахуються з висоти.
 struct Raster {
     w: usize,
     h: usize,
+    /// Відстань до краю (від'ємна всередині), у пікселях.
+    d: Vec<f32>,
+    id: Vec<u32>,
+    cur: u32,
+    /// Розмір перетинок.
+    k: f32,
     cov: Vec<f32>,
-    shade: Vec<f32>,
-    edge: Vec<f32>,
+    hgt: Vec<f32>,
 }
 
 const LIGHT: [f32; 3] = [-0.48, -0.66, 0.58];
+const FAR: f32 = 1e9;
 
 impl Raster {
-    fn put(&mut self, x: usize, y: usize, cov: f32, n: [f32; 3]) {
-        let i = y * self.w + x;
-        let (old, z_old) = (self.cov[i], 1.0 - self.edge[i]);
-        // Об'єднання трубок: перемагає вища точка поверхні (z-буфер), інакше шви на стиках.
-        if !(cov > old + 0.02 || (cov >= old - 0.02 && n[2] > z_old)) {
-            return;
+    fn new(w: usize, h: usize, k: f32) -> Self {
+        Self {
+            w,
+            h,
+            d: vec![FAR; w * h],
+            id: vec![u32::MAX; w * h],
+            cur: 0,
+            k: k.max(0.5),
+            cov: Vec::new(),
+            hgt: Vec::new(),
         }
-        self.cov[i] = cov;
-        let d = n[0] * LIGHT[0] + n[1] * LIGHT[1] + n[2] * LIGHT[2];
-        self.shade[i] = d.max(0.0);
-        self.edge[i] = 1.0 - n[2];
+    }
+
+    #[inline]
+    fn put(&mut self, x: usize, y: usize, dist: f32) {
+        let i = y * self.w + x;
+        let old = self.d[i];
+        if self.id[i] == self.cur {
+            self.d[i] = old.min(dist);
+        } else {
+            let k = self.k;
+            let hh = (k - (old - dist).abs()).max(0.0) / k;
+            self.d[i] = old.min(dist) - hh * hh * k * 0.25;
+            self.id[i] = self.cur;
+        }
+    }
+
+    /// Покриття й висота з поля відстаней. `bevel` — ширина фаски, `liquid` — «рідкі» хвилі.
+    fn finish(&mut self, bevel: f32, liquid: f32, seed: f32) {
+        let kb = bevel.max(1.0);
+        let f = 1.0 / (kb * 1.6);
+        self.cov = self.d.iter().map(|&d| (0.5 - d).clamp(0.0, 1.0)).collect();
+        let w = self.w;
+        // Справжня глибина злитого силуету: без складок на перетинах лез.
+        let outside: Vec<bool> = self.d.iter().map(|&d| d >= 0.0).collect();
+        let depth = crate::style::edt(&outside, self.w, self.h).v;
+        let hgt: Vec<f32> = self
+            .d
+            .iter()
+            .enumerate()
+            .map(|(i, &d)| {
+                if d >= 0.5 {
+                    return 0.0;
+                }
+                let e = depth[i];
+                let inn = if e < 2.0 { (-d).max(0.0) } else { e - 0.5 };
+                let x = inn.min(kb);
+                let mut h = (kb * kb - (kb - x) * (kb - x)).max(0.0).sqrt();
+                if liquid > 0.0 {
+                    let (px, py) = ((i % w) as f32 * f, (i / w) as f32 * f);
+                    let wav = (px * 1.3 + (py * 0.9 + seed).sin() * 1.7).sin()
+                        * (py * 1.1 + (px * 0.7 - seed).sin() * 1.9).sin();
+                    h += liquid * kb * 0.35 * wav * smoothstep(0.0, kb * 1.5, inn);
+                }
+                h
+            })
+            .collect();
+        let br = (kb * 0.2).round().clamp(1.0, 6.0) as u32;
+        self.hgt = crate::util::box_blur(
+            &crate::util::box_blur(&hgt, self.w as u32, self.h as u32, br),
+            self.w as u32,
+            self.h as u32,
+            br,
+        );
+    }
+
+    /// Нормаль поверхні з карти висоти.
+    fn normal(&self, x: usize, y: usize) -> [f32; 3] {
+        let at = |xx: usize, yy: usize| self.hgt[yy * self.w + xx];
+        let (xl, xr) = (x.saturating_sub(1), (x + 1).min(self.w - 1));
+        let (yu, yd) = (y.saturating_sub(1), (y + 1).min(self.h - 1));
+        let gx = (at(xr, y) - at(xl, y)) / (xr - xl).max(1) as f32;
+        let gy = (at(x, yd) - at(x, yu)) / (yd - yu).max(1) as f32;
+        let l = (gx * gx + gy * gy + 1.0).sqrt();
+        [-gx / l, -gy / l, 1.0 / l]
     }
 
     fn bbox(&self, x0: f32, y0: f32, x1: f32, y1: f32) -> Option<(usize, usize, usize, usize)> {
@@ -855,7 +1498,8 @@ impl Raster {
     }
 
     fn capsule(&mut self, a: Pt, b: Pt) {
-        let rm = a.r.max(b.r) + 1.0;
+        let reach = self.k + 1.0;
+        let rm = a.r.max(b.r) + reach;
         let Some((x0, y0, x1, y1)) = self.bbox(
             a.x.min(b.x) - rm,
             a.y.min(b.y) - rm,
@@ -866,26 +1510,16 @@ impl Raster {
         };
         let (dx, dy) = (b.x - a.x, b.y - a.y);
         let l2 = (dx * dx + dy * dy).max(1e-6);
-        let l = l2.sqrt();
-        let (px, py) = (-dy / l, dx / l);
         for y in y0..y1 {
             for x in x0..x1 {
                 let (qx, qy) = (x as f32 + 0.5 - a.x, y as f32 + 0.5 - a.y);
                 let t = ((qx * dx + qy * dy) / l2).clamp(0.0, 1.0);
                 let r = a.r + (b.r - a.r) * t;
                 let (ex, ey) = (qx - dx * t, qy - dy * t);
-                let d = (ex * ex + ey * ey).sqrt();
-                let cov = (r - d + 0.5).clamp(0.0, 1.0);
-                if cov <= 0.0 {
-                    continue;
+                let d = (ex * ex + ey * ey).sqrt() - r;
+                if d < reach {
+                    self.put(x, y, d);
                 }
-                let nn =
-                    (d / r.max(0.3)).min(1.0) * if ex * px + ey * py >= 0.0 { 1.0 } else { -1.0 };
-                let z = (1.0 - nn * nn).max(0.0).sqrt();
-                // Нормаль: впоперек штриха (на кінцях — від осі).
-                let (nx, ny) = if d > 1e-3 { (ex / d, ey / d) } else { (px, py) };
-                let k = nn.abs();
-                self.put(x, y, cov, [nx * k, ny * k, z]);
             }
         }
     }
@@ -894,33 +1528,28 @@ impl Raster {
         if r < 0.5 {
             return;
         }
-        let Some((x0, y0, x1, y1)) =
-            self.bbox(cx - r - 1.0, cy - r - 1.0, cx + r + 1.0, cy + r + 1.0)
-        else {
+        let m = r + self.k + 1.0;
+        let Some((x0, y0, x1, y1)) = self.bbox(cx - m, cy - m, cx + m, cy + m) else {
             return;
         };
         let (s, c) = rot.sin_cos();
-        let aa = 1.5 / r;
         for y in y0..y1 {
             for x in x0..x1 {
                 let (dx, dy) = ((x as f32 + 0.5 - cx) / r, (y as f32 + 0.5 - cy) / r);
                 let (u, v) = (dx * c + dy * s, -dx * s + dy * c);
                 let q = (u.abs().powf(2.0 / 3.0) + v.abs().powf(2.0 / 3.0)).powf(1.5);
-                let cov = smoothstep(1.0 + aa, 1.0 - aa, q);
-                if cov <= 0.0 {
-                    continue;
+                // Астроїда: промені тонкі, тож відстань стиснута.
+                let d = (q - 1.0) * r * 0.3;
+                if d < self.k {
+                    self.put(x, y, d);
                 }
-                let z = (1.0 - q).clamp(0.0, 1.0).sqrt();
-                let l = (dx * dx + dy * dy).sqrt().max(1e-3);
-                let k = (1.0 - z * z).sqrt();
-                self.put(x, y, cov, [dx / l * k, dy / l * k, z]);
             }
         }
     }
 
     fn ring(&mut self, cx: f32, cy: f32, rx: f32, ry: f32, rot: f32, w: f32) {
         let w = w.max(0.6);
-        let m = rx.max(ry) + w + 1.0;
+        let m = rx.max(ry) + w + self.k + 1.0;
         let Some((x0, y0, x1, y1)) = self.bbox(cx - m, cy - m, cx + m, cy + m) else {
             return;
         };
@@ -930,54 +1559,59 @@ impl Raster {
                 let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
                 let (u, v) = (dx * c + dy * s, -dx * s + dy * c);
                 let e = ((u / rx).powi(2) + (v / ry).powi(2)).sqrt();
-                let d = (e - 1.0) * rx.min(ry);
-                let cov = (w - d.abs() + 0.5).clamp(0.0, 1.0);
-                if cov <= 0.0 {
-                    continue;
+                let d = ((e - 1.0) * rx.min(ry)).abs() - w;
+                if d < self.k + 1.0 {
+                    self.put(x, y, d);
                 }
-                let nn = (d / w).clamp(-1.0, 1.0);
-                let l = (dx * dx + dy * dy).sqrt().max(1e-3);
-                self.put(
-                    x,
-                    y,
-                    cov,
-                    [dx / l * nn, dy / l * nn, (1.0 - nn * nn).sqrt()],
-                );
             }
         }
     }
 
     fn dot(&mut self, cx: f32, cy: f32, r: f32) {
         let r = r.max(0.6);
-        let Some((x0, y0, x1, y1)) =
-            self.bbox(cx - r - 1.0, cy - r - 1.0, cx + r + 1.0, cy + r + 1.0)
-        else {
+        let m = r + self.k + 1.0;
+        let Some((x0, y0, x1, y1)) = self.bbox(cx - m, cy - m, cx + m, cy + m) else {
             return;
         };
         for y in y0..y1 {
             for x in x0..x1 {
-                let (dx, dy) = ((x as f32 + 0.5 - cx) / r, (y as f32 + 0.5 - cy) / r);
-                let d2 = dx * dx + dy * dy;
-                let cov = (r * (1.0 - d2.sqrt()) + 0.5).clamp(0.0, 1.0);
-                if cov <= 0.0 {
-                    continue;
+                let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+                let d = (dx * dx + dy * dy).sqrt() - r;
+                if d < self.k + 1.0 {
+                    self.put(x, y, d);
                 }
-                self.put(x, y, cov, [dx, dy, (1.0 - d2).max(0.0).sqrt()]);
             }
         }
     }
 }
 
-/// Хромова «оточка»: темні й світлі смуги відбиття.
-const CHROME: [[f32; 3]; 7] = [
-    [0.03, 0.04, 0.06],
-    [0.32, 0.36, 0.44],
-    [0.92, 0.95, 0.99],
-    [0.18, 0.21, 0.27],
-    [0.55, 0.6, 0.7],
-    [0.95, 0.97, 1.0],
-    [1.0, 1.0, 1.0],
-];
+/// Хромове оточення: світле небо над горизонтом, темна смуга під ним, тьмяна земля.
+/// `e` — висота відбитого променя (−1 земля, 0 горизонт, 1 зеніт).
+fn chrome_env(e: f32) -> [f32; 3] {
+    const STOPS: [(f32, [f32; 3]); 10] = [
+        (-1.0, [0.1, 0.1, 0.11]),
+        (-0.6, [0.36, 0.36, 0.38]),
+        (-0.25, [0.07, 0.07, 0.08]),
+        (-0.04, [0.015, 0.015, 0.02]),
+        (0.04, [0.88, 0.89, 0.92]),
+        (0.22, [0.42, 0.43, 0.46]),
+        (0.45, [0.1, 0.1, 0.11]),
+        (0.62, [0.55, 0.56, 0.6]),
+        (0.8, [0.97, 0.97, 1.0]),
+        (1.0, [0.7, 0.71, 0.75]),
+    ];
+    let e = e.clamp(-1.0, 1.0);
+    for p in STOPS.windows(2) {
+        let ((a, ca), (b, cb)) = (p[0], p[1]);
+        if e <= b {
+            return mix3(ca, cb, (e - a) / (b - a));
+        }
+    }
+    STOPS[STOPS.len() - 1].1
+}
+
+/// Напівшлях світла й погляду — для дзеркального відблиску.
+const HALF: [f32; 3] = [-0.2685, -0.3692, 0.8897];
 
 impl Effect for Ornaments {
     fn meta(&self) -> &EffectMeta {
@@ -995,7 +1629,12 @@ impl Effect for Ornaments {
         let (guide, (cx, cy)) = build_guide(p, &src, wf, hf);
         let style = p.text("style");
         let follow = p.text("follow");
-        let sym = p.text("symmetry");
+        // Текст не віддзеркалюємо — інакше він перестане читатись.
+        let sym = if p.text("guide") == "text" {
+            "none"
+        } else {
+            p.text("symmetry")
+        };
         let k = p.num("speed").round().max(1.0) as f32;
         let anim = p.text("animation");
         let pulse = if anim == "pulse" {
@@ -1010,61 +1649,121 @@ impl Effect for Ornaments {
             w: wf,
             h: hf,
             len: side * (0.05 + 0.6 * (p.num("length") / 100.0) as f32),
-            thick: side * (0.002 + 0.02 * (p.num("thickness") / 100.0) as f32),
+            thick: side * (0.003 + 0.06 * (p.num("thickness") / 100.0) as f32),
             curl: (p.num("curl") / 100.0) as f32,
             spikes: (p.num("spikes") / 100.0) as f32,
             outline: false,
+            sym,
+            occ: vec![1e6; guide.gw * guide.gh],
+            cx,
+            cy,
             els: Vec::new(),
         };
-        // Сектор, у якому ростуть насінини (решту дає симетрія).
-        let in_sector = |x: f32, y: f32| match sym {
-            "mirror" => x <= cx,
-            "quad" => x <= cx && y <= cy,
-            "radial" => {
-                let a = (y - cy).atan2(x - cx).rem_euclid(TAU);
-                a < TAU / 6.0
-            }
-            _ => true,
-        };
+        // Тонка форма (літери, лінії ескізу) — тонші штрихи.
+        gn.thick = gn.thick.min(guide.feat * 0.3).max(1.0);
         let per = match sym {
             "quad" => 0.3,
             "radial" => 0.22,
             "mirror" => 0.55,
             _ => 1.0,
         };
-        let n = ((4.0 + 0.9 * p.num("amount") as f32) * per)
+        // Менше, але виразніших штрихів: трайбл сам розгалужується.
+        let dense = match style {
+            "tribal" => 1.0,
+            "barbed" => 0.8,
+            "thorns" | "flourish" => 1.3,
+            "sigil" | "mixed" => 1.6,
+            _ => 3.0,
+        };
+        let n = ((3.0 + 0.3 * p.num("amount") as f32) * dense * per)
             .round()
             .max(1.0) as usize;
         const STYLE_MIX: [&str; 5] = ["tribal", "thorns", "sigil", "flourish", "sparkles"];
-        for i in 0..n {
+        let grown = matches!(style, "tribal" | "mixed");
+        if grown {
+            // Трайбл заповнює форму: стовбури ростуть, поки є вільне місце.
+            let trunks = ((2.0 + 0.15 * p.num("amount") as f32) * per * 2.0)
+                .round()
+                .max(1.0) as usize;
+            let (tw, tl) = (gn.thick, gn.len * 2.5);
+            gn.outline = follow == "outline";
+            gn.tribal_fill(trunks, tw, tl);
+            if follow == "both" {
+                gn.outline = true;
+                gn.tribal_fill(trunks / 2 + 1, tw * 0.7, tl * 0.6);
+            }
+            if style == "mixed" {
+                // Спалахи-зірочки біля кінчиків лез.
+                let tips: Vec<(f32, f32)> = gn
+                    .els
+                    .iter()
+                    .filter_map(|e| match e {
+                        El::Stroke(p) if p.len() > 4 => p.last().map(|q| (q.x, q.y)),
+                        _ => None,
+                    })
+                    .collect();
+                let k = ((2.0 + gn.spikes * 4.0) * per * 2.0).round() as usize;
+                for _ in 0..k.min(tips.len()) {
+                    let (x, y) = tips[(gn.rng.f() * tips.len() as f32) as usize % tips.len()];
+                    let r = gn.thick * gn.rng.r(2.5, 5.0);
+                    let a = gn.rng.r(0.0, TAU);
+                    gn.els.push(El::Flare {
+                        x: x + a.cos() * r * 0.5,
+                        y: y + a.sin() * r * 0.5,
+                        r,
+                        tw: gn.rng.f(),
+                    });
+                }
+            }
+        }
+        for i in 0..if grown { 0 } else { n } {
             let outline = match follow {
                 "fill" => false,
                 "outline" => true,
                 _ => i % 2 == 1,
             };
             gn.outline = outline;
-            // Насінина: усередині форми або біля її краю.
-            let mut found = None;
-            for _ in 0..80 {
+            // Насінина: біля краю (контур) або глибше всередині форми (заливка).
+            let mut found: Option<(f32, f32, f32)> = None;
+            let mut tries = 0;
+            for _ in 0..120 {
                 let (x, y) = (gn.rng.r(0.0, wf), gn.rng.r(0.0, hf));
-                if !in_sector(x, y) {
+                if !gn.in_sector(x, y, 0.0) {
                     continue;
                 }
+                let s = guide.s(x, y);
                 let ok = if outline {
-                    let s = guide.s(x, y);
                     (0.3..0.7).contains(&s)
                 } else {
                     guide.m(x, y) > 0.5
                 };
-                if ok {
-                    found = Some((x, y));
+                if !ok {
+                    continue;
+                }
+                let score = if outline { 0.0 } else { s } + gn.rng.r(0.0, 0.3);
+                if found.is_none_or(|f| score > f.2) {
+                    found = Some((x, y, score));
+                }
+                tries += 1;
+                if outline || tries >= 6 {
                     break;
                 }
             }
-            let Some((x, y)) = found else {
+            let Some((x, y, _)) = found else {
                 continue;
             };
-            let hd = gn.rng.r(0.0, TAU);
+            // Напрям: уздовж контуру або від центру назовні — штрихи «розходяться».
+            let hd = match (outline, guide.grad(x, y)) {
+                (true, Some((gx, gy))) => gx.atan2(-gy) + if gn.rng.f() < 0.5 { PI } else { 0.0 },
+                _ => {
+                    let (dx, dy) = (x - cx, y - cy);
+                    if dx * dx + dy * dy > (side * 0.03).powi(2) {
+                        dy.atan2(dx) + gn.rng.r(-0.8, 0.8)
+                    } else {
+                        gn.rng.r(0.0, TAU)
+                    }
+                }
+            };
             let st = if style == "mixed" {
                 STYLE_MIX[(gn.rng.f() * STYLE_MIX.len() as f32) as usize % STYLE_MIX.len()]
             } else {
@@ -1075,15 +1774,17 @@ impl Effect for Ornaments {
         let els = symmetrize(std::mem::take(&mut gn.els), sym, cx, cy);
         // Растеризація.
         let (wu, hu) = (w as usize, h as usize);
-        let mut ras = Raster {
-            w: wu,
-            h: hu,
-            cov: vec![0.0; wu * hu],
-            shade: vec![0.0; wu * hu],
-            edge: vec![0.0; wu * hu],
-        };
+        // Тонкі готичні лінії не мають розпливатись — їм злиття слабше.
+        let melt = (p.num("melt") / 100.0) as f32
+            * match style {
+                "tribal" | "mixed" => 1.0,
+                "flourish" => 0.5,
+                _ => 0.25,
+            };
+        let mut ras = Raster::new(wu, hu, gn.thick * pulse * (0.1 + 1.2 * melt));
         let twinkle = anim == "twinkle";
-        for e in &els {
+        for (idx, e) in els.iter().enumerate() {
+            ras.cur = idx as u32;
             match *e {
                 El::Stroke(ref pts) => {
                     for ab in pts.windows(2) {
@@ -1120,8 +1821,14 @@ impl Effect for Ornaments {
                     w,
                 } => ras.ring(x, y, rx, ry, rot, w * pulse),
                 El::Dot { x, y, r } => ras.dot(x, y, r * pulse),
+                El::Flare { .. } => {}
             }
         }
+        ras.finish(
+            gn.thick * pulse * 1.4,
+            (p.num("liquid") / 100.0) as f32,
+            (seed % 1000) as f32 * 0.37,
+        );
         // Кольори ліній.
         let finish = p.text("finish");
         let cmode = p.text("color");
@@ -1134,8 +1841,13 @@ impl Effect for Ornaments {
             if cov <= 0.0 {
                 return ([0.0; 3], 0.0);
             }
-            let (sh, edge) = (ras.shade[i], ras.edge[i]);
-            let spec = sh.powi(22);
+            let n = ras.normal(x, y);
+            let sh = (n[0] * LIGHT[0] + n[1] * LIGHT[1] + n[2] * LIGHT[2]).max(0.0);
+            let edge = 1.0 - n[2];
+            let hv = HALF;
+            let spec = (n[0] * hv[0] + n[1] * hv[1] + n[2] * hv[2])
+                .max(0.0)
+                .powi(60);
             let tint = match cmode {
                 "palette" => ramp(&cols, 0.3 + 0.7 * sh),
                 "image" => {
@@ -1168,13 +1880,17 @@ impl Effect for Ornaments {
                     tint
                 }
                 _ => {
-                    let v = (sh * 0.85 + 0.15 * (1.0 - edge)).clamp(0.0, 1.0);
-                    let ch = ramp(&CHROME, v);
-                    let t = mix3([1.0; 3], tint, if cmode == "white" { 0.0 } else { 0.6 });
+                    // Відбитий промінь; «верх» оточення трохи нахилений, як і світло.
+                    let (rx, ry) = (2.0 * n[2] * n[0], 2.0 * n[2] * n[1]);
+                    let e = -(rx * 0.4 + ry * 0.92) + 0.18;
+                    let ch = chrome_env(e);
+                    // Темний обідок тримає силует на світлому тлі.
+                    let rim = 0.45 + 0.55 * smoothstep(0.03, 0.22, n[2]);
+                    let t = mix3([1.0; 3], tint, if cmode == "white" { 0.0 } else { 0.65 });
                     [
-                        ch[0] * t[0] + spec,
-                        ch[1] * t[1] + spec,
-                        ch[2] * t[2] + spec,
+                        ch[0] * t[0] * rim + spec * 1.2,
+                        ch[1] * t[1] * rim + spec * 1.2,
+                        ch[2] * t[2] * rim + spec * 1.2,
                     ]
                 }
             };
@@ -1209,6 +1925,20 @@ impl Effect for Ornaments {
         } else {
             Vec::new()
         };
+        let flares: Vec<(f32, f32, f32)> = els
+            .iter()
+            .filter_map(|e| match *e {
+                El::Flare { x, y, r, tw } => {
+                    let s = if twinkle {
+                        0.3 + 0.7 * (0.5 + 0.5 * (TAU * (ctx.phase * k + tw)).sin())
+                    } else {
+                        1.0
+                    };
+                    Some((x, y, r * s * pulse))
+                }
+                _ => None,
+            })
+            .collect();
         let bg = p.text("background");
         render(img, |x, y| {
             let s = rgb(src.at(x as i32, y as i32));
@@ -1231,6 +1961,20 @@ impl Effect for Ornaments {
                 for ch in 0..3 {
                     let gk = (g[ch] * glow * 2.2).min(0.92);
                     o[ch] = 1.0 - (1.0 - o[ch].clamp(0.0, 1.0)) * (1.0 - gk);
+                }
+            }
+            // Спалахи: тонкий хрест променів і м'яке ядро.
+            for &(fx, fy, r) in &flares {
+                let (dx, dy) = ((x as f32 + 0.5 - fx).abs(), (y as f32 + 0.5 - fy).abs());
+                if dx > r || dy > r {
+                    continue;
+                }
+                let ray =
+                    |a: f32, b: f32| (1.0 - a / r).powi(4) * (-(b / (r * 0.035)).powi(2)).exp();
+                let d2 = (dx * dx + dy * dy) / (r * r);
+                let v = ray(dx, dy) + ray(dy, dx) + (-d2 / 0.006).exp() + 0.25 * (-d2 / 0.05).exp();
+                for ch in &mut o {
+                    *ch = 1.0 - (1.0 - ch.clamp(0.0, 1.0)) * (1.0 - v.min(1.0));
                 }
             }
             o
