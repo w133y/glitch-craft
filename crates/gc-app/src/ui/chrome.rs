@@ -179,7 +179,7 @@ fn layer_menu(ui: &mut egui::Ui, s: &mut Shell) {
 }
 
 /// «Лінза й світло»: шари корекції з готовим розподілом.
-fn lens_menu(ui: &mut egui::Ui, s: &mut Shell) {
+pub(super) fn lens_menu(ui: &mut egui::Ui, s: &mut Shell) {
     use super::falloff::LensTool;
     let has_doc = s.tab().is_some();
     ui.add_enabled_ui(has_doc, |ui| {

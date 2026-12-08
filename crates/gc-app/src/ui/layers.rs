@@ -215,6 +215,8 @@ struct Row {
     visible: bool,
     locked: bool,
     masked: bool,
+    /// Є розподіл (лінза): значок ◎.
+    falloff: bool,
     /// Кількість дочірніх, якщо це група.
     children: Option<usize>,
     collapsed: bool,
@@ -243,6 +245,7 @@ fn rows(
             visible: l.visible,
             locked: l.locked,
             masked: l.mask.is_some(),
+            falloff: l.falloff.as_ref().is_some_and(|f| f.enabled),
             children: l.children().map(Vec::len),
             collapsed,
             extra: [
@@ -264,6 +267,14 @@ fn rows(
 
 fn buttons(ui: &mut egui::Ui, s: &mut Shell) {
     ui.horizontal(|ui| {
+        let has_doc = s.tab().is_some();
+        ui.add_enabled_ui(has_doc, |ui| {
+            ui.menu_button(format!("+ {} ⏷", s.tr("layers-add")), |ui| {
+                add_menu(ui, s)
+            })
+            .response
+            .on_hover_text(s.tr("layers-add-tip"));
+        });
         let mut b = |ui: &mut egui::Ui, a: Act, icon: &str| {
             let tip = s.tr(a.key(s));
             let tip = match a.shortcut() {
@@ -281,8 +292,6 @@ fn buttons(ui: &mut egui::Ui, s: &mut Shell) {
                 run(s, a);
             }
         };
-        b(ui, Act::NewEffect, "✨");
-        b(ui, Act::NewAdjust, "◑");
         b(ui, Act::Group, "📁");
         b(ui, Act::Duplicate, "⎘");
         b(ui, Act::Lock, "🔒");
@@ -295,6 +304,24 @@ fn buttons(ui: &mut egui::Ui, s: &mut Shell) {
                 .on_hover_text(s.tr("mask-menu"));
         });
     });
+}
+
+/// «+ Додати»: ефект і пресет — з Бібліотеки; корекція, лінза, зображення, група.
+fn add_menu(ui: &mut egui::Ui, s: &mut Shell) {
+    use super::library::LibTab;
+    if ui.button(s.tr("layers-add-effect")).clicked() {
+        s.open_library(LibTab::Effects);
+        ui.close();
+    }
+    if ui.button(s.tr("layers-add-preset")).clicked() {
+        s.open_library(LibTab::Presets);
+        ui.close();
+    }
+    ui.separator();
+    menu_items(ui, s, &[&[Act::NewAdjust]]);
+    super::chrome::lens_menu(ui, s);
+    ui.separator();
+    menu_items(ui, s, &[&[Act::PlaceImage, Act::Group]]);
 }
 
 /// Куди впаде перетягнуте: (батьківська група, позиція, де малювати лінію).
@@ -460,6 +487,16 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                         "🔒",
                         egui::FontId::proportional(12.0),
                         theme::TEXT_DIM,
+                    );
+                    right = g.left() - 4.0;
+                }
+                if r.falloff {
+                    let g = ui.painter().text(
+                        egui::pos2(right, rect.center().y),
+                        egui::Align2::RIGHT_CENTER,
+                        "◎",
+                        egui::FontId::proportional(13.0),
+                        theme::ACCENT,
                     );
                     right = g.left() - 4.0;
                 }
