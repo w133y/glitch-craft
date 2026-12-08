@@ -1089,3 +1089,101 @@ fn start_screen_samples_recent_and_shortcuts() {
     h.run_steps(2);
     assert!(!h.state().shell.show_shortcuts);
 }
+
+#[test]
+fn curves_editor_points_and_presets() {
+    use egui::{Event, Modifiers, PointerButton};
+    use egui_kittest::kittest::Queryable;
+    use gc_app::ui::Panel;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    let mut d = egui_dock::DockState::new(vec![Panel::Canvas]);
+    d.main_surface_mut()
+        .split_right(egui_dock::NodeIndex::root(), 0.6, vec![Panel::Properties]);
+    h.state_mut().dock = d;
+    let mut tab = sample_tab();
+    let adj = tab
+        .doc
+        .layers
+        .iter()
+        .find(|l| matches!(l.kind, gc_core::LayerKind::Adjustment(_)))
+        .unwrap()
+        .id;
+    tab.selected = Some(adj);
+    h.state_mut().shell.add_tab(tab);
+    settle(&mut h);
+    h.get_by_label("Curves").click();
+    h.run_steps(3);
+    let master = |h: &Harness<'static, GlitchApp>| {
+        let t = h.state().shell.tab().unwrap();
+        match &t.doc.find(adj).unwrap().kind {
+            gc_core::LayerKind::Adjustment(a) => a.curves.clone(),
+            _ => unreachable!(),
+        }
+    };
+    let steps = |h: &Harness<'static, GlitchApp>| h.state().shell.tab().unwrap().history.position();
+    let r = h
+        .get_by_role_and_label(egui::Role::Image, "Curves")
+        .rect()
+        .shrink(4.0);
+    let at = |x: f32, y: f32| egui::pos2(r.left() + x * r.width(), r.bottom() - y * r.height());
+    // Годинник harness між кадрами йде швидше за 0.3 с подвійного кліку — розширюємо вікно.
+    h.ctx
+        .options_mut(|o| o.input_options.max_double_click_delay = 10.0);
+    let clicks = |h: &mut Harness<'static, GlitchApp>, p: egui::Pos2, n: usize| {
+        h.event(Event::PointerMoved(p));
+        for pressed in [true, false].repeat(n) {
+            h.event(Event::PointerButton {
+                pos: p,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        h.run_steps(1);
+    };
+    // Клік — нова точка (один крок).
+    let click = |h: &mut Harness<'static, GlitchApp>, p: egui::Pos2| clicks(h, p, 1);
+    let s0 = steps(&h);
+    click(&mut h, at(0.5, 0.75));
+    h.run_steps(3);
+    let c = master(&h).master;
+    assert_eq!(c.0.len(), 3, "{c:?}");
+    assert!((c.0[1][0] - 0.5).abs() < 0.02 && (c.0[1][1] - 0.75).abs() < 0.02);
+    assert_eq!(steps(&h), s0 + 1);
+    // Перетягування точки — ще один крок.
+    drag(&mut h, at(0.5, 0.75), at(0.4, 0.9));
+    h.run_steps(3);
+    let c = master(&h).master;
+    assert_eq!(c.0.len(), 3);
+    assert!(
+        (c.0[1][0] - 0.4).abs() < 0.02 && (c.0[1][1] - 0.9).abs() < 0.02,
+        "{c:?}"
+    );
+    assert_eq!(steps(&h), s0 + 2);
+    // Подвійний клік по точці — видалити.
+    clicks(&mut h, at(0.4, 0.9), 2);
+    h.run_steps(3);
+    assert!(master(&h).master.is_identity(), "{:?}", master(&h).master);
+    assert_eq!(steps(&h), s0 + 3);
+    // Заготовка.
+    h.get_by_label("Presets").click();
+    h.run_steps(2);
+    h.get_by_label("Cross-process").click();
+    h.run_steps(3);
+    assert_eq!(
+        master(&h),
+        gc_core::Curves::preset(gc_core::CurvePreset::CrossProcess)
+    );
+    assert_eq!(steps(&h), s0 + 4);
+    // Канал R: видно його криву, клік додає точку саме в R.
+    h.get_by_label("R").click();
+    h.run_steps(2);
+    let before = master(&h).r.0.len();
+    click(&mut h, at(0.85, 0.6));
+    h.run_steps(3);
+    assert_eq!(master(&h).r.0.len(), before + 1);
+    assert_eq!(master(&h).master, gc_core::Curve::default());
+    settle(&mut h);
+    snap(&mut h, "23-curves");
+}

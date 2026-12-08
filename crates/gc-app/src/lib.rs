@@ -130,6 +130,8 @@ pub struct Shell {
     pub recent: recent::Recent,
     /// Мініатюри зразків для стартового екрана (ліниво).
     sample_tex: Vec<TextureHandle>,
+    /// Гістограма джерела для редактора кривих: (uid вкладки, покоління джерела).
+    histogram: Option<((u64, u64), Arc<ui::curves::Histogram>)>,
     /// «Порівняти»: позиція шторки (частка ширини з оригіналом), `None` — вимкнено.
     pub compare: Option<f32>,
     /// Текстура оригіналу для «Порівняти»: (uid вкладки, покоління джерела).
@@ -201,6 +203,7 @@ impl Shell {
             show_shortcuts: false,
             recent: recent::Recent::in_memory(),
             sample_tex: Vec::new(),
+            histogram: None,
             resize_dialog: None,
             compare: None,
             source_tex: None,
@@ -1361,6 +1364,19 @@ impl Shell {
         self.receive_export();
         self.receive(ctx);
         self.receive_thumbs(ctx);
+        self.update_histogram(ctx);
+    }
+
+    /// Гістограма джерела активної вкладки (перераховується, коли джерело змінилося).
+    fn update_histogram(&mut self, ctx: &egui::Context) {
+        let key = self.tab().map(|t| (t.uid, t.source_gen));
+        if self.histogram.as_ref().map(|h| h.0) != key {
+            self.histogram = self
+                .tab()
+                .zip(key)
+                .map(|(t, k)| (k, Arc::new(ui::curves::Histogram::of(&t.doc.source))));
+        }
+        ui::curves::set_histogram(ctx, self.histogram.as_ref().map(|h| h.1.clone()));
     }
 
     /// Логіка кадру після малювання: закриття серій змін, запит рендеру.
