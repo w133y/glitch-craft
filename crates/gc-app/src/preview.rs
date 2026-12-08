@@ -91,7 +91,11 @@ pub fn scale_layers(layers: &mut [Layer], s: f64) {
 /// Документ зі зменшеними джерелом, масками й Image-шарами. `source` — уже зменшене
 /// джерело (кешується викликачем), або `None`, щоб зменшити тут.
 pub fn scale_document(doc: &Document, max_px: u64, source: Option<&Image>) -> Document {
-    let s = preview_scale(doc.width, doc.height, max_px);
+    scale_document_by(doc, preview_scale(doc.width, doc.height, max_px), source)
+}
+
+/// Документ, зменшений у `s` разів (`s ≥ 1` — копія без змін).
+pub fn scale_document_by(doc: &Document, s: f64, source: Option<&Image>) -> Document {
     if s >= 1.0 {
         return doc.clone();
     }

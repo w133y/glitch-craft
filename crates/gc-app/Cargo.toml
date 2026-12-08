@@ -25,6 +25,7 @@ unic-langid.workspace = true
 rfd.workspace = true
 arboard.workspace = true
 wgpu.workspace = true
+base64.workspace = true
 
 [dev-dependencies]
 egui_kittest.workspace = true

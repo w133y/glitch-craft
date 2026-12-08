@@ -300,6 +300,22 @@ impl History {
         }
     }
 
+    pub fn limit(&self) -> usize {
+        self.limit
+    }
+
+    /// Злити кроки після позиції `n` в один крок з міткою `label` (нічого, якщо нових немає).
+    pub fn squash_since(&mut self, n: usize, label: &str) {
+        if self.done.len() <= n {
+            return;
+        }
+        let cmds = self.done.split_off(n);
+        self.done.push(Box::new(Batch {
+            label: label.into(),
+            cmds,
+        }));
+    }
+
     pub fn set_limit(&mut self, limit: usize) {
         self.limit = limit.max(1);
         self.trim();
@@ -455,6 +471,24 @@ mod tests {
             ],
         };
         check(Box::new(batch), d);
+    }
+
+    #[test]
+    fn squash_makes_one_step() {
+        let mut d = doc();
+        let before = d.clone();
+        let mut h = History::new(10);
+        h.push(Box::new(RemoveLayer::new(1)), &mut d).unwrap();
+        let n = h.position();
+        h.squash_since(n, "Nothing");
+        assert_eq!(h.position(), 1);
+        h.push(Box::new(MoveLayer::new(3, None, 0)), &mut d)
+            .unwrap();
+        h.squash_since(0, "AI: Random");
+        assert_eq!(h.labels(), vec!["AI: Random".to_string()]);
+        assert!(h.undo(&mut d).unwrap());
+        assert_eq!(d, before);
+        assert!(!h.can_undo());
     }
 
     #[test]

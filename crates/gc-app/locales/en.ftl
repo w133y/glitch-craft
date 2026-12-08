@@ -137,6 +137,7 @@ blend-luminosity = Luminosity
 history-empty = History is empty
 history-open = Open
 hist-add-layer = Add layer
+hist-ai = AI
 hist-delete-layer = Delete layer
 hist-move-layer = Move layer
 hist-paint-mask = Paint mask
