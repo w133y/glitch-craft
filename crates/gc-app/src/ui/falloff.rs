@@ -178,18 +178,18 @@ fn pct(
 
 pub fn section(ui: &mut egui::Ui, t: &I18n, layer: gc_core::LayerId, f: &mut Option<Falloff>) {
     // Стан розгорнутості — свій для кожного шару: новий інструмент лінзи відкривається одразу.
-    egui::CollapsingHeader::new(RichText::new(t.tr("fo-title")).strong())
-        .id_salt(("falloff", layer))
-        .default_open(f.is_some())
-        .show(ui, |ui| body(ui, t, f));
+    super::widgets::section(
+        ui,
+        ("falloff", layer),
+        &t.tr("fo-title"),
+        f.is_some(),
+        Some(&t.tr("fo-hint")),
+        None,
+        |ui| body(ui, t, f),
+    );
 }
 
 fn body(ui: &mut egui::Ui, t: &I18n, f: &mut Option<Falloff>) {
-    ui.label(
-        RichText::new(t.tr("fo-hint"))
-            .small()
-            .color(theme::TEXT_DIM),
-    );
     ui.horizontal_wrapped(|ui| {
         for p in ShapePreset::ALL {
             if ui.small_button(t.tr(p.key())).clicked() {

@@ -6,7 +6,7 @@ use crate::i18n::I18n;
 use crate::state::DocTab;
 use crate::{Shell, theme};
 use eframe::egui::{self, Color32, Rect, RichText, Sense, Stroke, vec2};
-use gc_core::{BlendMode, Layer, LayerId, LayerKind};
+use gc_core::{BlendMode, Layer, LayerId};
 
 const ROW_H: f32 = 30.0;
 const THUMB: egui::Vec2 = vec2(36.0, 26.0);
@@ -231,12 +231,7 @@ fn rows(
     out: &mut Vec<Row>,
 ) {
     for (index, l) in layers.iter().enumerate().rev() {
-        let icon = match l.kind {
-            LayerKind::Effect(_) => "✨",
-            LayerKind::Adjustment(_) => "◑",
-            LayerKind::Image(_) => "🖼",
-            LayerKind::Group { .. } => "📁",
-        };
+        let icon = super::inspector::kind_icon(&l.kind);
         let collapsed = t.collapsed.contains(&l.id);
         out.push(Row {
             depth,
@@ -264,33 +259,6 @@ fn rows(
         {
             rows(c, Some(l.id), depth + 1, t, tr, out);
         }
-    }
-}
-
-fn selected_props(ui: &mut egui::Ui, s: &mut Shell) {
-    let Some(t) = s.tab() else { return };
-    let Some(l) = t.selected.and_then(|id| t.doc.find(id)) else {
-        return;
-    };
-    let id = l.id;
-    let locked = t.is_locked(id);
-    let (mut blend, mut opacity) = (l.blend, l.opacity * 100.0);
-    ui.add_enabled_ui(!locked, |ui| {
-        widgets::grid(ui, "layer-props", |ui| {
-            ui.label(s.tr("layers-blend"));
-            widgets::blend_combo(ui, "layer-blend", &s.i18n, &mut blend);
-            ui.end_row();
-            widgets::slider(ui, &s.tr("layers-opacity"), &mut opacity, 0.0..=100.0, 1.0);
-        });
-    });
-    let opacity = opacity / 100.0;
-    if !locked && (blend != l.blend || opacity != l.opacity) {
-        s.with_tab(|t| {
-            t.begin_edit(id);
-            let l = t.doc.find_mut(id).expect("selected");
-            l.blend = blend;
-            l.opacity = opacity;
-        });
     }
 }
 
@@ -409,8 +377,6 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         .get(&t.uid)
         .map(|r| r.errors.clone())
         .unwrap_or_default();
-    selected_props(ui, s);
-    ui.separator();
     egui::Panel::bottom(ui.scope_id().with("layer-buttons"))
         .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 4)))
         .show(ui, |ui| buttons(ui, s));

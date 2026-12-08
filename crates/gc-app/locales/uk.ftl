@@ -31,7 +31,6 @@ window-reset = Скинути розкладку панелей
 help-about = Про програму
 about-text = Glitch Craft — художній дизеринг і glitch-ефекти. Етап 1.
 panel-effects = Ефекти
-panel-properties = Властивості
 panel-layers = Шари
 panel-history = Історія
 effects-search = Пошук ефекту…
@@ -45,7 +44,6 @@ cat-glitch = Глітч
 cat-special = Спеціальні
 cat-halftone = Півтон
 cat-text = Текст і символи
-props-none = Виберіть шар у панелі «Шари»
 props-name = Назва
 props-algorithm = Алгоритм
 props-palette = Палітра
@@ -422,12 +420,6 @@ tryon-label = Примірка: { $name }
 tryon-apply = Застосувати (Enter)
 tryon-cancel = Скасувати (Esc)
 panel-postfx = Постобробка
-props-post-link = { $n ->
-    [0] Постобробка: вимкнено
-   *[other] Постобробка: увімкнено { $n }
-}
-post-no-effect = Виберіть шар-ефект, щоб налаштувати його постобробку.
-post-for = Постобробка шару «{ $name }»
 post-hint = Ефекти після основного алгоритму: увімкніть картку перемикачем — з'являться її параметри.
 fx-adjust-desc = Яскравість, контраст, насиченість, гамма результату.
 fx-tint-desc = Заливка кольором поверх результату з режимом накладання.
@@ -726,3 +718,13 @@ pdesc-star-grid = Зірки кольорів фото, розмір — за я
 
 # Етап 4 — каркас інтерфейсу
 slider-tip = Перетягніть підпис, щоб змінити (Shift — точно). Подвійний клік — скинути до типового.
+panel-inspector = Інспектор
+insp-empty = Виберіть шар або додайте ефект
+insp-add-effect = + Додати ефект
+insp-doc-size = Документ { $w }×{ $h }
+insp-layer = Шар
+insp-effect = Ефект
+insp-adjust = Корекція
+insp-image = Зображення
+insp-pre-tip = Корекції кольору перед алгоритмом: яскравість, контраст, насиченість…
+insp-params-random = Випадкові параметри й палітра — один крок історії

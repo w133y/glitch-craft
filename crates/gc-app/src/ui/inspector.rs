@@ -1,0 +1,628 @@
+//! Панель «Інспектор»: усе про вибраний шар — шапка (значок, назва, 👁, 🔒) і розділи
+//! «Шар», «Ефект» / «Корекція» / «Зображення», «Параметри», «Перед ефектом», «Постобробка»,
+//! «Розподіл». UI редагує копії даних шару; якщо щось змінилося — `begin_edit` (один крок
+//! історії на серію) і запис у документ.
+use super::widgets::{self, CATEGORIES, category_key, grid, section, section_with};
+use crate::i18n::I18n;
+use crate::state::default_params;
+use crate::{Shell, theme};
+use eframe::egui::{self, RichText};
+use gc_core::{Adjustments, BlendMode, Control, EffectInstance, LayerKind, ParamValue, PostFx};
+
+/// Що попросив Інспектор, крім змін самого шару.
+#[derive(Default)]
+struct Requests {
+    edit_palette: bool,
+    /// «🎲» — нові випадкові параметри (ефект) або варіація (група).
+    vary: bool,
+    /// Експорт ASCII-шару в текст.
+    export_ascii: bool,
+    toggle_visible: bool,
+    toggle_lock: bool,
+    add_effect: bool,
+}
+
+pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
+    let Some(t) = s.tab() else {
+        empty(ui, s, None);
+        return;
+    };
+    let Some(layer) = t.selected.and_then(|id| t.doc.find(id)) else {
+        let size = (t.doc.width, t.doc.height);
+        empty(ui, s, Some(size));
+        return;
+    };
+    let id = layer.id;
+    let locked = t.is_locked(id);
+    let mut name = layer.name.clone();
+    let mut blend = layer.blend;
+    let mut opacity = layer.opacity;
+    let mut falloff = layer.falloff.clone();
+    // Растр і дітей групи не копіюємо: їх тут не редагують.
+    let mut kind = match &layer.kind {
+        LayerKind::Effect(e) => Some(LayerKind::Effect(e.clone())),
+        LayerKind::Adjustment(a) => Some(LayerKind::Adjustment(a.clone())),
+        _ => None,
+    };
+    let t18 = &s.i18n;
+    let mut req = Requests::default();
+    let mut replace = None;
+    let custom: Vec<gc_palette::Palette> = s
+        .palettes
+        .custom
+        .iter()
+        .map(|c| c.palette.clone())
+        .collect();
+
+    header(ui, t18, layer, &mut name, locked, &mut req);
+    if locked {
+        ui.label(RichText::new(t18.tr("props-locked")).color(theme::WARN));
+        ui.disable();
+    }
+    ui.add_space(2.0);
+    let group = match &layer.kind {
+        LayerKind::Group { children } => Some(children.len()),
+        _ => None,
+    };
+    layer_section(ui, t18, id, group, &mut blend, &mut opacity, &mut req);
+    match (&mut kind, &layer.kind) {
+        (Some(LayerKind::Effect(e)), _) => {
+            replace = effect_sections(ui, t18, id, e, &custom, &mut req);
+        }
+        (Some(LayerKind::Adjustment(a)), _) => {
+            if section(
+                ui,
+                ("insp-adjust", id),
+                &t18.tr("insp-adjust"),
+                true,
+                None,
+                Some(&t18.tr("props-reset")),
+                |ui| widgets::adjustments(ui, "adj-layer", t18, a),
+            ) {
+                *a = Adjustments::default();
+            }
+        }
+        (_, LayerKind::Image(il)) => {
+            section(
+                ui,
+                ("insp-image", id),
+                &t18.tr("insp-image"),
+                true,
+                None,
+                None,
+                |ui| {
+                    ui.label(t18.tr_args(
+                        "props-image",
+                        &[
+                            ("w", il.image.width().into()),
+                            ("h", il.image.height().into()),
+                        ],
+                    ));
+                },
+            );
+        }
+        _ => {}
+    }
+    super::falloff::section(ui, t18, id, &mut falloff);
+
+    let changed = name != layer.name
+        || blend != layer.blend
+        || opacity != layer.opacity
+        || falloff != layer.falloff
+        || kind.as_ref().is_some_and(|k| *k != layer.kind);
+    if changed && !locked {
+        s.with_tab(|t| {
+            t.begin_edit(id);
+            let l = t.doc.find_mut(id).expect("selected");
+            l.name = name;
+            l.blend = blend;
+            l.opacity = opacity;
+            l.falloff = falloff;
+            if let Some(k) = kind {
+                l.kind = k;
+            }
+        });
+    }
+    apply(s, id, replace, req);
+}
+
+/// Виконати прохання, які не є простою зміною полів шару.
+fn apply(s: &mut Shell, id: gc_core::LayerId, replace: Option<&'static str>, req: Requests) {
+    if let Some(algo) = replace {
+        s.with_tab(|t| t.replace_algorithm(algo));
+    }
+    if req.vary {
+        s.with_tab(|t| {
+            t.randomize_selected(crate::random::fresh_seed());
+        });
+    }
+    if req.toggle_visible {
+        s.with_tab(|t| {
+            let v = t.doc.find(id).is_some_and(|l| l.visible);
+            t.set_visible(id, !v);
+        });
+    }
+    if req.toggle_lock {
+        s.with_tab(|t| {
+            t.toggle_lock();
+        });
+    }
+    if req.add_effect {
+        s.focus_panel = Some(super::Panel::Effects);
+    }
+    if req.export_ascii {
+        s.export_ascii();
+    }
+    if req.edit_palette
+        && let Some(LayerKind::Effect(e)) = s.tab().and_then(|t| t.doc.find(id)).map(|l| &l.kind)
+    {
+        let name = e.palette.name.clone();
+        let Shell {
+            palette_editor,
+            palettes,
+            ..
+        } = s;
+        palette_editor.open_with(palettes, &name);
+    }
+}
+
+/// Порожній стан: що робити далі.
+fn empty(ui: &mut egui::Ui, s: &mut Shell, size: Option<(u32, u32)>) {
+    ui.add_space(12.0);
+    ui.vertical_centered(|ui| {
+        if let Some((w, h)) = size {
+            ui.label(
+                RichText::new(
+                    s.i18n
+                        .tr_args("insp-doc-size", &[("w", w.into()), ("h", h.into())]),
+                )
+                .color(theme::TEXT_DIM),
+            );
+            ui.add_space(6.0);
+        }
+        ui.label(RichText::new(s.tr("insp-empty")).color(theme::TEXT_DIM));
+        if size.is_some() {
+            ui.add_space(8.0);
+            if ui.button(s.tr("insp-add-effect")).clicked() {
+                s.focus_panel = Some(super::Panel::Effects);
+            }
+        }
+    });
+}
+
+/// Значок типу шару (як у панелі «Шари»).
+pub fn kind_icon(k: &LayerKind) -> &'static str {
+    match k {
+        LayerKind::Effect(_) => "✨",
+        LayerKind::Adjustment(_) => "◑",
+        LayerKind::Image(_) => "🖼",
+        LayerKind::Group { .. } => "📁",
+    }
+}
+
+fn header(
+    ui: &mut egui::Ui,
+    t: &I18n,
+    layer: &gc_core::Layer,
+    name: &mut String,
+    locked: bool,
+    req: &mut Requests,
+) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(kind_icon(&layer.kind)).size(16.0));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            req.toggle_lock = ui
+                .selectable_label(locked, "🔒")
+                .on_hover_text(t.tr("layer-lock"))
+                .clicked();
+            req.toggle_visible = ui
+                .selectable_label(layer.visible, "👁")
+                .on_hover_text(t.tr("layers-visible"))
+                .clicked();
+            ui.add_enabled(
+                !locked,
+                egui::TextEdit::singleline(name)
+                    .hint_text(t.tr("props-name"))
+                    .desired_width(f32::INFINITY),
+            );
+        });
+    });
+}
+
+/// «Шар»: режим накладання й непрозорість; для групи — «Сила» і «🎲 Варіація».
+fn layer_section(
+    ui: &mut egui::Ui,
+    t: &I18n,
+    id: gc_core::LayerId,
+    group: Option<usize>,
+    blend: &mut BlendMode,
+    opacity: &mut f32,
+    req: &mut Requests,
+) {
+    let reset = section(
+        ui,
+        ("insp-layer", id),
+        &t.tr("insp-layer"),
+        true,
+        None,
+        Some(&t.tr("props-reset")),
+        |ui| {
+            if let Some(n) = group {
+                ui.label(
+                    RichText::new(t.tr_args("props-group", &[("n", n.into())]))
+                        .color(theme::TEXT_DIM),
+                );
+            }
+            grid(ui, ("insp-layer-grid", id), |ui| {
+                ui.label(t.tr("layers-blend"));
+                widgets::blend_combo(ui, "layer-blend", t, blend);
+                ui.end_row();
+                // Порівнюємо відсотки, щоб не писати шум округлення.
+                let before = (*opacity * 100.0).round();
+                let mut pct = before;
+                let label = if group.is_some() {
+                    t.tr("props-strength")
+                } else {
+                    t.tr("layers-opacity")
+                };
+                widgets::slider_d(ui, &label, &mut pct, 0.0..=100.0, 1.0, 100.0);
+                if pct != before {
+                    *opacity = pct / 100.0;
+                }
+            });
+            if group.is_some() {
+                ui.horizontal(|ui| {
+                    req.vary |= ui
+                        .button(t.tr("props-vary"))
+                        .on_hover_text(t.tr("props-vary-tip"))
+                        .clicked();
+                    widgets::info(ui, &t.tr("props-strength-hint"));
+                });
+            }
+        },
+    );
+    if reset {
+        *blend = BlendMode::Normal;
+        *opacity = 1.0;
+    }
+}
+
+fn random_seed() -> u64 {
+    crate::random::Rng::new(crate::random::fresh_seed()).next_u64() % 1_000_000
+}
+
+/// Діалог вибору файлу для контрола `File`.
+fn pick_file(t: &I18n, kind: gc_core::FileKind) -> Option<std::path::PathBuf> {
+    let d = rfd::FileDialog::new();
+    match kind {
+        gc_core::FileKind::Font => d.add_filter(t.tr("dlg-fonts"), &["ttf", "otf"]),
+        gc_core::FileKind::Image => {
+            d.add_filter(t.tr("dlg-images"), &["png", "jpg", "jpeg", "webp"])
+        }
+    }
+    .pick_file()
+}
+
+/// Розділи шару-ефекту. Повертає новий алгоритм, якщо його вибрано в списку.
+fn effect_sections(
+    ui: &mut egui::Ui,
+    t: &I18n,
+    id: gc_core::LayerId,
+    e: &mut EffectInstance,
+    custom: &[gc_palette::Palette],
+    req: &mut Requests,
+) -> Option<&'static str> {
+    let meta = gc_algos::get(&e.algo_id).map(|x| x.meta());
+    let mut replace = None;
+    let desc = meta.map(|m| widgets::fx_description(t, m));
+    section(
+        ui,
+        ("insp-effect", id),
+        &t.tr("insp-effect"),
+        true,
+        desc.as_deref(),
+        None,
+        |ui| replace = effect_head(ui, t, e, custom, req),
+    );
+    if let Some(meta) = meta {
+        let mut vary = false;
+        let reset = section_with(
+            ui,
+            ("insp-params", id),
+            &t.tr("props-params"),
+            true,
+            None,
+            Some(&t.tr("props-reset")),
+            |ui| {
+                if !meta.controls.is_empty() {
+                    vary = ui
+                        .add(egui::Button::new("🎲").frame(false))
+                        .on_hover_text(t.tr("insp-params-random"))
+                        .clicked();
+                }
+            },
+            |ui| params(ui, t, meta, e, req),
+        );
+        req.vary |= vary;
+        if reset {
+            e.params = default_params(&e.algo_id);
+        }
+    }
+    if section(
+        ui,
+        ("insp-pre", id),
+        &t.tr("props-pre"),
+        e.pre.enabled,
+        Some(&t.tr("insp-pre-tip")),
+        Some(&t.tr("props-reset")),
+        |ui| widgets::adjustments(ui, "pre", t, &mut e.pre),
+    ) {
+        e.pre = Adjustments::default();
+    }
+    let n = super::postfx::enabled_count(&e.post);
+    let title = if n > 0 {
+        format!("{} ({n})", t.tr("panel-postfx"))
+    } else {
+        t.tr("panel-postfx")
+    };
+    if section(
+        ui,
+        ("insp-post", id),
+        &title,
+        n > 0,
+        Some(&t.tr("post-hint")),
+        Some(&t.tr("props-reset")),
+        |ui| super::postfx::cards(ui, t, &mut e.post),
+    ) {
+        e.post = PostFx::default();
+    }
+    replace
+}
+
+/// Алгоритм, палітра, глибина кольору, розмір пікселя, поріг і seed.
+fn effect_head(
+    ui: &mut egui::Ui,
+    t: &I18n,
+    e: &mut EffectInstance,
+    custom: &[gc_palette::Palette],
+    req: &mut Requests,
+) -> Option<&'static str> {
+    let meta = gc_algos::get(&e.algo_id).map(|x| x.meta());
+    let mut replace = None;
+    grid(ui, "props-effect", |ui| {
+        ui.label(t.tr("props-algorithm"));
+        let current = meta.map_or(e.algo_id.as_str(), |m| m.name);
+        egui::ComboBox::from_id_salt("algo")
+            .selected_text(current)
+            .width(ui.available_width())
+            .height(480.0)
+            .show_ui(ui, |ui| {
+                for cat in CATEGORIES {
+                    ui.label(
+                        RichText::new(t.tr(category_key(cat)))
+                            .color(theme::TEXT_DIM)
+                            .small(),
+                    );
+                    for m in gc_algos::all()
+                        .iter()
+                        .map(|x| x.meta())
+                        .filter(|m| m.category == cat)
+                    {
+                        if ui.selectable_label(m.id == e.algo_id, m.name).clicked()
+                            && m.id != e.algo_id
+                        {
+                            replace = Some(m.id);
+                        }
+                    }
+                }
+            });
+        ui.end_row();
+        let Some(meta) = meta else { return };
+        let f = meta.features;
+        if f.palette {
+            ui.label(t.tr("props-palette"));
+            ui.vertical(|ui| {
+                palette_combo(ui, t, e, custom);
+                ui.horizontal(|ui| {
+                    if ui
+                        .small_button("✏")
+                        .on_hover_text(t.tr("pal-edit"))
+                        .clicked()
+                    {
+                        req.edit_palette = true;
+                    }
+                    widgets::swatches(ui, &e.palette.colors);
+                });
+            });
+            ui.end_row();
+        }
+        if f.depth {
+            ui.label(t.tr("props-depth"));
+            ui.spacing_mut().slider_width = (ui.available_width() - 64.0).max(60.0);
+            ui.add(egui::Slider::new(&mut e.color_depth, 2..=256));
+            ui.end_row();
+        }
+        if f.dpi {
+            ui.label(t.tr("props-dpi"));
+            ui.add(egui::Slider::new(&mut e.dpi_scale, 1..=16));
+            ui.end_row();
+        }
+        if f.lum {
+            widgets::slider_d(
+                ui,
+                &t.tr("props-lum"),
+                &mut e.lum_threshold,
+                -1.0..=1.0,
+                0.01,
+                0.0,
+            );
+        }
+        ui.label(t.tr("props-seed"));
+        ui.horizontal(|ui| {
+            ui.add(egui::DragValue::new(&mut e.seed));
+            if ui
+                .small_button("🎲")
+                .on_hover_text(t.tr("props-randomize"))
+                .clicked()
+            {
+                e.seed = random_seed();
+            }
+        });
+        ui.end_row();
+    });
+    replace
+}
+
+fn palette_combo(
+    ui: &mut egui::Ui,
+    t: &I18n,
+    e: &mut EffectInstance,
+    custom: &[gc_palette::Palette],
+) {
+    egui::ComboBox::from_id_salt("palette")
+        .selected_text(&e.palette.name)
+        .width(ui.available_width())
+        .height(480.0)
+        .show_ui(ui, |ui| {
+            if !custom.is_empty() {
+                ui.label(
+                    RichText::new(t.tr("pal-custom"))
+                        .color(theme::ACCENT)
+                        .small(),
+                );
+                for p in custom {
+                    if ui
+                        .selectable_label(p.name == e.palette.name, &p.name)
+                        .clicked()
+                    {
+                        e.palette = p.clone();
+                    }
+                }
+            }
+            let mut cat = "";
+            for p in gc_palette::builtin() {
+                if p.category != cat {
+                    cat = &p.category;
+                    ui.label(RichText::new(cat).color(theme::TEXT_DIM).small());
+                }
+                if ui
+                    .selectable_label(p.name == e.palette.name, &p.name)
+                    .clicked()
+                {
+                    e.palette = p.clone();
+                }
+            }
+        });
+}
+
+/// Контроли алгоритму.
+fn params(
+    ui: &mut egui::Ui,
+    t: &I18n,
+    meta: &gc_algos::EffectMeta,
+    e: &mut EffectInstance,
+    req: &mut Requests,
+) {
+    if meta.controls.is_empty() {
+        ui.label(RichText::new(t.tr("props-no-params")).color(theme::TEXT_DIM));
+    }
+    grid(ui, "props-params", |ui| {
+        for c in meta.controls {
+            if !gc_algos::text::control_shown(meta.id, c.id, &e.params) {
+                continue;
+            }
+            control(ui, t, c, e);
+        }
+    });
+    if meta.id == "ascii"
+        && ui
+            .button(t.tr("file-export-ascii"))
+            .on_hover_text(t.tr("file-export-ascii-tip"))
+            .clicked()
+    {
+        req.export_ascii = true;
+    }
+}
+
+fn control(ui: &mut egui::Ui, t: &I18n, c: &gc_core::ControlDef, e: &mut EffectInstance) {
+    let label = widgets::ctl_label(t, c.label);
+    match c.control {
+        Control::Slider {
+            min,
+            max,
+            step,
+            default,
+        } => {
+            let mut v = e.params.num(c.id);
+            widgets::slider_f64_d(ui, &label, &mut v, min..=max, step, "", default);
+            e.params.set(c.id, v);
+        }
+        Control::Dial { default } => {
+            let mut v = e.params.num(c.id);
+            widgets::slider_f64_d(ui, &label, &mut v, 0.0..=360.0, 1.0, "°", default);
+            e.params.set(c.id, v);
+        }
+        Control::Toggle { .. } => {
+            let mut v = e.params.flag(c.id);
+            widgets::check(ui, &label, &mut v);
+            e.params.set(c.id, v);
+        }
+        Control::Dropdown { options, .. } => {
+            ui.label(&label);
+            let mut v = e.params.text(c.id).to_string();
+            egui::ComboBox::from_id_salt(("dd", c.id))
+                .selected_text(widgets::opt_label(t, &v))
+                .width(ui.available_width())
+                .show_ui(ui, |ui| {
+                    for o in options {
+                        ui.selectable_value(&mut v, o.to_string(), widgets::opt_label(t, o));
+                    }
+                });
+            e.params.0.insert(c.id.into(), ParamValue::Text(v));
+            ui.end_row();
+        }
+        Control::Text {
+            max_len, multiline, ..
+        } => {
+            ui.label(&label);
+            let mut v = e.params.text(c.id).to_string();
+            let edit = if multiline {
+                egui::TextEdit::multiline(&mut v).desired_rows(3)
+            } else {
+                egui::TextEdit::singleline(&mut v)
+            };
+            ui.add(edit.char_limit(max_len).desired_width(f32::INFINITY));
+            e.params.0.insert(c.id.into(), ParamValue::Text(v));
+            ui.end_row();
+        }
+        Control::File { kind } => {
+            ui.label(&label);
+            let mut v = e.params.text(c.id).to_string();
+            ui.horizontal(|ui| {
+                let name = std::path::Path::new(&v)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string());
+                let shown = name.clone().unwrap_or_else(|| t.tr("props-file-none"));
+                if ui
+                    .small_button("…")
+                    .on_hover_text(t.tr("props-file-pick"))
+                    .clicked()
+                    && let Some(p) = pick_file(t, kind)
+                {
+                    v = p.display().to_string();
+                }
+                if name.is_some()
+                    && ui
+                        .small_button("✖")
+                        .on_hover_text(t.tr("props-file-clear"))
+                        .clicked()
+                {
+                    v.clear();
+                }
+                ui.add(egui::Label::new(shown).truncate()).on_hover_text(&v);
+            });
+            e.params.0.insert(c.id.into(), ParamValue::Text(v));
+            ui.end_row();
+        }
+    }
+}

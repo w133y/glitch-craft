@@ -31,7 +31,6 @@ window-reset = Reset panel layout
 help-about = About
 about-text = Glitch Craft — artistic dithering and glitch effects. Stage 1.
 panel-effects = Effects
-panel-properties = Properties
 panel-layers = Layers
 panel-history = History
 effects-search = Search effects…
@@ -45,7 +44,6 @@ cat-glitch = Glitch
 cat-special = Special
 cat-halftone = Halftone
 cat-text = Text & Symbols
-props-none = Select a layer in the Layers panel
 props-name = Name
 props-algorithm = Algorithm
 props-palette = Palette
@@ -420,12 +418,6 @@ tryon-label = Trying on: { $name }
 tryon-apply = Apply (Enter)
 tryon-cancel = Cancel (Esc)
 panel-postfx = Post-processing
-props-post-link = { $n ->
-    [0] Post-processing: off
-   *[other] Post-processing: { $n } on
-}
-post-no-effect = Select an effect layer to set up its post-processing.
-post-for = Post-processing of “{ $name }”
 post-hint = Effects after the main algorithm: switch a card on to show its settings.
 fx-adjust-desc = Brightness, contrast, saturation, gamma of the result.
 fx-tint-desc = A color fill over the result with a blend mode.
@@ -724,3 +716,13 @@ pdesc-star-grid = Stars in the photo's colours, sized by brightness (2 layers).
 
 # Етап 4 — каркас інтерфейсу
 slider-tip = Drag the label to change (Shift for fine steps). Double-click to reset to default.
+panel-inspector = Inspector
+insp-empty = Select a layer or add an effect
+insp-add-effect = + Add effect
+insp-doc-size = Document { $w }×{ $h }
+insp-layer = Layer
+insp-effect = Effect
+insp-adjust = Adjustment
+insp-image = Image
+insp-pre-tip = Colour corrections before the algorithm: brightness, contrast, saturation…
+insp-params-random = Random parameters and palette — one history step

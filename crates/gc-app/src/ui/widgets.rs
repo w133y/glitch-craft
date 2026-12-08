@@ -269,6 +269,21 @@ pub fn section(
     reset_tip: Option<&str>,
     body: impl FnOnce(&mut egui::Ui),
 ) -> bool {
+    section_with(ui, id, title, default_open, tip, reset_tip, |_| {}, body)
+}
+
+/// Як [`section`], але з додатковими кнопками в заголовку (праворуч, лівіше від «⟲»).
+#[allow(clippy::too_many_arguments)]
+pub fn section_with(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    title: &str,
+    default_open: bool,
+    tip: Option<&str>,
+    reset_tip: Option<&str>,
+    actions: impl FnOnce(&mut egui::Ui),
+    body: impl FnOnce(&mut egui::Ui),
+) -> bool {
     let id = ui.make_persistent_id(id);
     let mut reset = false;
     egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, default_open)
@@ -277,14 +292,15 @@ pub fn section(
             if let Some(t) = tip {
                 info(ui, t);
             }
-            if let Some(rt) = reset_tip {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let Some(rt) = reset_tip {
                     reset = ui
                         .add(egui::Button::new("⟲").frame(false))
                         .on_hover_text(rt)
                         .clicked();
-                });
-            }
+                }
+                actions(ui);
+            });
         })
         .body(body);
     reset
