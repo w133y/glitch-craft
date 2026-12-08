@@ -117,6 +117,9 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     if req.open_post {
         s.focus_panel = Some(super::Panel::PostFx);
     }
+    if req.export_ascii {
+        s.export_ascii();
+    }
     if req.edit_palette
         && let Some(LayerKind::Effect(e)) = s.tab().and_then(|t| t.doc.find(id)).map(|l| &l.kind)
     {
@@ -154,6 +157,8 @@ struct Requests {
     edit_palette: bool,
     /// «🎲 Варіація» для групи.
     vary: bool,
+    /// Експорт ASCII-шару в текст.
+    export_ascii: bool,
 }
 
 fn effect(
@@ -309,6 +314,9 @@ fn effect(
         }
         grid(ui, "props-params", |ui| {
             for c in meta.controls {
+                if !gc_algos::text::control_shown(meta.id, c.id, &e.params) {
+                    continue;
+                }
                 let label = widgets::ctl_label(t, c.label);
                 match c.control {
                     Control::Slider { min, max, step, .. } => {
@@ -390,6 +398,14 @@ fn effect(
                 }
             }
         });
+        if meta.id == "ascii"
+            && ui
+                .button(t.tr("file-export-ascii"))
+                .on_hover_text(t.tr("file-export-ascii-tip"))
+                .clicked()
+        {
+            req.export_ascii = true;
+        }
     }
     ui.separator();
     egui::CollapsingHeader::new(RichText::new(t.tr("props-pre")).strong())

@@ -660,3 +660,6 @@ props-file-none = (вбудований)
 props-file-pick = Вибрати файл…
 props-file-clear = Прибрати файл
 dlg-fonts = Шрифти
+file-export-ascii = Експорт ASCII…
+file-export-ascii-tip = Зберегти символи вибраного шару ASCII як текст (.txt) або кольоровий HTML. Спершу виберіть шар ASCII.
+dlg-text = Текст

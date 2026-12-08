@@ -47,6 +47,18 @@ pub fn menu(ui: &mut egui::Ui, s: &mut Shell) {
             if item(ui, s.tr("menu-export"), "Ctrl+Alt+E", has_doc) {
                 s.open_export();
             }
+            let tip = s.tr("file-export-ascii-tip");
+            if ui
+                .add_enabled(
+                    s.ascii_layer().is_some(),
+                    egui::Button::new(s.tr("file-export-ascii")),
+                )
+                .on_hover_text(&tip)
+                .on_disabled_hover_text(&tip)
+                .clicked()
+            {
+                s.export_ascii();
+            }
             if item(ui, s.tr("file-close"), "Ctrl+W", has_doc) {
                 s.close_tab(s.active);
             }
