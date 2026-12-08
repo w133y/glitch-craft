@@ -427,6 +427,18 @@ impl DocTab {
         self.add_layer(LayerKind::Adjustment(Adjustments::default()), name)
     }
 
+    /// Інструмент лінзи: шар корекції з готовим розподілом (один крок історії).
+    pub fn add_lens_tool(&mut self, tool: crate::ui::falloff::LensTool, name: &str) -> LayerId {
+        let (adj, falloff) = tool.layer();
+        let id = self.doc.alloc_id();
+        let (parent, index) = self.insert_point();
+        let mut layer = Layer::new(id, name, LayerKind::Adjustment(adj));
+        layer.falloff = Some(falloff);
+        self.push(Box::new(AddLayer::new(parent, index, layer)));
+        self.selected = Some(id);
+        id
+    }
+
     /// Підняти (`up = true`) або опустити вибраний шар серед сусідів.
     pub fn move_selected(&mut self, up: bool) {
         let Some(id) = self.selected else { return };

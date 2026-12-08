@@ -73,6 +73,8 @@ pub fn menu(ui: &mut egui::Ui, s: &mut Shell) {
         ui.menu_button(s.tr("menu-image"), |ui| super::image_menu::menu(ui, s));
         ui.menu_button(s.tr("menu-layer"), |ui| layer_menu(ui, s));
         ui.menu_button(s.tr("menu-effects"), |ui| {
+            lens_menu(ui, s);
+            ui.separator();
             for cat in CATEGORIES {
                 ui.add_enabled_ui(has_doc, |ui| {
                     ui.menu_button(s.tr(category_key(cat)), |ui| {
@@ -156,6 +158,32 @@ fn layer_menu(ui: &mut egui::Ui, s: &mut Shell) {
             &[Act::Rasterize, Act::MergeDown, Act::Flatten],
         ],
     );
+    ui.separator();
+    lens_menu(ui, s);
+}
+
+/// «Лінза й світло»: шари корекції з готовим розподілом.
+fn lens_menu(ui: &mut egui::Ui, s: &mut Shell) {
+    use super::falloff::LensTool;
+    let has_doc = s.tab().is_some();
+    ui.add_enabled_ui(has_doc, |ui| {
+        ui.menu_button(s.tr("lens-menu"), |ui| {
+            for tool in LensTool::ALL {
+                let name = s.tr(tool.key());
+                if ui
+                    .button(&name)
+                    .on_hover_text(s.tr(&tool.tip_key()))
+                    .clicked()
+                {
+                    s.with_tab(|t| {
+                        t.add_lens_tool(tool, &name);
+                    });
+                    s.focus_panel = Some(super::Panel::Properties);
+                    ui.close();
+                }
+            }
+        });
+    });
 }
 
 fn tool_key(t: Tool) -> &'static str {
