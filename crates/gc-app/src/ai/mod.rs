@@ -2,6 +2,7 @@
 pub mod bridge;
 pub mod engine;
 pub mod headless;
+pub mod live;
 pub mod tools;
 
 pub use engine::{Host, Reply, call};
