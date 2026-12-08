@@ -122,6 +122,9 @@ pub struct Shell {
     pub renders: HashMap<u64, TabRender>,
     pub message: Option<Message>,
     pub effects_filter: String,
+    /// Пошук і категорія в галереї пресетів.
+    pub presets_filter: String,
+    pub presets_cat: Option<presets::PresetCat>,
     pub space_down: bool,
     pub show_about: bool,
     /// Вікно «Гарячі клавіші» (F1).
@@ -200,6 +203,8 @@ impl Shell {
             renders: HashMap::new(),
             message: None,
             effects_filter: String::new(),
+            presets_filter: String::new(),
+            presets_cat: None,
             space_down: false,
             show_about: false,
             show_shortcuts: false,
