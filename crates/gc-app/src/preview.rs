@@ -93,6 +93,7 @@ pub fn scale_layers(layers: &mut [Layer], s: f64) {
                     *length *= s;
                 }
             }
+            LayerKind::Path(p) => p.scale(s as f32),
             LayerKind::Effect(_) | LayerKind::Adjustment(_) => {}
         }
     }

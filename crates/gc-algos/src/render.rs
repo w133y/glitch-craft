@@ -279,6 +279,17 @@ impl Renderer {
         match &l.kind {
             LayerKind::Image(im) => Some(Pix::Image(im)),
             LayerKind::Text(t) => self.text_raster(l, t, w, h).map(Pix::Text),
+            LayerKind::Path(p) => {
+                let k = hash_parts(&[&content_key(l), &w.to_le_bytes(), &h.to_le_bytes()]);
+                if self.text.len() > 64 {
+                    self.text.clear();
+                }
+                self.text
+                    .entry(k)
+                    .or_insert_with(|| crate::path::rasterize(p, w, h).map(Arc::new))
+                    .clone()
+                    .map(Pix::Text)
+            }
             _ => None,
         }
     }
@@ -286,7 +297,7 @@ impl Renderer {
     /// Альфа шару як основи обтравки (без урахування видимості).
     fn base_alpha(&mut self, l: &Layer, w: u32, h: u32) -> Option<Mask> {
         let own = match &l.kind {
-            LayerKind::Image(_) | LayerKind::Text(_) => {
+            LayerKind::Image(_) | LayerKind::Text(_) | LayerKind::Path(_) => {
                 let mut m = Mask::filled(w, h, 0);
                 if let Some(p) = self.placed(l, w, h) {
                     let (img, x, y) = p.parts();
@@ -332,7 +343,7 @@ impl Renderer {
         h: u32,
     ) -> crate::style::Plane {
         match &l.kind {
-            LayerKind::Image(_) | LayerKind::Text(_) => {
+            LayerKind::Image(_) | LayerKind::Text(_) | LayerKind::Path(_) => {
                 let mut m = Mask::filled(w, h, 0);
                 if let Some(p) = self.placed(l, w, h) {
                     let (img, x, y) = p.parts();
@@ -528,21 +539,23 @@ impl Renderer {
                 _ => acc.clone(),
             };
             acc = match &l.kind {
-                LayerKind::Image(_) | LayerKind::Text(_) => match self.placed(l, w, h) {
-                    Some(p) => {
-                        let (img, x, y) = p.parts();
-                        Arc::new(source_over(
-                            &backdrop,
-                            img,
-                            x,
-                            y,
-                            l.blend,
-                            opacity,
-                            mask.as_deref(),
-                        ))
+                LayerKind::Image(_) | LayerKind::Text(_) | LayerKind::Path(_) => {
+                    match self.placed(l, w, h) {
+                        Some(p) => {
+                            let (img, x, y) = p.parts();
+                            Arc::new(source_over(
+                                &backdrop,
+                                img,
+                                x,
+                                y,
+                                l.blend,
+                                opacity,
+                                mask.as_deref(),
+                            ))
+                        }
+                        None => backdrop,
                     }
-                    None => backdrop,
-                },
+                }
                 kind => {
                     let out = if let Some(o) = self.lookup(&out_key) {
                         o

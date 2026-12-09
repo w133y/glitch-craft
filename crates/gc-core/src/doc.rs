@@ -129,8 +129,12 @@ pub enum LayerKind {
     Effect(Box<EffectInstance>),
     Adjustment(Adjustments),
     Image(ImageLayer),
-    Group { children: Vec<Layer> },
+    Group {
+        children: Vec<Layer>,
+    },
     Text(Box<crate::text::TextLayer>),
+    /// Контур пера із заливкою / обведенням.
+    Path(Box<crate::path::PathLayer>),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

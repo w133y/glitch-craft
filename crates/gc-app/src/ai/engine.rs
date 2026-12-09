@@ -412,6 +412,7 @@ fn kind_name(k: &LayerKind) -> &'static str {
         LayerKind::Image(_) => "image",
         LayerKind::Group { .. } => "group",
         LayerKind::Text(_) => "text",
+        LayerKind::Path(_) => "path",
     }
 }
 
@@ -470,6 +471,10 @@ fn layer_json(l: &Layer) -> Value {
         }
         LayerKind::Group { children } => {
             v["children"] = children.iter().map(layer_json).collect();
+        }
+        LayerKind::Path(p) => {
+            v["nodes"] = p.nodes.len().into();
+            v["closed"] = p.closed.into();
         }
         LayerKind::Adjustment(_) => {}
     }

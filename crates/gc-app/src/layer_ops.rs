@@ -520,6 +520,27 @@ impl DocTab {
         id
     }
 
+    /// Новий шар-контур над вибраним.
+    pub fn add_path(&mut self, name: &str, path: gc_core::PathLayer) -> LayerId {
+        let id = self.add_layer(LayerKind::Path(Box::new(path)), name);
+        self.extra.clear();
+        id
+    }
+
+    /// Змінити вузли шару-контуру (серія змін — один крок історії «Edit path»).
+    pub fn edit_path(&mut self, id: LayerId, f: impl FnOnce(&mut gc_core::PathLayer)) -> bool {
+        if !matches!(self.doc.find(id).map(|l| &l.kind), Some(LayerKind::Path(_)))
+            || self.check_locked(id)
+        {
+            return false;
+        }
+        self.begin_edit_as(id, "Edit path");
+        if let Some(LayerKind::Path(p)) = self.doc.find_mut(id).map(|l| &mut l.kind) {
+            f(p);
+        }
+        true
+    }
+
     /// Зсунути вибраний шар-зображення або текст (серія зсувів — один крок історії).
     pub fn nudge(&mut self, dx: i32, dy: i32) -> bool {
         let Some(id) = self.selected else {
@@ -528,6 +549,7 @@ impl DocTab {
         let label = match self.doc.find(id).map(|l| &l.kind) {
             Some(LayerKind::Image(_)) => "Move image",
             Some(LayerKind::Text(_)) => "Move text",
+            Some(LayerKind::Path(_)) => "Move path",
             _ => return false,
         };
         if self.check_locked(id) {
@@ -543,6 +565,7 @@ impl DocTab {
                 t.x += dx as f32;
                 t.y += dy as f32;
             }
+            Some(LayerKind::Path(p)) => p.translate(dx as f32, dy as f32),
             _ => {}
         }
         true

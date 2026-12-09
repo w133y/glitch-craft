@@ -1,39 +1,7 @@
 //! Виділення області: фігура (прямокутник / еліпс / ласо / перо) з розтушовуванням → маска документа.
+pub use gc_core::path::{PenNode, Pt, coverage, pen_polyline};
 use gc_core::{Image, Mask};
 use std::sync::Arc;
-
-pub type Pt = [f32; 2];
-
-/// Вузол пера: точка й дві ручки Безьє (зсуви від точки; нулі — кутовий вузол).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PenNode {
-    pub p: Pt,
-    pub h_in: Pt,
-    pub h_out: Pt,
-}
-
-impl PenNode {
-    pub fn corner(p: Pt) -> Self {
-        Self {
-            p,
-            h_in: [0.0; 2],
-            h_out: [0.0; 2],
-        }
-    }
-
-    /// Гладкий вузол: вихідна ручка `h`, вхідна — дзеркальна.
-    pub fn smooth(p: Pt, h: Pt) -> Self {
-        Self {
-            p,
-            h_in: [-h[0], -h[1]],
-            h_out: h,
-        }
-    }
-
-    pub fn is_corner(&self) -> bool {
-        self.h_in == [0.0; 2] && self.h_out == [0.0; 2]
-    }
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
@@ -224,7 +192,6 @@ pub struct Selection {
 }
 
 const ELLIPSE_SEGMENTS: usize = 128;
-const SUB: usize = 4;
 
 fn bounds(a: Pt, b: Pt) -> (Pt, Pt) {
     (
@@ -274,149 +241,6 @@ impl Shape {
         }
         hi[0] - lo[0] >= 2.0 && hi[1] - lo[1] >= 2.0
     }
-}
-
-fn add(a: Pt, b: Pt) -> Pt {
-    [a[0] + b[0], a[1] + b[1]]
-}
-
-fn dist(a: Pt, b: Pt) -> f32 {
-    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
-}
-
-/// Точка на відрізку `a`→`b` за `d` пікселів від `a`.
-fn toward(a: Pt, b: Pt, d: f32) -> Pt {
-    let l = dist(a, b).max(1e-6);
-    [a[0] + (b[0] - a[0]) * d / l, a[1] + (b[1] - a[1]) * d / l]
-}
-
-fn cubic(out: &mut Vec<Pt>, p0: Pt, c1: Pt, c2: Pt, p3: Pt) {
-    let n = ((dist(p0, c1) + dist(c1, c2) + dist(c2, p3)) / 4.0).clamp(4.0, 96.0) as usize;
-    for i in 1..=n {
-        let t = i as f32 / n as f32;
-        let u = 1.0 - t;
-        let (b0, b1, b2, b3) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
-        out.push([
-            b0 * p0[0] + b1 * c1[0] + b2 * c2[0] + b3 * p3[0],
-            b0 * p0[1] + b1 * c1[1] + b2 * c2[1] + b3 * p3[1],
-        ]);
-    }
-}
-
-/// Ламана контуру пера. Кутові вузли з `round` > 0 зрізаються дугою (квадратична
-/// крива через кут) на частку `round` половини коротшого сусіднього відрізка.
-/// Незамкнений контур (чернетка) кінцевих вузлів не заокруглює.
-pub fn pen_polyline(nodes: &[PenNode], round: f32, closed: bool) -> Vec<Pt> {
-    let n = nodes.len();
-    if n == 0 {
-        return Vec::new();
-    }
-    let round = round.clamp(0.0, 1.0);
-    // Для кожного вузла: точка входу, точка виходу й дуга між ними.
-    let ends: Vec<(Pt, Pt, Vec<Pt>)> = (0..n)
-        .map(|i| {
-            let q = nodes[i];
-            let has_nb = closed || (i > 0 && i + 1 < n);
-            if round <= 0.0 || !q.is_corner() || !has_nb || n < 3 {
-                return (q.p, q.p, Vec::new());
-            }
-            let (prev, next) = (nodes[(i + n - 1) % n].p, nodes[(i + 1) % n].p);
-            let d = round * 0.5 * dist(q.p, prev).min(dist(q.p, next));
-            let (a, b) = (toward(q.p, prev, d), toward(q.p, next, d));
-            let arc = (1..12)
-                .map(|k| {
-                    let t = k as f32 / 12.0;
-                    let u = 1.0 - t;
-                    [
-                        u * u * a[0] + 2.0 * u * t * q.p[0] + t * t * b[0],
-                        u * u * a[1] + 2.0 * u * t * q.p[1] + t * t * b[1],
-                    ]
-                })
-                .collect();
-            (a, b, arc)
-        })
-        .collect();
-    let mut out = Vec::new();
-    let segs = if closed { n } else { n - 1 };
-    out.push(ends[0].0);
-    for i in 0..n {
-        let (a, b, arc) = &ends[i];
-        if a != b {
-            out.extend(arc);
-            out.push(*b);
-        }
-        if i >= segs {
-            break;
-        }
-        let j = (i + 1) % n;
-        let (p0, p3) = (*b, ends[j].0);
-        if nodes[i].h_out == [0.0; 2] && nodes[j].h_in == [0.0; 2] {
-            out.push(p3);
-        } else {
-            cubic(
-                &mut out,
-                p0,
-                add(p0, nodes[i].h_out),
-                add(p3, nodes[j].h_in),
-                p3,
-            );
-        }
-    }
-    // У замкненому контурі остання точка збігається з першою.
-    if closed && out.len() > 1 && dist(out[0], out[out.len() - 1]) < 1e-4 {
-        out.pop();
-    }
-    out
-}
-
-/// Покриття багатокутника (even-odd) з антиаліасингом: 4 підрядки, точні горизонтальні відрізки.
-pub fn coverage(poly: &[Pt], w: u32, h: u32) -> Vec<f32> {
-    let (w_us, h_us) = (w as usize, h as usize);
-    let mut cov = vec![0f32; w_us * h_us];
-    if poly.len() < 3 {
-        return cov;
-    }
-    let ymin = poly
-        .iter()
-        .map(|p| p[1])
-        .fold(f32::INFINITY, f32::min)
-        .floor()
-        .max(0.0) as usize;
-    let ymax = (poly
-        .iter()
-        .map(|p| p[1])
-        .fold(f32::NEG_INFINITY, f32::max)
-        .ceil() as isize)
-        .clamp(0, h as isize) as usize;
-    let mut xs = Vec::new();
-    for y in ymin..ymax {
-        let row = &mut cov[y * w_us..(y + 1) * w_us];
-        for sub in 0..SUB {
-            let sy = y as f32 + (sub as f32 + 0.5) / SUB as f32;
-            xs.clear();
-            for i in 0..poly.len() {
-                let (p, q) = (poly[i], poly[(i + 1) % poly.len()]);
-                if (p[1] <= sy) != (q[1] <= sy) {
-                    xs.push(p[0] + (sy - p[1]) / (q[1] - p[1]) * (q[0] - p[0]));
-                }
-            }
-            xs.sort_by(f32::total_cmp);
-            for &[a, b] in xs.as_chunks::<2>().0 {
-                let (x0, x1) = (a.clamp(0.0, w as f32), b.clamp(0.0, w as f32));
-                if x1 <= x0 {
-                    continue;
-                }
-                let (first, last) = (x0.floor() as usize, (x1.ceil() as usize).min(w_us));
-                for (px, c) in row.iter_mut().enumerate().take(last).skip(first) {
-                    let o = x1.min(px as f32 + 1.0) - x0.max(px as f32);
-                    if o > 0.0 {
-                        *c += o / SUB as f32;
-                    }
-                }
-            }
-        }
-    }
-    cov
 }
 
 /// Розмиття ≈ гаусом (3 проходи box blur по рядках і стовпцях).

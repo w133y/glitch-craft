@@ -39,6 +39,7 @@ fn sanitize_in(layers: &mut Vec<Layer>, warnings: &mut Vec<String>) {
             LayerKind::Adjustment(a) => a.clamp(),
             LayerKind::Group { children } => sanitize_in(children, warnings),
             LayerKind::Text(t) => t.sanitize(),
+            LayerKind::Path(p) => p.sanitize(),
             LayerKind::Image(_) => {}
         }
         if let Some(f) = &mut l.falloff {

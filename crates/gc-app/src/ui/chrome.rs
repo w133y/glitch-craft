@@ -512,6 +512,32 @@ fn tool_options(ui: &mut egui::Ui, s: &mut Shell) {
                 super::widgets::info(ui, &s.tr("pen-hint"));
                 small_slider(ui, s.tr("opt-rounding"), &mut v, 0.0..=100.0, "%");
                 super::pen::set_round(s, v);
+                let has_path = super::pen::guide_line(s).is_some();
+                let to_layer = s.pen.as_ref().is_some_and(|d| d.nodes.len() >= 2)
+                    || s.tab().is_some_and(|t| {
+                        matches!(
+                            t.selection.as_ref().map(|x| &x.shape),
+                            Some(crate::selection::Shape::Pen { .. })
+                        )
+                    });
+                ui.add_enabled_ui(has_path || to_layer, |ui| {
+                    ui.menu_button(s.tr("pen-path-menu"), |ui| {
+                        if ui
+                            .add_enabled(to_layer, egui::Button::new(s.tr("pen-to-layer")))
+                            .on_hover_text(s.tr("pen-to-layer-tip"))
+                            .clicked()
+                        {
+                            super::pen::to_layer(s);
+                        }
+                        if ui
+                            .add_enabled(has_path, egui::Button::new(s.tr("pen-to-ornament")))
+                            .on_hover_text(s.tr("pen-to-ornament-tip"))
+                            .clicked()
+                        {
+                            super::pen::to_ornament_guide(s);
+                        }
+                    });
+                });
             }
             let mut f = s.feather;
             small_slider(ui, s.tr("opt-feather"), &mut f, 0.0..=200.0, " px");
