@@ -5,9 +5,33 @@ use unic_langid::langid;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Lang {
-    #[default]
     Uk,
+    #[default]
     En,
+}
+
+impl Lang {
+    pub const ALL: [Lang; 2] = [Lang::En, Lang::Uk];
+
+    /// Код для файлу налаштувань.
+    pub fn code(self) -> &'static str {
+        match self {
+            Lang::Uk => "uk",
+            Lang::En => "en",
+        }
+    }
+
+    pub fn from_code(c: &str) -> Option<Lang> {
+        Lang::ALL.into_iter().find(|l| l.code() == c)
+    }
+
+    /// Назва мови її ж мовою (для списку в налаштуваннях).
+    pub fn native_name(self) -> &'static str {
+        match self {
+            Lang::Uk => "Українська",
+            Lang::En => "English",
+        }
+    }
 }
 
 pub const UK_FTL: &str = include_str!("../locales/uk.ftl");

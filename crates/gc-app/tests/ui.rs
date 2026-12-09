@@ -756,6 +756,7 @@ fn postfx_panel() {
     use egui_kittest::kittest::Queryable;
     use gc_app::ui::Panel;
     let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::Uk);
     let mut d = egui_dock::DockState::new(vec![Panel::Canvas]);
     d.main_surface_mut()
         .split_right(egui_dock::NodeIndex::root(), 0.66, vec![Panel::Inspector]);
@@ -825,6 +826,7 @@ fn palette_editor() {
     use egui_kittest::kittest::Queryable;
     use gc_app::palettes::{Library, Sel};
     let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::Uk);
     h.state_mut().shell.palettes = Library::in_memory();
     h.state_mut().shell.add_tab(sample_tab());
     settle(&mut h);
@@ -875,6 +877,7 @@ fn workspace_layout_toggle_and_persist() {
     assert!(ui::layout_from_json(&ui::layout_to_json(&no_canvas)).is_none());
 
     let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::Uk);
     h.state_mut().shell.add_tab(sample_tab());
     settle(&mut h);
     // «Вікно» → сховати Історію, показати Таймлайн; полотно лишається.
@@ -1621,6 +1624,7 @@ fn lens_tool_and_falloff_handles() {
 fn ascii_layer_text_controls_and_export() {
     use egui_kittest::kittest::Queryable;
     let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::Uk);
     let mut tab = sample_tab();
     let id = tab.add_effect("ascii");
     if let gc_core::LayerKind::Effect(e) = &mut tab.doc.find_mut(id).unwrap().kind {
@@ -1671,6 +1675,7 @@ fn presets_gallery_filter_apply_strength() {
     use egui_kittest::kittest::Queryable;
     use gc_app::ui::Panel;
     let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::Uk);
     let mut d = egui_dock::DockState::new(vec![Panel::Canvas]);
     d.main_surface_mut()
         .split_right(egui_dock::NodeIndex::root(), 0.55, vec![Panel::Library]);
@@ -3115,4 +3120,22 @@ fn try_on_survives_playback() {
     });
     h.run_steps(2);
     assert!(h.state().shell.try_on.is_none());
+}
+
+#[test]
+fn english_by_default_and_language_in_settings() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    assert_eq!(h.state().shell.i18n.lang(), Lang::En);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Comma);
+    h.run_steps(2);
+    assert!(h.state().shell.show_settings);
+    h.get_by_label("Settings");
+    snap(&mut h, "50-settings");
+    // Вибір у налаштуваннях перемикає мову (у тестах файл налаштувань не пишеться).
+    assert!(h.state().shell.settings_file.is_none());
+    h.state_mut().shell.choose_lang(Lang::Uk);
+    h.run_steps(2);
+    assert_eq!(h.state().shell.i18n.lang(), Lang::Uk);
+    h.get_by_label("Налаштування");
 }

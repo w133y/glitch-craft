@@ -19,6 +19,7 @@ pub mod recent;
 pub mod recent_thumbs;
 pub mod samples;
 pub mod selection;
+pub mod settings;
 pub mod state;
 pub mod styles;
 pub mod theme;
@@ -152,6 +153,10 @@ pub struct Shell {
     pub show_about: bool,
     /// Вікно «Пам'ять і кеш».
     pub show_memory: bool,
+    /// Вікно «Налаштування».
+    pub show_settings: bool,
+    /// Куди зберігати налаштування програми (`None` — нікуди, як у тестах).
+    pub settings_file: Option<PathBuf>,
     /// Межі кешів (зберігаються в `memory.json`).
     pub memory: memory::MemoryPrefs,
     /// Куди зберігати `memory` (`None` — нікуди, як у тестах).
@@ -276,7 +281,7 @@ impl Shell {
         let accel: Option<Arc<dyn gc_algos::Accel>> =
             gpu.map(|g| Arc::new(gc_gpu::accel::GpuAccel::new(g)) as Arc<dyn gc_algos::Accel>);
         Self {
-            i18n: I18n::new(Lang::Uk),
+            i18n: I18n::new(Lang::default()),
             tabs: Vec::new(),
             active: 0,
             tool: Tool::Move,
@@ -294,6 +299,8 @@ impl Shell {
             space_down: false,
             show_about: false,
             show_memory: false,
+            show_settings: false,
+            settings_file: None,
             memory: memory::MemoryPrefs::default(),
             memory_file: None,
             frame_disk_dir: None,
@@ -376,6 +383,15 @@ impl Shell {
         if self.i18n.lang() != lang {
             self.i18n = I18n::new(lang);
         }
+    }
+
+    /// Змінити мову й запам'ятати її в налаштуваннях.
+    pub fn choose_lang(&mut self, lang: Lang) {
+        self.set_lang(lang);
+        settings::Settings {
+            lang: lang.code().into(),
+        }
+        .save(self.settings_file.as_deref());
     }
 
     pub fn has_gpu(&self) -> bool {
@@ -1433,6 +1449,9 @@ impl Shell {
         if pressed(sc(cmd, Key::O)) {
             self.open_dialog();
         }
+        if pressed(sc(cmd, Key::Comma)) {
+            self.show_settings = true;
+        }
         {
             use ui::image_menu::{ImgAct, run};
             let cmd_alt = Modifiers::COMMAND | Modifiers::ALT;
@@ -2364,6 +2383,10 @@ impl GlitchApp {
             ))
         });
         let mut app = Self::with_gpu(gpu, Some(cc.egui_ctx.clone()));
+        app.shell.settings_file = settings::Settings::default_file();
+        let prefs = settings::Settings::load(app.shell.settings_file.as_deref());
+        app.shell
+            .set_lang(Lang::from_code(&prefs.lang).unwrap_or_default());
         app.shell.recent = recent::Recent::load(recent::Recent::default_file());
         app.shell.memory_file = memory::MemoryPrefs::default_file();
         app.shell.frame_disk_dir = memory::disk_cache_dir();
