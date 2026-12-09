@@ -1053,6 +1053,8 @@ pub fn documents(ui: &mut egui::Ui, s: &mut Shell) {
     let pan_mode = s.tool == Tool::Hand || s.space_down;
     let tool = s.tool;
     let rotation = super::crop::view_angle(s);
+    let ppp = ui.ctx().pixels_per_point();
+    let display_key = s.want_display(ppp);
     let Shell {
         tabs,
         active,
@@ -1062,6 +1064,11 @@ pub fn documents(ui: &mut egui::Ui, s: &mut Shell) {
     } = s;
     let tab = &mut tabs[*active];
     let tex = renders.get(&tab.uid).map_or(&[][..], |r| &r.textures[..]);
+    let display = renders
+        .get(&tab.uid)
+        .and_then(|r| r.display.as_ref())
+        .filter(|(k, _)| Some(*k) == display_key)
+        .map(|(_, t)| t);
     let img = egui::vec2(tab.doc.width as f32, tab.doc.height as f32);
     let resp = canvas::show(
         ui,
@@ -1074,6 +1081,7 @@ pub fn documents(ui: &mut egui::Ui, s: &mut Shell) {
             compare: compare.as_mut().zip(original.as_ref()),
             force_full: original.as_ref().filter(|_| hold),
             rotation,
+            display,
         },
     );
     let rect = resp.rect;
