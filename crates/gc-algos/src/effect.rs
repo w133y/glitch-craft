@@ -89,6 +89,11 @@ const MOVING: &[&str] = &[
     "droste",
     "plasma-arc",
     "cell-division",
+    "light-ribbons",
+    "particle-flow",
+    "liquid-onyx",
+    "holographic-grid",
+    "dappled-light",
 ];
 
 impl EffectMeta {

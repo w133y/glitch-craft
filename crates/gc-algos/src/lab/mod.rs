@@ -2,6 +2,7 @@
 //! Алгоритми власні; розміри — відносно кадру, тож прев'ю й експорт однакові.
 mod film;
 mod generate;
+mod generators;
 mod glass;
 mod growth;
 mod matter;
@@ -12,6 +13,10 @@ pub use film::{
     TonerTransfer,
 };
 pub use generate::TreeBranches;
+pub use generators::{
+    Chladni, DappledLight, HoloGrid, IsoCubes, LightRibbons, LiquidOnyx, ParticleFlow, Penrose,
+    Phyllotaxis, ProceduralPaper, Truchet, Venation,
+};
 pub use glass::{
     BrokenGlass, Fire, FrostedGlass, GlassBlocks, GlassPanel, Magnifier, OilSlick, PressedGlass,
     ReededGlass, SoapBubble, StainedGlass, Steam, WaterRipples,
@@ -228,4 +233,29 @@ impl Rng {
     pub(crate) fn r(&mut self, a: f32, b: f32) -> f32 {
         a + (b - a) * self.f()
     }
+}
+
+/// Найближчий центр шестикутної ґратки з кроком `a` (комірки — шестикутники
+/// «вершиною вгору»): (cx, cy, рядок, стовпець, d2 − d1 — подвоєна відстань до межі).
+pub(crate) fn hex_center(px: f32, py: f32, a: f32) -> (f32, f32, i64, i64, f32) {
+    let rh = a * 0.866;
+    let r0 = (py / rh).round() as i64;
+    let mut best = (0.0, 0.0, 0, 0);
+    let (mut bd, mut sd) = (f32::MAX, f32::MAX);
+    for r in r0 - 1..=r0 + 1 {
+        let off = if r.rem_euclid(2) == 1 { a * 0.5 } else { 0.0 };
+        let c = ((px - off) / a).round() as i64;
+        for cc in c - 1..=c + 1 {
+            let (cx, cy) = (cc as f32 * a + off, r as f32 * rh);
+            let d = (px - cx).powi(2) + (py - cy).powi(2);
+            if d < bd {
+                sd = bd;
+                bd = d;
+                best = (cx, cy, r, cc);
+            } else if d < sd {
+                sd = d;
+            }
+        }
+    }
+    (best.0, best.1, best.2, best.3, sd.sqrt() - bd.sqrt())
 }
