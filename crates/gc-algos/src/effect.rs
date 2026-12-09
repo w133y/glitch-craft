@@ -25,6 +25,8 @@ pub enum Category {
     Glass,
     /// «Лабораторія»: наука й матеріали.
     Matter,
+    /// «Лабораторія»: ріст і реакція-дифузія.
+    Growth,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -69,6 +71,7 @@ impl Category {
                 | Category::Print
                 | Category::Glass
                 | Category::Matter
+                | Category::Growth
         )
     }
 }

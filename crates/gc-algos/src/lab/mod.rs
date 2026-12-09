@@ -3,6 +3,7 @@
 mod film;
 mod generate;
 mod glass;
+mod growth;
 mod matter;
 mod print;
 
@@ -14,6 +15,9 @@ pub use generate::TreeBranches;
 pub use glass::{
     BrokenGlass, Fire, FrostedGlass, GlassBlocks, GlassPanel, Magnifier, OilSlick, PressedGlass,
     ReededGlass, SoapBubble, StainedGlass, Steam, WaterRipples,
+};
+pub use growth::{
+    AnimalCoat, AnisotropicDiffusion, DifferentialGrowth, Mycelium, PredatorPrey, TuringPatterns,
 };
 pub use matter::{
     AnodizedTitanium, AuroraShimmer, BismuthCrystals, BrokenLcd, BubbleWrap, CellDivision,
@@ -178,4 +182,50 @@ pub(crate) fn centre(p: &ParamMap, w: f32, h: f32) -> (f32, f32) {
         w * (0.5 + pct(p, "centerX") * 0.5),
         h * (0.5 + pct(p, "centerY") * 0.5),
     )
+}
+
+/// Відрізок `a`–`b` із радіусом `r` у буфер покриття `w×h` (максимум, м'який край).
+pub(crate) fn stamp_segment(
+    buf: &mut [f32],
+    w: usize,
+    h: usize,
+    a: (f32, f32),
+    b: (f32, f32),
+    r: f32,
+    val: f32,
+) {
+    let x0 = (a.0.min(b.0) - r - 1.0).max(0.0) as usize;
+    let x1 = ((a.0.max(b.0) + r + 1.0).max(0.0) as usize).min(w - 1);
+    let y0 = (a.1.min(b.1) - r - 1.0).max(0.0) as usize;
+    let y1 = ((a.1.max(b.1) + r + 1.0).max(0.0) as usize).min(h - 1);
+    let (vx, vy) = (b.0 - a.0, b.1 - a.1);
+    let ll = (vx * vx + vy * vy).max(1e-6);
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let (qx, qy) = (x as f32 + 0.5 - a.0, y as f32 + 0.5 - a.1);
+            let t = ((qx * vx + qy * vy) / ll).clamp(0.0, 1.0);
+            let d = (qx - vx * t).hypot(qy - vy * t);
+            let v = (1.0 - smoothstep(r * 0.4, r, d)) * val;
+            let o = &mut buf[y * w + x];
+            *o = o.max(v);
+        }
+    }
+}
+
+/// Простий генератор випадкових чисел (xorshift).
+pub(crate) struct Rng(u64);
+
+impl Rng {
+    pub(crate) fn new(seed: u64) -> Self {
+        Self(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
+    }
+    pub(crate) fn f(&mut self) -> f32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 40) as f32 / (1u64 << 24) as f32
+    }
+    pub(crate) fn r(&mut self, a: f32, b: f32) -> f32 {
+        a + (b - a) * self.f()
+    }
 }
