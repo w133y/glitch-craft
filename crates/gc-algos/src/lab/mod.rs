@@ -2,6 +2,7 @@
 //! Алгоритми власні; розміри — відносно кадру, тож прев'ю й експорт однакові.
 mod film;
 mod generate;
+mod glass;
 mod print;
 
 pub use film::{
@@ -9,6 +10,10 @@ pub use film::{
     TonerTransfer,
 };
 pub use generate::TreeBranches;
+pub use glass::{
+    BrokenGlass, Fire, FrostedGlass, GlassBlocks, GlassPanel, Magnifier, OilSlick, PressedGlass,
+    ReededGlass, SoapBubble, StainedGlass, Steam, WaterRipples,
+};
 pub use print::{
     CarbonCopy, CopperEngraving, EdgeLines, Emboss, Guilloche, Impressionist, InkBleed, InkWash,
     Lithograph, PaperTexture, Riso, StencilSpray, Woodblock, XeroxMelt,
