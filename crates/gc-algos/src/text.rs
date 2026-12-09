@@ -252,7 +252,8 @@ struct GlyphShape {
     mean: f32,
 }
 
-/// Форми гліфів набору (без повторів), нормовані так, що найщільніший має середнє 1.
+/// Форми гліфів набору (без повторів), нормовані за справжнім покриттям у шрифті: найсвітліший
+/// має середнє 0, найщільніший — 1 (тон не залежить від порядку символів у наборі).
 fn glyph_shapes(font: &FontArc, set: &[char], cw: u32, ch: u32, smooth: bool) -> Vec<GlyphShape> {
     let mut seen = std::collections::HashSet::new();
     let mut out: Vec<GlyphShape> = set
@@ -278,10 +279,14 @@ fn glyph_shapes(font: &FontArc, set: &[char], cw: u32, ch: u32, smooth: bool) ->
         })
         .collect();
     let top = out.iter().map(|g| g.mean).fold(0.0f32, f32::max);
+    let low = out.iter().map(|g| g.mean).fold(top, f32::min);
     if top > 0.0 {
+        // Без пробілу в наборі найсвітліший символ — це «0», інакше темні місця пересвічені.
+        let span = if top - low > 1e-3 { top - low } else { top };
+        let low = if top - low > 1e-3 { low } else { 0.0 };
         for g in &mut out {
-            g.v = g.v.map(|x| (x / top).min(1.0));
-            g.mean /= top;
+            g.v = g.v.map(|x| ((x - low) / span).clamp(0.0, 1.0));
+            g.mean = ((g.mean - low) / span).clamp(0.0, 1.0);
         }
     }
     out
@@ -477,6 +482,115 @@ fn cell_stats(img: &Image, cw: u32, ch: u32) -> (u32, u32, Vec<[f32; 3]>) {
     (cols, rows, stats)
 }
 
+/// Тон ASCII: автоматичні рівні, контраст, яскравість, інверсія й світлий фон → щільність 0–1.
+#[derive(Clone, Copy, Debug)]
+struct Tone {
+    lo: f32,
+    span: f32,
+    contrast: f32,
+    bright: f32,
+    flip: bool,
+}
+
+impl Tone {
+    fn new(p: &ParamMap, stats: &[[f32; 3]], bright_bg: bool) -> Self {
+        let (lo, hi) = if p.flag("autoLevels") && !stats.is_empty() {
+            // Рівні за клітинками: 1 % найтемніших і найсвітліших не рахуються.
+            let mut l: Vec<f32> = stats.iter().map(|c| lum(*c)).collect();
+            l.sort_by(f32::total_cmp);
+            let q = |f: f32| l[((l.len() - 1) as f32 * f).round() as usize];
+            let (a, b) = (q(0.01), q(0.99));
+            if b - a > 0.04 { (a, b) } else { (0.0, 1.0) }
+        } else {
+            (0.0, 1.0)
+        };
+        Self {
+            lo,
+            span: hi - lo,
+            contrast: (p.num("contrast") / 100.0) as f32,
+            bright: (p.num("brightness") / 100.0) as f32,
+            flip: bright_bg != p.flag("invert"),
+        }
+    }
+
+    /// Яскравість 0–1 після рівнів (без обрізання).
+    fn level(&self, l: f32) -> f32 {
+        (l - self.lo) / self.span
+    }
+
+    fn density(&self, l: f32) -> f32 {
+        let d = ((self.level(l) - 0.5) * self.contrast + 0.5 + self.bright).clamp(0.0, 1.0);
+        if self.flip { 1.0 - d } else { d }
+    }
+}
+
+/// Символи країв за напрямком лінії на екрані: горизонталь, «/», вертикаль, «\».
+const EDGE_CHARS: [char; 4] = ['-', '/', '|', '\\'];
+
+/// Краї в клітинках: для кожної — індекс у `EDGE_CHARS`, якщо в ній є чітка лінія з
+/// контрастом (після рівнів) понад `threshold`.
+fn cell_edges(
+    img: &Image,
+    cw: u32,
+    ch: u32,
+    cols: u32,
+    rows: u32,
+    tone: &Tone,
+    threshold: f32,
+) -> Vec<Option<usize>> {
+    let (w, h) = img.dimensions();
+    let l: Vec<f32> = img
+        .pixels()
+        .map(|p| tone.level(lum([p[0] as f32, p[1] as f32, p[2] as f32])))
+        .collect();
+    let at = |x: i64, y: i64| {
+        l[(y.clamp(0, h as i64 - 1) * w as i64 + x.clamp(0, w as i64 - 1)) as usize]
+    };
+    (0..rows * cols)
+        .into_par_iter()
+        .map(|i| {
+            let (cx, cy) = (i % cols, i / cols);
+            let (mut sxx, mut syy, mut sxy, mut mag) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+            for y in cy * ch..((cy + 1) * ch).min(h) {
+                for x in cx * cw..((cx + 1) * cw).min(w) {
+                    let (x, y) = (x as i64, y as i64);
+                    // Собель, поділений на 8: похідна яскравості на піксель.
+                    let gx = (at(x + 1, y - 1) + 2.0 * at(x + 1, y) + at(x + 1, y + 1)
+                        - at(x - 1, y - 1)
+                        - 2.0 * at(x - 1, y)
+                        - at(x - 1, y + 1))
+                        / 8.0;
+                    let gy = (at(x - 1, y + 1) + 2.0 * at(x, y + 1) + at(x + 1, y + 1)
+                        - at(x - 1, y - 1)
+                        - 2.0 * at(x, y - 1)
+                        - at(x + 1, y - 1))
+                        / 8.0;
+                    sxx += gx * gx;
+                    syy += gy * gy;
+                    sxy += gx * gy;
+                    mag += gx.hypot(gy);
+                }
+            }
+            // Сума модулів градієнта / сторону клітинки ≈ контраст лінії, що її перетинає.
+            let strength = mag / ((cw + ch) as f32 / 2.0);
+            let tr = sxx + syy;
+            if tr <= 1e-9 {
+                return None;
+            }
+            // Узгодженість напрямку: 1 — одна лінія, 0 — шум чи текстура.
+            let coherence = ((sxx - syy).powi(2) + 4.0 * sxy * sxy).sqrt() / tr;
+            if strength * coherence < threshold {
+                return None;
+            }
+            // Напрям градієнта (y донизу) → напрям лінії (перпендикуляр) → кут на екрані (y догори).
+            let grad = 0.5 * (2.0 * sxy).atan2(sxx - syy);
+            let line = -(grad + std::f32::consts::FRAC_PI_2);
+            let k = (line / std::f32::consts::FRAC_PI_4).round() as i64;
+            Some(k.rem_euclid(4) as usize)
+        })
+        .collect()
+}
+
 /// Щільність клітинки з урахуванням контрасту, інверсії й світлого фону.
 fn density(p: &ParamMap, c: [f32; 3], bright_bg: bool) -> f32 {
     let k = (p.num("contrast") / 100.0) as f32;
@@ -533,17 +647,19 @@ pub fn ascii_grid(img: &Image, p: &ParamMap, pal: &Palette) -> Grid {
     };
     let phrase: Vec<char> = p.text("text").chars().collect();
     let text_mode = p.text("mode") == "text" && phrase.iter().any(|c| !c.is_whitespace());
-    // «За формою»: форми гліфів і щільність по ділянках клітинок.
-    let shape = (!text_mode && p.text("placement") != "brightness" && !set.is_empty()).then(|| {
-        let k = (p.num("contrast") / 100.0) as f32;
-        let flip = bright_bg != p.flag("invert");
-        let dens = move |l: f32| {
-            let d = ((l - 0.5) * k + 0.5).clamp(0.0, 1.0);
-            if flip { 1.0 - d } else { d }
-        };
+    let tone = Tone::new(p, &stats, bright_bg);
+    // Символи — за справжнім покриттям у шрифті; «за формою» — ще й щільність по ділянках.
+    let shape = (!text_mode && !set.is_empty()).then(|| {
+        let regions = (p.text("placement") == "shape")
+            .then(|| cell_regions(img, cw, ch, cols, rows, &|l| tone.density(l)));
+        let edges = p.flag("edges").then(|| {
+            let t = (p.num("edgeThreshold") / 100.0) as f32 * 0.5;
+            cell_edges(img, cw, ch, cols, rows, &tone, t)
+        });
         (
             glyph_shapes(&font, &set, gw, gh, p.flag("smooth")),
-            cell_regions(img, cw, ch, cols, rows, &dens),
+            regions,
+            edges,
         )
     });
     let threshold = (p.num("threshold") / 100.0) as f32;
@@ -557,7 +673,7 @@ pub fn ascii_grid(img: &Image, p: &ParamMap, pal: &Palette) -> Grid {
         let mut skip_row = false;
         for cx in 0..cols {
             let c = stats[(cy * cols + cx) as usize];
-            let d = density(p, c, bright_bg);
+            let d = tone.density(lum(c));
             let ch_ = if text_mode {
                 // Фраза лягає по черзі на «темні» клітинки. Без повтору (вірш один раз) новий
                 // рядок фрази — новий рядок сітки; з повтором текст суцільний, рядки — пробіли.
@@ -590,12 +706,9 @@ pub fn ascii_grid(img: &Image, p: &ParamMap, pal: &Palette) -> Grid {
                         }
                     }
                 }
-            } else if shape.is_some() {
-                // Розташування «за формою» — після циклу (дизеринг потребує сусідів).
-                ' '
             } else {
-                let i = (d * (set.len() - 1) as f32).round() as usize;
-                set[i.min(set.len() - 1)]
+                // Символи — після циклу (дизеринг потребує сусідів).
+                ' '
             };
             cells.push(Cell {
                 ch: ch_,
@@ -604,8 +717,16 @@ pub fn ascii_grid(img: &Image, p: &ParamMap, pal: &Palette) -> Grid {
             });
         }
     }
-    if let Some((shapes, regions)) = &shape {
-        place_by_shape(p, shapes, regions, cols, rows, &mut cells);
+    if let Some((shapes, regions, edges)) = &shape {
+        place_glyphs(
+            p,
+            shapes,
+            regions.as_deref(),
+            edges.as_deref(),
+            cols,
+            rows,
+            &mut cells,
+        );
     }
     Grid {
         cols,
@@ -619,27 +740,39 @@ pub fn ascii_grid(img: &Image, p: &ParamMap, pal: &Palette) -> Grid {
     }
 }
 
-/// Символи «за формою», з дизерингом символів (похибка тону — сусідам, як у Флойда — Стейнберга).
-fn place_by_shape(
+/// Символи за тоном (або «за формою», коли є `regions`), лінії країв (`edges`) і дизеринг
+/// символів (похибка тону — сусідам, як у Флойда — Стейнберга).
+fn place_glyphs(
     p: &ParamMap,
     shapes: &[GlyphShape],
-    regions: &[[f32; NS]],
+    regions: Option<&[[f32; NS]]>,
+    edges: Option<&[Option<usize>]>,
     cols: u32,
     rows: u32,
     cells: &mut [Cell],
 ) {
     let detail = (p.num("detail") / 100.0) as f32;
-    let (weight, gain) = (detail * 2.0, 1.0 + detail * 1.5);
+    let (weight, gain) = if regions.is_some() {
+        (detail * 2.0, 1.0 + detail * 1.5)
+    } else {
+        (0.0, 1.0)
+    };
     let dither = p.flag("ditherChars");
     let (cols, rows) = (cols as usize, rows as usize);
     let mut err = vec![0.0f32; cols * rows];
     for cy in 0..rows {
         for cx in 0..cols {
             let i = cy * cols + cx;
-            let v = &regions[i];
+            let v = regions.map_or([cells[i].density; NS], |r| r[i]);
             let m0 = v.iter().sum::<f32>() / NS as f32;
+            if let Some(k) = edges.and_then(|e| e[i]) {
+                // Лінія краю; її похибку тону не розносимо — інакше довкола ліній «бруд».
+                cells[i].ch = EDGE_CHARS[k];
+                cells[i].density = m0;
+                continue;
+            }
             let m = (m0 + err[i]).clamp(-0.5, 1.5);
-            let g = best_glyph(shapes, v, m, weight, gain);
+            let g = best_glyph(shapes, &v, m, weight, gain);
             cells[i].ch = g.ch;
             cells[i].density = m0;
             if dither {
@@ -933,7 +1066,9 @@ pub fn control_shown(effect: &str, control: &str, p: &ParamMap) -> bool {
     let text = p.text("mode") == "text";
     match (effect, control) {
         ("ascii", "charset" | "placement") => !text,
-        ("ascii", "detail" | "ditherChars") => !text && p.text("placement") != "brightness",
+        ("ascii", "detail") => !text && p.text("placement") == "shape",
+        ("ascii", "ditherChars" | "edges") => !text,
+        ("ascii", "edgeThreshold") => !text && p.flag("edges"),
         ("ascii", "chars") => !text && p.text("charset") == "custom",
         ("ascii", "text" | "repeat" | "threshold") => text,
         ("shape-grid", "symbol") => p.text("source") != "image",
@@ -971,6 +1106,8 @@ static ASCII_META: EffectMeta = EffectMeta {
         ),
         slider("detail", "Detail", 0.0, 100.0, 1.0, 60.0),
         toggle("ditherChars", "Dither Chars", false),
+        toggle("edges", "Edge Lines", false),
+        slider("edgeThreshold", "Edge Threshold", 0.0, 100.0, 1.0, 30.0),
         dropdown(
             "charset",
             "Charset",
@@ -984,6 +1121,8 @@ static ASCII_META: EffectMeta = EffectMeta {
         toggle("repeat", "Repeat Text", true),
         slider("threshold", "Text Threshold", 0.0, 100.0, 1.0, 25.0),
         slider("cellSize", "Cell Size", 4.0, 64.0, 1.0, 12.0),
+        toggle("autoLevels", "Auto Levels", true),
+        slider("brightness", "Brightness", -100.0, 100.0, 1.0, 0.0),
         dropdown("color", "Color", &["palette", "image", "mono"], "palette"),
         dropdown(
             "background",
@@ -1279,6 +1418,96 @@ mod tests {
     }
 
     #[test]
+    fn auto_levels_use_the_whole_charset() {
+        // Бляклий градієнт 100–150: без рівнів — лише середина набору, з рівнями — від « » до «@».
+        let dull = Image::from_fn(400, 40, |x, _| {
+            let v = (100 + x * 50 / 399) as u8;
+            image::Rgba([v, v, v, 255])
+        });
+        let p = defaults(ASCII_META.controls)
+            .with("background", "black")
+            .with("cellSize", 10.0);
+        let line = ascii_grid(&dull, &p, &pal()).lines()[0].clone();
+        assert!(line.starts_with(' ') && line.ends_with('@'), "{line:?}");
+        let flat =
+            ascii_grid(&dull, &p.clone().with("autoLevels", false), &pal()).lines()[0].clone();
+        assert!(!flat.starts_with(' ') && !flat.contains('@'), "{flat:?}");
+        // Яскравість зсуває тон.
+        let dark = ascii_grid(&dull, &p.clone().with("brightness", -100.0), &pal());
+        assert!(dark.lines()[0].trim().is_empty(), "{:?}", dark.lines()[0]);
+    }
+
+    #[test]
+    fn glyph_tone_follows_real_coverage_not_charset_order() {
+        // Набір у «неправильному» порядку: світлі клітинки все одно отримують найщільніший символ.
+        let p = defaults(ASCII_META.controls)
+            .with("background", "black")
+            .with("charset", "custom")
+            .with("chars", "@. ")
+            .with("cellSize", 10.0);
+        let white = Image::from_pixel(100, 20, image::Rgba([255, 255, 255, 255]));
+        let black = Image::from_pixel(100, 20, image::Rgba([0, 0, 0, 255]));
+        let p = p.with("autoLevels", false);
+        assert!(
+            ascii_grid(&white, &p, &pal()).lines()[0]
+                .chars()
+                .all(|c| c == '@')
+        );
+        assert!(ascii_grid(&black, &p, &pal()).lines()[0].is_empty());
+    }
+
+    #[test]
+    fn edge_lines_follow_the_direction() {
+        let p = defaults(ASCII_META.controls)
+            .with("background", "black")
+            .with("edges", true)
+            // Блоки — щоб символи тону не збігались із символами країв.
+            .with("charset", "blocks")
+            .with("cellSize", 12.0);
+        let edge_chars = |img: &Image| -> Vec<char> {
+            let g = ascii_grid(img, &p, &pal());
+            g.cells
+                .iter()
+                .map(|c| c.ch)
+                .filter(|c| EDGE_CHARS.contains(c))
+                .collect()
+        };
+        let only = |v: Vec<char>, want: char| {
+            assert!(!v.is_empty(), "no edge for {want:?}");
+            assert!(v.iter().all(|c| *c == want), "{want:?}: {v:?}");
+        };
+        let px = |on: bool| {
+            let v = if on { 230 } else { 20 };
+            image::Rgba([v, v, v, 255])
+        };
+        only(
+            edge_chars(&Image::from_fn(240, 240, |x, _| px(x > 117))),
+            '|',
+        );
+        only(
+            edge_chars(&Image::from_fn(240, 240, |_, y| px(y > 117))),
+            '-',
+        );
+        // y донизу: межа x = y на екрані йде згори-зліва вниз-праворуч — «\».
+        only(
+            edge_chars(&Image::from_fn(240, 240, |x, y| px(x > y))),
+            '\\',
+        );
+        only(
+            edge_chars(&Image::from_fn(240, 240, |x, y| px(x + y > 240))),
+            '/',
+        );
+        // Рівна заливка й без «Ліній країв» — жодних ліній.
+        assert!(edge_chars(&Image::from_pixel(120, 120, px(true))).is_empty());
+        let g = ascii_grid(
+            &Image::from_fn(240, 240, |x, _| px(x > 117)),
+            &p.clone().with("edges", false),
+            &pal(),
+        );
+        assert!(!g.cells.iter().any(|c| c.ch == '|'));
+    }
+
+    #[test]
     fn irrelevant_controls_are_hidden() {
         let p = defaults(ASCII_META.controls);
         assert!(control_shown("ascii", "charset", &p));
@@ -1290,11 +1519,33 @@ mod tests {
         assert!(control_shown("shape-grid", "symbol", &s));
         assert!(!control_shown("shape-grid", "image", &s));
         assert!(control_shown("atkinson", "anything", &s));
+        let p = defaults(ASCII_META.controls);
+        assert!(
+            control_shown("ascii", "ditherChars", &p),
+            "dither works by brightness too"
+        );
+        assert!(
+            !control_shown("ascii", "detail", &p) && !control_shown("ascii", "edgeThreshold", &p)
+        );
+        let p = p.with("edges", true).with("placement", "shape");
+        assert!(
+            control_shown("ascii", "detail", &p) && control_shown("ascii", "edgeThreshold", &p)
+        );
         // Усі названі контроли справді існують.
         for (m, ids) in [
             (
                 &ASCII_META,
-                &["charset", "chars", "text", "repeat", "threshold"][..],
+                &[
+                    "charset",
+                    "chars",
+                    "text",
+                    "repeat",
+                    "threshold",
+                    "detail",
+                    "ditherChars",
+                    "edges",
+                    "edgeThreshold",
+                ][..],
             ),
             (&SHAPE_META, &["symbol", "image", "minSize"][..]),
         ] {
