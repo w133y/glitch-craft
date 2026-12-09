@@ -4,8 +4,8 @@
 //! пікселів, рекурсія «картина в картині», відблиски лінзи, кріотріщини,
 //! бульбашкова плівка, плазмова дуга, феррорідина й поділ клітин.
 use super::{
-    Src, TAU, blur1, centre, gradient, luma, luma_of, mix3, pct, render, screen, smoothstep,
-    thin_film, voronoi,
+    Rng, Src, TAU, blur1, centre, gradient, luma, luma_of, mix3, pct, render, screen, smoothstep,
+    stamp_segment, thin_film, voronoi,
 };
 use crate::motion::{frame_seed, pnoise, rnd, speed_of};
 use crate::util::{fbm, hash2, value_noise};
@@ -21,24 +21,6 @@ fn too_small(img: &Image) -> bool {
 #[inline]
 fn rgb3(c: [f32; 4]) -> [f32; 3] {
     [c[0], c[1], c[2]]
-}
-
-/// Простий генератор випадкових чисел (xorshift).
-struct Rng(u64);
-
-impl Rng {
-    fn new(seed: u64) -> Self {
-        Self(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
-    }
-    fn f(&mut self) -> f32 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        (self.0 >> 40) as f32 / (1u64 << 24) as f32
-    }
-    fn r(&mut self, a: f32, b: f32) -> f32 {
-        a + (b - a) * self.f()
-    }
 }
 
 /// Інтерференція: частка світла `sin²(πR/λ)` для різниці ходу `r_nm`,
@@ -1803,23 +1785,7 @@ impl Effect for PlasmaArc {
         for (pts, wgt) in &paths {
             let r = rad * wgt;
             for win in pts.windows(2) {
-                let (a, b) = (win[0], win[1]);
-                let x0 = (a.0.min(b.0) - r - 1.0).max(0.0) as usize;
-                let x1 = ((a.0.max(b.0) + r + 1.0) as usize).min(w - 1);
-                let y0 = (a.1.min(b.1) - r - 1.0).max(0.0) as usize;
-                let y1 = ((a.1.max(b.1) + r + 1.0) as usize).min(h - 1);
-                let (vx, vy) = (b.0 - a.0, b.1 - a.1);
-                let ll = (vx * vx + vy * vy).max(1e-6);
-                for y in y0..=y1 {
-                    for x in x0..=x1 {
-                        let (qx, qy) = (x as f32 + 0.5 - a.0, y as f32 + 0.5 - a.1);
-                        let t = ((qx * vx + qy * vy) / ll).clamp(0.0, 1.0);
-                        let d = (qx - vx * t).hypot(qy - vy * t);
-                        let v = (1.0 - smoothstep(r * 0.4, r, d)) * wgt;
-                        let o = &mut core[y * w + x];
-                        *o = o.max(v);
-                    }
-                }
+                stamp_segment(&mut core, w, h, win[0], win[1], r, *wgt);
             }
         }
         let gk = pct(p, "glow");

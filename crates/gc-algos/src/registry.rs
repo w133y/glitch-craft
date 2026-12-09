@@ -157,6 +157,12 @@ static ALL: &[&dyn Effect] = &[
     &lab::PlasmaArc,
     &lab::Ferrofluid,
     &lab::CellDivision,
+    &lab::TuringPatterns,
+    &lab::AnimalCoat,
+    &lab::Mycelium,
+    &lab::AnisotropicDiffusion,
+    &lab::DifferentialGrowth,
+    &lab::PredatorPrey,
 ];
 
 pub fn all() -> &'static [&'static dyn Effect] {

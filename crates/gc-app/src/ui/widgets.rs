@@ -5,7 +5,7 @@ use gc_algos::Category;
 use gc_core::{Adjustments, BlendMode};
 use gc_palette::Rgb;
 
-pub const CATEGORIES: [Category; 15] = [
+pub const CATEGORIES: [Category; 16] = [
     Category::Motion,
     Category::Basic,
     Category::ErrorDiffusion,
@@ -20,6 +20,7 @@ pub const CATEGORIES: [Category; 15] = [
     Category::Print,
     Category::Glass,
     Category::Matter,
+    Category::Growth,
     Category::Generate,
 ];
 
@@ -40,6 +41,7 @@ pub fn category_key(c: Category) -> &'static str {
         Category::Print => "cat-print",
         Category::Glass => "cat-glass",
         Category::Matter => "cat-matter",
+        Category::Growth => "cat-growth",
     }
 }
 
