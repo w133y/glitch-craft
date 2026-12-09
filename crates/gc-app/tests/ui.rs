@@ -1161,6 +1161,62 @@ fn image_export_window_and_file() {
 }
 
 #[test]
+fn image_export_picks_size_and_frame() {
+    use gc_app::image_export::ImageFormat;
+    // Анімоване фото: картинка з вибраного кадру відрізняється від іншого кадру.
+    let mut h = harness();
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    h.state_mut().shell.with_tab(|t| {
+        t.add_effect("confetti");
+    });
+    h.run_steps(2);
+    h.state_mut().shell.open_export();
+    h.state_mut().shell.export.anim = false;
+    assert!(h.state().shell.still_frames() > 10);
+    h.state_mut().shell.export.image.format = ImageFormat::Tiff;
+    h.state_mut().shell.export.image.scale = 0.25;
+    h.run_steps(2);
+    snap(&mut h, "49-image-export-frame");
+    let dir = out_dir();
+    let mut frames = Vec::new();
+    for (k, name) in [(0u64, "f0"), (7, "f7"), (0, "f0b")] {
+        h.state_mut().shell.export.frame = k;
+        let out = dir.join(format!("test-export-{name}.tif"));
+        assert!(h.state_mut().shell.export_image(&out));
+        let img = image::open(&out).unwrap().to_rgba8();
+        assert_eq!(img.dimensions(), (240, 160));
+        frames.push(img);
+        std::fs::remove_file(&out).ok();
+    }
+    assert_ne!(frames[0], frames[1], "frame 7 differs from frame 0");
+    assert_eq!(frames[0], frames[2], "same frame, same picture");
+
+    // Відео: кадр картинкою — саме той кадр файлу, а не показаний.
+    let Some((tools, path)) = test_video("test-video-still.mp4") else {
+        return;
+    };
+    let mut h = harness();
+    h.state_mut().shell.open(path.clone());
+    h.run_steps(2);
+    settle(&mut h);
+    h.state_mut().shell.open_export();
+    h.state_mut().shell.export.still = true;
+    h.run_steps(2);
+    assert_eq!(h.state().shell.still_frames(), 30);
+    h.state_mut().shell.export.frame = 20;
+    h.state_mut().shell.export.image.format = ImageFormat::Png;
+    h.state_mut().shell.export.image.scale = 1.0;
+    let out = dir.join("test-export-video-still.png");
+    assert!(h.state_mut().shell.export_image(&out));
+    let got = image::open(&out).unwrap().to_rgba8();
+    let info = video(h.state()).info.clone();
+    let want = gc_video::reader::read_frame(&tools, &path, &info, 20).unwrap();
+    assert_eq!(got, want, "no layers: the 21st frame as is");
+    std::fs::remove_file(&out).ok();
+}
+
+#[test]
 fn paste_image_makes_document_or_layer() {
     let mut h = harness();
     // Без документа — новий документ; з документом — шар у нього.

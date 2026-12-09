@@ -36,6 +36,10 @@ pub struct ExportState {
     pub last_dir: Option<PathBuf>,
     /// Для анімованого фото: експортувати анімацію (а не картинку).
     pub anim: bool,
+    /// Для відео: експортувати один кадр картинкою (а не відео).
+    pub still: bool,
+    /// Кадр для експорту картинки (анімація фото чи відео), з 0.
+    pub frame: u64,
     /// Повторів циклу анімації у файлі.
     pub repeat: u32,
 }
@@ -178,6 +182,8 @@ impl Default for ExportState {
             image: Default::default(),
             last_dir: None,
             anim: true,
+            still: false,
+            frame: 0,
             repeat: 3,
         }
     }

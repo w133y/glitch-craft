@@ -1,4 +1,4 @@
-//! Експорт результату як картинки: PNG / JPEG / WebP (без втрат), з масштабом.
+//! Експорт результату як картинки: PNG / JPEG / WebP / BMP / TIFF / GIF, з масштабом.
 use gc_core::Image;
 use image::imageops::{FilterType, resize};
 use std::path::Path;
@@ -8,16 +8,29 @@ pub enum ImageFormat {
     Png,
     Jpeg,
     WebP,
+    Bmp,
+    Tiff,
+    Gif,
 }
 
 impl ImageFormat {
-    pub const ALL: [ImageFormat; 3] = [ImageFormat::Png, ImageFormat::Jpeg, ImageFormat::WebP];
+    pub const ALL: [ImageFormat; 6] = [
+        ImageFormat::Png,
+        ImageFormat::Jpeg,
+        ImageFormat::WebP,
+        ImageFormat::Bmp,
+        ImageFormat::Tiff,
+        ImageFormat::Gif,
+    ];
 
     pub fn extension(self) -> &'static str {
         match self {
             ImageFormat::Png => "png",
             ImageFormat::Jpeg => "jpg",
             ImageFormat::WebP => "webp",
+            ImageFormat::Bmp => "bmp",
+            ImageFormat::Tiff => "tif",
+            ImageFormat::Gif => "gif",
         }
     }
 
@@ -26,6 +39,21 @@ impl ImageFormat {
             ImageFormat::Png => "PNG",
             ImageFormat::Jpeg => "JPEG",
             ImageFormat::WebP => "WebP",
+            ImageFormat::Bmp => "BMP",
+            ImageFormat::Tiff => "TIFF",
+            ImageFormat::Gif => "GIF",
+        }
+    }
+
+    /// Ключ підказки у вікні експорту.
+    pub fn hint_key(self) -> &'static str {
+        match self {
+            ImageFormat::Png => "exp-hint-png",
+            ImageFormat::Jpeg => "exp-hint-jpeg",
+            ImageFormat::WebP => "exp-hint-webp",
+            ImageFormat::Bmp => "exp-hint-bmp",
+            ImageFormat::Tiff => "exp-hint-tiff",
+            ImageFormat::Gif => "exp-hint-gif",
         }
     }
 }
@@ -35,7 +63,7 @@ pub struct ImageOptions {
     pub format: ImageFormat,
     /// Якість JPEG, 1–100.
     pub quality: u8,
-    /// 0,25–4.
+    /// 0,05–8 (розмір файлу = розмір документа × масштаб).
     pub scale: f32,
 }
 
@@ -76,6 +104,12 @@ pub fn save(img: &Image, path: &Path, opts: &ImageOptions) -> Result<(), String>
     let mut w = std::io::BufWriter::new(f);
     let res = match opts.format {
         ImageFormat::Png => img.write_to(&mut w, image::ImageFormat::Png),
+        ImageFormat::Tiff => img.write_to(&mut w, image::ImageFormat::Tiff),
+        // BMP і GIF — без напівпрозорості: прозоре на білому тлі (GIF — до 256 кольорів).
+        ImageFormat::Bmp => on_white(&img).write_to(&mut w, image::ImageFormat::Bmp),
+        ImageFormat::Gif => image::DynamicImage::ImageRgb8(on_white(&img))
+            .to_rgba8()
+            .write_to(&mut w, image::ImageFormat::Gif),
         ImageFormat::WebP => image::codecs::webp::WebPEncoder::new_lossless(&mut w).encode(
             img.as_raw(),
             img.width(),
@@ -83,17 +117,21 @@ pub fn save(img: &Image, path: &Path, opts: &ImageOptions) -> Result<(), String>
             image::ExtendedColorType::Rgba8,
         ),
         ImageFormat::Jpeg => {
-            let rgb = image::RgbImage::from_fn(img.width(), img.height(), |x, y| {
-                let p = img.get_pixel(x, y).0;
-                let a = p[3] as u32;
-                let c = |v: u8| ((v as u32 * a + 255 * (255 - a)) / 255) as u8;
-                image::Rgb([c(p[0]), c(p[1]), c(p[2])])
-            });
             image::codecs::jpeg::JpegEncoder::new_with_quality(&mut w, opts.quality.clamp(1, 100))
-                .encode_image(&rgb)
+                .encode_image(&on_white(&img))
         }
     };
     res.map_err(|e| e.to_string())
+}
+
+/// RGB без альфи: прозоре — на білому тлі.
+fn on_white(img: &Image) -> image::RgbImage {
+    image::RgbImage::from_fn(img.width(), img.height(), |x, y| {
+        let p = img.get_pixel(x, y).0;
+        let a = p[3] as u32;
+        let c = |v: u8| ((v as u32 * a + 255 * (255 - a)) / 255) as u8;
+        image::Rgb([c(p[0]), c(p[1]), c(p[2])])
+    })
 }
 
 #[cfg(test)]
@@ -116,6 +154,9 @@ mod tests {
             (ImageFormat::Png, 1.0, (10, 6)),
             (ImageFormat::Jpeg, 2.0, (20, 12)),
             (ImageFormat::WebP, 0.5, (5, 3)),
+            (ImageFormat::Bmp, 1.0, (10, 6)),
+            (ImageFormat::Tiff, 3.0, (30, 18)),
+            (ImageFormat::Gif, 1.0, (10, 6)),
         ] {
             let path = dir.join(format!("out.{}", format.extension()));
             let opts = ImageOptions {
