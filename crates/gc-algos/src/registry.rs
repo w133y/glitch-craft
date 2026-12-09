@@ -111,6 +111,20 @@ static ALL: &[&dyn Effect] = &[
     &lab::Thermal,
     &lab::GradientMap,
     &lab::TreeBranches,
+    &lab::PaperTexture,
+    &lab::CopperEngraving,
+    &lab::InkBleed,
+    &lab::StencilSpray,
+    &lab::Woodblock,
+    &lab::Riso,
+    &lab::InkWash,
+    &lab::Guilloche,
+    &lab::XeroxMelt,
+    &lab::CarbonCopy,
+    &lab::Lithograph,
+    &lab::Impressionist,
+    &lab::Emboss,
+    &lab::EdgeLines,
 ];
 
 pub fn all() -> &'static [&'static dyn Effect] {

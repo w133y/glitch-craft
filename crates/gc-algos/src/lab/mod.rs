@@ -2,12 +2,17 @@
 //! Алгоритми власні; розміри — відносно кадру, тож прев'ю й експорт однакові.
 mod film;
 mod generate;
+mod print;
 
 pub use film::{
     BwVintage, Cyanotype, Film35, FilmBurn, FilmGrain, GradientMap, LightLeak, Thermal,
     TonerTransfer,
 };
 pub use generate::TreeBranches;
+pub use print::{
+    CarbonCopy, CopperEngraving, EdgeLines, Emboss, Guilloche, Impressionist, InkBleed, InkWash,
+    Lithograph, PaperTexture, Riso, StencilSpray, Woodblock, XeroxMelt,
+};
 
 pub(crate) use crate::motion::{Src, TAU, mix3, ramp, ramp_colors, render, smoothstep};
 use crate::util::hash2;
