@@ -1,4 +1,4 @@
-//! `glitch-craft-mcp`: MCP-сервер Glitch Craft через stdio (для Claude Desktop / Claude Code).
+//! `glitch-craft-mcp`: the Glitch Craft MCP server over stdio (for Claude Desktop / Claude Code).
 use rmcp::ServiceExt;
 
 #[tokio::main]

@@ -1,5 +1,5 @@
-//! Рушій одновимірної дифузії помилки: помилка переноситься лише вздовж рядка
-//! (horizontal) або стовпця (vertical). Основа більшості glitch-ефектів.
+//! The one-dimensional error diffusion engine: the error is carried only along a row
+//! (horizontal) or a column (vertical). The base of most glitch effects.
 use crate::util;
 use gc_core::Image;
 use gc_palette::Palette;
@@ -7,14 +7,14 @@ use image::Rgba;
 
 #[derive(Clone, Copy, Debug)]
 pub struct LineOpts {
-    /// true — лінії є стовпцями, помилка йде вниз.
+    /// true — the lines are columns, the error goes down.
     pub vertical: bool,
-    /// Множник контрасту `(c − 0.5)·k + 0.5` перед дизерингом.
+    /// Contrast multiplier `(c − 0.5)·k + 0.5` before dithering.
     pub contrast: f32,
     pub serpentine: bool,
-    /// Частка помилки, що перетікає в ту саму позицію наступної лінії (0..1).
+    /// The share of the error that flows into the same position of the next line (0..1).
     pub bleed: f32,
-    /// Експоненційне згладжування помилки (0 — без згладжування).
+    /// Exponential smoothing of the error (0 — no smoothing).
     pub ema: f32,
 }
 
@@ -30,13 +30,13 @@ impl Default for LineOpts {
     }
 }
 
-/// Множник контрасту з параметра lineScale.
+/// Contrast multiplier from the lineScale parameter.
 pub fn contrast_k(line_scale: f64) -> f32 {
     1.0 + (line_scale as f32 - 1.0) * 0.08
 }
 
-/// `carry(along, across, lum)` — множник перенесеної помилки для пікселя;
-/// `bias(x, y)` — зсув, що додається лише при виборі кольору (не змінює помилку).
+/// `carry(along, across, lum)` — multiplier of the carried error for a pixel;
+/// `bias(x, y)` — an offset added only when picking the colour (does not change the error).
 pub fn line_diffuse(
     img: &Image,
     pal: &Palette,

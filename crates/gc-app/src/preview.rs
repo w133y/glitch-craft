@@ -1,8 +1,8 @@
-//! Зменшена копія документа для швидкого preview під час перетягування повзунків.
+//! A reduced copy of the document for a quick preview while dragging sliders.
 use gc_core::{Document, Image, Layer, LayerKind, Mask};
 use image::imageops::{FilterType, resize};
 
-/// Коефіцієнт зменшення, щоб площа не перевищувала `max_px` (≤ 1).
+/// The downscale factor so that the area does not exceed `max_px` (≤ 1).
 pub fn preview_scale(w: u32, h: u32, max_px: u64) -> f64 {
     let area = w as u64 * h as u64;
     if area <= max_px || area == 0 {
@@ -16,7 +16,7 @@ fn dim(v: u32, s: f64) -> u32 {
     ((v as f64 * s).floor() as u32).max(1)
 }
 
-/// Розмір після [`scale_image`] з коефіцієнтом [`preview_scale`].
+/// The size after [`scale_image`] with factor [`preview_scale`].
 pub fn scaled_dims(w: u32, h: u32, max_px: u64) -> (u32, u32) {
     let s = preview_scale(w, h, max_px);
     if s >= 1.0 {
@@ -31,8 +31,8 @@ pub fn scale_image(img: &Image, s: f64) -> Image {
         return img.clone();
     }
     let (tw, th) = (dim(img.width(), s), dim(img.height(), s));
-    // Спершу швидкі половинки 2×2 (resize з Triangle повільний на великих кадрах), далі —
-    // точний розмір з уже меншого зображення.
+    // First quick 2×2 halvings (resize with Triangle is slow on large frames), then
+    // the exact size from the already smaller image.
     let mut cur = std::borrow::Cow::Borrowed(img);
     while cur.width().div_ceil(2) >= tw && cur.height().div_ceil(2) >= th && cur.width() > 1 {
         cur = std::borrow::Cow::Owned(crate::worker::half(&cur));
@@ -60,7 +60,7 @@ fn scale_mask(m: &Mask, s: f64) -> Mask {
     }
 }
 
-/// Зменшити маски й Image-шари (разом із позиціями) у `s` разів.
+/// Downscale masks and Image layers (together with positions) by `s` times.
 pub fn scale_layers(layers: &mut [Layer], s: f64) {
     for l in layers {
         if let Some(m) = &mut l.mask {
@@ -99,13 +99,13 @@ pub fn scale_layers(layers: &mut [Layer], s: f64) {
     }
 }
 
-/// Документ зі зменшеними джерелом, масками й Image-шарами. `source` — уже зменшене
-/// джерело (кешується викликачем), або `None`, щоб зменшити тут.
+/// A document with a reduced source, masks and Image layers. `source` — an already reduced
+/// source (cached by the caller), or `None` to reduce it here.
 pub fn scale_document(doc: &Document, max_px: u64, source: Option<&Image>) -> Document {
     scale_document_by(doc, preview_scale(doc.width, doc.height, max_px), source)
 }
 
-/// Документ, зменшений у `s` разів (`s ≥ 1` — копія без змін).
+/// The document reduced `s` times (`s ≥ 1` — an unchanged copy).
 pub fn scale_document_by(doc: &Document, s: f64, source: Option<&Image>) -> Document {
     if s >= 1.0 {
         return doc.clone();

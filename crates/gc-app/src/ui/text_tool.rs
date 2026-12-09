@@ -1,11 +1,11 @@
-//! Інструмент «Текст» на полотні: клік по порожньому — новий текст і плаваюче поле вводу,
-//! клік по тексту — редагування; рамка вибраного тексту з ручками (кути — розмір шрифту,
-//! кружок над рамкою — поворот, усередині — переміщення). Сеанс редагування — один крок історії.
+//! The "Text" tool on the canvas: a click on empty space — new text and a floating input field,
+//! a click on text — editing; the selected text's box with handles (corners — font size,
+//! the circle above the box — rotation, inside — moving). An editing session is one history step.
 use crate::{Shell, Tool, theme};
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, pos2, vec2};
 use gc_core::{Layer, LayerId, LayerKind, TextLayer};
 
-/// Що тягнуть на рамці тексту.
+/// What is being dragged on the text box.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Grab {
     Move,
@@ -17,20 +17,20 @@ enum Grab {
 pub struct TextDrag {
     id: LayerId,
     grab: Grab,
-    /// Стан шару на початку: центр, кегль, ширина рамки, поворот.
+    /// The layer state at the start: centre, font size, box width, rotation.
     center: [f32; 2],
     size: f32,
     box_width: Option<f32>,
     rotation: f32,
-    /// Точка натискання (px документа).
+    /// The press point (document px).
     origin: [f32; 2],
 }
 
-/// Сеанс редагування тексту в плаваючому полі.
+/// A text editing session in the floating field.
 #[derive(Clone, Copy, Debug)]
 pub struct TextSession {
     pub id: LayerId,
-    /// Перший кадр: фокус і виділити весь текст.
+    /// The first frame: focus and select all the text.
     fresh: bool,
 }
 
@@ -51,14 +51,14 @@ fn selected_text(s: &Shell) -> Option<(LayerId, TextLayer)> {
     }
 }
 
-/// Точка всередині опуклого чотирикутника (кути по колу).
+/// A point inside a convex quadrilateral (corners in a circle).
 fn in_quad(c: &[Pos2; 4], p: Pos2) -> bool {
     let side = |a: Pos2, b: Pos2| (b - a).x * (p - a).y - (b - a).y * (p - a).x;
     let s: Vec<f32> = (0..4).map(|i| side(c[i], c[(i + 1) % 4])).collect();
     s.iter().all(|&v| v >= 0.0) || s.iter().all(|&v| v <= 0.0)
 }
 
-/// Найвищий видимий текстовий шар під точкою (px документа).
+/// The topmost visible text layer under a point (document px).
 fn text_at(layers: &[Layer], q: [f32; 2]) -> Option<LayerId> {
     layers
         .iter()
@@ -74,7 +74,7 @@ fn text_at(layers: &[Layer], q: [f32; 2]) -> Option<LayerId> {
         })
 }
 
-/// Ручки рамки на екрані: чотири кути й поворот.
+/// The box handles on screen: four corners and rotation.
 fn handles(c: &[Pos2; 4]) -> ([Pos2; 4], Pos2) {
     let top = c[0].lerp(c[1], 0.5);
     let bottom = c[3].lerp(c[2], 0.5);
@@ -87,8 +87,8 @@ fn angle(a: [f32; 2], b: [f32; 2]) -> f32 {
     (b[1] - a[1]).atan2(b[0] - a[0]).to_degrees()
 }
 
-/// Рамка й ручки вибраного тексту. `move_inside` — тягнути за рамку (інструмент «Текст»;
-/// у «Переміщенні» шар тягнуть звідусіль). Повертає `true`, якщо подію взято.
+/// The box and handles of the selected text. `move_inside` — drag by the box (the "Text" tool;
+/// in "Move" the layer is dragged from anywhere). Returns `true` if the event was taken.
 pub fn frame_handles(
     ui: &egui::Ui,
     s: &mut Shell,
@@ -175,7 +175,7 @@ pub fn frame_handles(
             s.with_tab(|t| t.commit_edit());
         }
     }
-    // Малювання — з поточними значеннями.
+    // Drawing — with the current values.
     if let Some((_, tx)) = selected_text(s) {
         let c = gc_algos::typeset::corners(&tx).map(|p| screen(p, r, zoom));
         let (corners, rot) = handles(&c);
@@ -209,7 +209,7 @@ pub fn frame_handles(
     consumed
 }
 
-/// Інструмент «Текст»: ручки, клік — новий текст або редагування наявного.
+/// The "Text" tool: handles, click — new text or editing an existing one.
 pub fn tool(ui: &egui::Ui, s: &mut Shell, resp: &egui::Response, r: Rect, zoom: f32) {
     if frame_handles(ui, s, resp, r, zoom, true) {
         return;
@@ -239,7 +239,7 @@ pub fn tool(ui: &egui::Ui, s: &mut Shell, resp: &egui::Response, r: Rect, zoom: 
     }
 }
 
-/// Завершити сеанс: один крок історії; порожній текст видаляється.
+/// Finish the session: one history step; empty text is deleted.
 pub fn end_session(s: &mut Shell) {
     let Some(sess) = s.text_session.take() else {
         return;
@@ -257,7 +257,7 @@ pub fn end_session(s: &mut Shell) {
     });
 }
 
-/// Плаваюче поле вводу під рамкою тексту, що редагується.
+/// The floating input field under the box of the text being edited.
 pub fn session_ui(ui: &egui::Ui, s: &mut Shell, r: Rect, zoom: f32) {
     let Some(sess) = s.text_session else {
         return;

@@ -1,4 +1,4 @@
-// Спільні функції для всіх ядер.
+// Shared functions for all kernels.
 fn unpack(v: u32) -> vec4<f32> {
     return unpack4x8unorm(v);
 }

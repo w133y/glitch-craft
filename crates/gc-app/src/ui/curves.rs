@@ -1,17 +1,17 @@
-//! Редактор кривих: канали RGB / R / G / B, гістограма джерела, точки мишею, заготовки.
-//! Клік — нова точка, перетягування — рух, подвійний клік або винесення за межі — видалити
-//! (крайні точки лише рухаються).
+//! The curves editor: RGB / R / G / B channels, the source histogram, points with the mouse, presets.
+//! Click — a new point, drag — move, double click or dragging out of bounds — delete
+//! (the end points only move).
 use crate::i18n::I18n;
 use crate::theme;
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Stroke, Vec2};
 use gc_core::{Curve, CurvePreset, Curves, Image};
 use std::sync::Arc;
 
-/// Гістограми яскравості та R, G, B (0–1, корінь для читабельності).
+/// Histograms of luminance and R, G, B (0–1, a square root for readability).
 pub struct Histogram(pub [[f32; 256]; 4]);
 
 impl Histogram {
-    /// Не більше ~250 тис. зразків: для великих фото вистачає, для відео — кожен кадр.
+    /// At most ~250k samples: enough for large photos, and for video — every frame.
     pub fn of(img: &Image) -> Self {
         let mut h = [[0u32; 256]; 4];
         let n = img.width() as u64 * img.height() as u64;
@@ -34,7 +34,7 @@ fn hist_id() -> egui::Id {
     egui::Id::unique("curves-histogram")
 }
 
-/// Гістограма джерела активного документа для редакторів кривих у цьому кадрі.
+/// The source histogram of the active document for the curves editors in this frame.
 pub fn set_histogram(ctx: &egui::Context, h: Option<Arc<Histogram>>) {
     ctx.data_mut(|d| match h {
         Some(h) => {
@@ -51,7 +51,7 @@ const CHANNELS: [(&str, Color32); 4] = [
     ("B", Color32::from_rgb(0x5a, 0x8c, 0xf5)),
 ];
 
-/// Точка, ближча за 8 px до `pos`.
+/// A point closer than 8 px to `pos`.
 fn near(c: &Curve, to: &dyn Fn([f32; 2]) -> Pos2, pos: Pos2) -> Option<usize> {
     c.0.iter()
         .enumerate()
@@ -61,7 +61,7 @@ fn near(c: &Curve, to: &dyn Fn([f32; 2]) -> Pos2, pos: Pos2) -> Option<usize> {
         .map(|(i, _)| i)
 }
 
-/// Вставити точку на місце за x; індекс нової точки (`None` — забагато або x зайнятий).
+/// Insert a point in place by x; the new point's index (`None` — too many or x is taken).
 fn insert(c: &mut Curve, p: [f32; 2]) -> Option<usize> {
     if c.0.len() >= gc_core::curves::MAX_POINTS || c.0.iter().any(|q| (q[0] - p[0]).abs() < 0.02) {
         return None;
@@ -76,7 +76,7 @@ pub fn editor(ui: &mut egui::Ui, id: &str, t: &I18n, curves: &mut Curves) {
     let mut ch: usize = ui.data(|d| d.get_temp(id.with("ch"))).unwrap_or(0);
     ui.horizontal(|ui| {
         for (i, (name, color)) in CHANNELS.iter().enumerate() {
-            // На підсвіченій кнопці кольоровий текст не читається.
+            // Coloured text is unreadable on a highlighted button.
             let text = RichText::new(*name).color(if ch == i { Color32::WHITE } else { *color });
             if ui.selectable_label(ch == i, text).clicked() {
                 ch = i;
@@ -111,7 +111,7 @@ pub fn editor(ui: &mut egui::Ui, id: &str, t: &I18n, curves: &mut Curves) {
         ]
     };
 
-    // Взаємодія.
+    // Interaction.
     let drag_id = id.with("drag");
     let mut dragging: Option<usize> = ui.data(|d| d.get_temp(drag_id));
     let enabled = ui.is_enabled();
@@ -119,7 +119,7 @@ pub fn editor(ui: &mut egui::Ui, id: &str, t: &I18n, curves: &mut Curves) {
     let curve: &mut Curve = all.into_iter().nth(ch).expect("4 channels");
     let pointer = resp.interact_pointer_pos().or(resp.hover_pos());
     if enabled {
-        // egui рахує потрійний клік від попереднього кліку навіть в іншому місці, тож теж «видалити».
+        // egui counts a triple click from the previous click even at a different place, so it also "deletes".
         if (resp.double_clicked() || resp.triple_clicked())
             && let Some(i) = pointer.and_then(|p| near(curve, &to, p))
             && i > 0
@@ -128,7 +128,7 @@ pub fn editor(ui: &mut egui::Ui, id: &str, t: &I18n, curves: &mut Curves) {
             curve.0.remove(i);
             dragging = None;
         } else if resp.drag_started() || (resp.clicked() && dragging.is_none()) {
-            // Точку беремо там, де натиснули, а не де курсор уже після порогу перетягування.
+            // The point is taken where it was pressed, not where the cursor is after the drag threshold.
             let origin = ui.input(|i| i.pointer.press_origin()).or(pointer);
             if let Some(p) = origin {
                 dragging = near(curve, &to, p).or_else(|| insert(curve, from(p)));
@@ -143,7 +143,7 @@ pub fn editor(ui: &mut egui::Ui, id: &str, t: &I18n, curves: &mut Curves) {
             let n = curve.0.len();
             let out = !r.expand(24.0).contains(p);
             if out && i > 0 && i + 1 < n {
-                // Винесли за межі — точку прибрано.
+                // Dragged out of bounds — the point is removed.
                 curve.0.remove(i);
                 dragging = None;
             } else {
@@ -169,7 +169,7 @@ pub fn editor(ui: &mut egui::Ui, id: &str, t: &I18n, curves: &mut Curves) {
         None => d.remove::<usize>(drag_id),
     });
 
-    // Малювання.
+    // Drawing.
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 3.0, Color32::from_gray(0x1c));
     let grid = Stroke::new(1.0, Color32::from_gray(0x33));
@@ -206,7 +206,7 @@ pub fn editor(ui: &mut egui::Ui, id: &str, t: &I18n, curves: &mut Curves) {
             })
             .collect()
     };
-    // Інші змінені канали — тьмяно, активний — яскраво з точками.
+    // Other changed channels — dim, the active one — bright with points.
     for (i, c) in [&curves.master, &curves.r, &curves.g, &curves.b]
         .into_iter()
         .enumerate()

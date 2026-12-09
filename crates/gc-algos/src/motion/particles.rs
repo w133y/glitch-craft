@@ -1,9 +1,9 @@
-//! Сучасні частинки: жарини, світлячки, сніг, відблиски, конфеті, бульбашки, мережа,
-//! метеори й плаваючі форми.
+//! Modern particles: embers, fireflies, snow, glints, confetti, bubbles, plexus,
+//! meteors and floating shapes.
 //!
-//! Спільний рушій — полотно з двома шарами: звичайним (непрозорі частинки поверх фото)
-//! і світловим (додається «екраном»). Рух кожної частинки — функція фази з цілою
-//! кількістю циклів, тож петля безшовна.
+//! The shared engine is a canvas with two layers: a normal one (opaque particles over the photo)
+//! and a light one (added by "screen"). Each particle's motion is a function of the phase with a whole
+//! number of cycles, so the loop is seamless.
 use super::shapes::{shape_sd, shape_set};
 use super::{Src, TAU, luma, mix3, ramp, ramp_colors, render, rgb, rnd, smoothstep};
 use crate::effect::{Category, Effect, EffectCtx, EffectMeta, Features};
@@ -29,16 +29,16 @@ const SETS: &[&str] = &[
     "nature",
     "pixel",
 ];
-/// Форми для плаваючих частинок (без шрифтового символу).
+/// Shapes for floating particles (without the font symbol).
 pub const FLOAT_SHAPES: &[&str] = &[
     "circle", "ring", "square", "rounded", "diamond", "triangle", "hexagon", "star", "sparkle",
     "heart", "plus", "cross", "moon", "drop", "flower", "arrow", "bat", "pumpkin", "ghost",
     "skull", "cat", "smiley",
 ];
 
-// ---------- Рушій ----------
+// ---------- Engine ----------
 
-/// Внесок у піксель: колір, непрозорість звичайного шару, сила світіння.
+/// Contribution to a pixel: colour, opacity of the normal layer, glow strength.
 type Px = Option<([f32; 3], f32, f32)>;
 
 struct Canvas {
@@ -76,7 +76,7 @@ impl Canvas {
         }
     }
 
-    /// Пікселі квадрата радіуса `r` навколо (x, y): `f(px, py)`.
+    /// Pixels of a square of radius `r` around (x, y): `f(px, py)`.
     fn disc(&mut self, x: f32, y: f32, r: f32, mut f: impl FnMut(f32, f32) -> Px) {
         let (w, h) = (self.w as f32, self.h as f32);
         if x + r < 0.0 || y + r < 0.0 || x - r > w || y - r > h {
@@ -95,12 +95,12 @@ impl Canvas {
         }
     }
 
-    /// Пікселі в межах `pad` від відрізка a→b: `f(відстань, t уздовж 0…1)`.
+    /// Pixels within `pad` of segment a→b: `f(distance, t along 0…1)`.
     fn line(&mut self, a: (f32, f32), b: (f32, f32), pad: f32, mut f: impl FnMut(f32, f32) -> Px) {
         let (dx, dy) = (b.0 - a.0, b.1 - a.1);
         let len2 = (dx * dx + dy * dy).max(1e-6);
         let steep = dy.abs() > dx.abs();
-        // Ідемо вздовж довшої осі, по короткій — лише смуга навколо відрізка.
+        // Walk along the longer axis; along the shorter one — only a band around the segment.
         let (a1, b1, a2, b2) = if steep {
             (a.1, b.1, a.0, b.0)
         } else {
@@ -143,7 +143,7 @@ impl Canvas {
         }
     }
 
-    /// Фото + звичайний шар + світіння «екраном» (перепал світиться в білий).
+    /// Photo + the normal layer + glow by "screen" (overexposure glows to white).
     fn compose(&self, img: &Image, src: &Src) -> Image {
         render(img, |x, y| {
             let i = y as usize * self.w + x as usize;
@@ -161,7 +161,7 @@ impl Canvas {
     }
 }
 
-/// Кольори частинок: вогонь за «жаром», колір палітри, колір фото під частинкою, білий.
+/// Particle colours: fire by "heat", a palette colour, the photo colour under the particle, white.
 struct Tint {
     mode: u8,
     cols: Vec<[f32; 3]>,
@@ -184,7 +184,7 @@ impl Tint {
         Self { mode, cols }
     }
 
-    /// `r` — випадкове 0…1 (вибір кольору палітри), `heat` — 0…1 для вогню.
+    /// `r` — random 0…1 (picks the palette colour), `heat` — 0…1 for fire.
     fn get(&self, r: f32, heat: f32, src: &Src, x: f32, y: f32) -> [f32; 3] {
         match self.mode {
             0 => fire(heat),
@@ -206,7 +206,7 @@ impl Tint {
     }
 }
 
-/// Від темно-червоного (0) до білого (1).
+/// From dark red (0) to white (1).
 fn fire(t: f32) -> [f32; 3] {
     const F: [[f32; 3]; 5] = [
         [0.55, 0.05, 0.0],
@@ -218,7 +218,7 @@ fn fire(t: f32) -> [f32; 3] {
     ramp(&F, t)
 }
 
-/// Тонка плівка: колір мильної бульбашки.
+/// Thin film: the colour of a soap bubble.
 fn film(t: f32) -> [f32; 3] {
     [
         0.55 + 0.45 * (TAU * t).cos(),
@@ -235,7 +235,7 @@ fn pct(p: &ParamMap, id: &str) -> f32 {
     (p.num(id) / 100.0) as f32
 }
 
-/// Життя частинки: (t 0…1, покоління 0…k-1). Покоління задає нове місце появи.
+/// A particle's life: (t 0…1, generation 0…k-1). The generation sets a new spawn place.
 fn life(i: u32, phase: f32, k: f32, seed: u64) -> (f32, u32) {
     let u = phase * k + rnd(i, 0, seed);
     let g = u.floor();
@@ -245,13 +245,13 @@ fn life(i: u32, phase: f32, k: f32, seed: u64) -> (f32, u32) {
     )
 }
 
-/// Випадкове для частинки `i` у поколінні `g`.
+/// A random value for particle `i` in generation `g`.
 fn rg(i: u32, g: u32, ch: u32, seed: u64) -> f32 {
     rnd(i, 1000 + g * 64 + ch, seed)
 }
 
-/// Потік уздовж напрямку (кут 0 — вниз, π — вгору) з безшовним загортанням: частинки
-/// живуть у повернутому квадраті, що покриває кадр.
+/// A flow along a direction (angle 0 — down, π — up) with seamless wrapping: particles
+/// live in a rotated square that covers the frame.
 struct Flow {
     cx: f32,
     cy: f32,
@@ -269,7 +269,7 @@ impl Flow {
         }
     }
 
-    /// Кількість частинок у квадраті, щоб у кадрі їх було приблизно `amount`.
+    /// The number of particles in the square so that about `amount` are in the frame.
     fn count(&self, amount: f64, w: f32, h: f32) -> u32 {
         (amount as f32 * self.d * self.d / (w * h)).round() as u32
     }
@@ -282,7 +282,7 @@ impl Flow {
     }
 }
 
-/// Спільний початок apply: розміри, фото, полотно.
+/// The shared start of apply: sizes, photo, canvas.
 fn setup(img: &Image) -> Option<(f32, f32, f32, Src, Canvas)> {
     let (w, h) = img.dimensions();
     if w < 2 || h < 2 {
@@ -302,7 +302,7 @@ const fn speed() -> gc_core::ControlDef {
     slider("speed", "Speed", -5.0, 6.0, 1.0, 1.0)
 }
 
-// ---------- Жарини ----------
+// ---------- Embers ----------
 
 pub struct Embers;
 
@@ -381,7 +381,7 @@ impl Effect for Embers {
     }
 }
 
-// ---------- Світлячки ----------
+// ---------- Fireflies ----------
 
 pub struct Fireflies;
 
@@ -442,7 +442,7 @@ impl Effect for Fireflies {
     }
 }
 
-// ---------- Сніг ----------
+// ---------- Snow ----------
 
 pub struct Snowfall;
 
@@ -500,7 +500,7 @@ impl Effect for Snowfall {
     }
 }
 
-// ---------- Відблиски ----------
+// ---------- Glints ----------
 
 pub struct Glints;
 
@@ -540,7 +540,7 @@ impl Effect for Glints {
         for i in 0..p.num("amount").round().max(0.0) as u32 {
             let (t, g) = life(i, phase, k, seed);
             let r = |c| rg(i, g, c, seed);
-            // Шукаємо світле місце: кілька спроб, інакше відблиску в цьому поколінні нема.
+            // Look for a bright spot: a few tries, otherwise no glint in this generation.
             let Some((x, y)) = (0..16)
                 .map(|n| (r(10 + 2 * n) * w, r(11 + 2 * n) * h))
                 .find(|&(x, y)| luma(rgb(src.sample(x, y))) >= thr)
@@ -571,7 +571,7 @@ impl Effect for Glints {
     }
 }
 
-// ---------- Конфеті ----------
+// ---------- Confetti ----------
 
 pub struct Confetti;
 
@@ -652,7 +652,7 @@ impl Effect for Confetti {
     }
 }
 
-// ---------- Бульбашки ----------
+// ---------- Bubbles ----------
 
 pub struct Bubbles;
 
@@ -703,7 +703,7 @@ impl Effect for Bubbles {
                 if d > 1.0 + edge_aa {
                     return None;
                 }
-                // Лінза: всередині фото збільшене й трохи перевернуте по краях.
+                // Lens: inside, the photo is magnified and slightly flipped at the edges.
                 let m = 1.0 - refr * 0.55 * (1.0 - d2).max(0.0).sqrt();
                 let s = rgb(src.sample(x + dx * rad * m, y + dy * rad * m));
                 let rim = smoothstep(0.72, 1.0, d).powi(3);
@@ -725,7 +725,7 @@ impl Effect for Bubbles {
     }
 }
 
-// ---------- Мережа ----------
+// ---------- Plexus ----------
 
 pub struct Plexus;
 
@@ -802,7 +802,7 @@ impl Effect for Plexus {
     }
 }
 
-// ---------- Метеори ----------
+// ---------- Meteors ----------
 
 pub struct Meteors;
 
@@ -836,7 +836,7 @@ impl Effect for Meteors {
         let (seed, phase, k) = (ctx.seed, ctx.phase, cycles(p));
         let tint = Tint::new(p.text("color"), ctx.palette);
         let glow = pct(p, "glow");
-        // Зоряне тло: нерухомі крапки, що мерехтять.
+        // Star field: still twinkling dots.
         let stars = (pct(p, "stars") * 700.0 * w * h / 1.0e6).min(4000.0) as u32;
         for i in 0..stars {
             let r = |c: u32| rnd(i, 500 + c, seed);
@@ -896,7 +896,7 @@ impl Effect for Meteors {
     }
 }
 
-// ---------- Плаваючі форми ----------
+// ---------- Floating shapes ----------
 
 pub struct FloatingShapes;
 
@@ -927,7 +927,7 @@ static SHAPES_META: EffectMeta = EffectMeta {
     ],
 };
 
-/// Форма показується лише для власного набору.
+/// The symbol is shown only for the custom set.
 pub fn floating_control_shown(control: &str, p: &ParamMap) -> bool {
     control != "shape" || p.text("shapeSet") == "custom"
 }

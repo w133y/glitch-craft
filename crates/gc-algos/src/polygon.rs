@@ -1,5 +1,5 @@
-//! Полігональні мозаїки: кожна клітинка тесселяції заливається середнім кольором
-//! (найближчим у палітрі). Клітинку визначає функція ключа `(x, y) -> Key`.
+//! Polygon mosaics: each tessellation cell is filled with the average colour
+//! (the nearest in the palette). The cell is defined by a key function `(x, y) -> Key`.
 use crate::{Category, Effect, EffectCtx, EffectMeta, Features, util};
 use gc_core::params::{dropdown, toggle};
 use gc_core::{ControlDef, Image, ParamMap};
@@ -29,7 +29,7 @@ const fn meta(
     }
 }
 
-/// Трикутна сітка: основа `s`, висота рядка `h`, сусідні рядки зсунуті на пів основи.
+/// Triangle grid: base `s`, row height `h`, adjacent rows shifted by half a base.
 pub fn tri_key(x: u32, y: u32, s: f32, h: f32) -> Key {
     let fy = (y as f32 + 0.5) / h;
     let row = fy.floor();
@@ -39,7 +39,7 @@ pub fn tri_key(x: u32, y: u32, s: f32, h: f32) -> Key {
     (col as i64, row as i64, upper as u8)
 }
 
-/// Шестикутна сітка (pointy-top), радіус `r`.
+/// Hexagonal grid (pointy-top), radius `r`.
 pub fn hex_key(x: u32, y: u32, r: f32) -> Key {
     let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
     let q = (3f32.sqrt() / 3.0 * px - py / 3.0) / r;
@@ -56,8 +56,8 @@ pub fn hex_key(x: u32, y: u32, r: f32) -> Key {
     (rx as i64, rz as i64, 0)
 }
 
-/// Призматичне п'ятикутне замощення «будиночками»: пари рядів висотою 2H, ширина W,
-/// висота даху A. Верхній ряд — дахами вниз, нижній — дахами вгору.
+/// A prismatic pentagonal "house" tiling: pairs of rows of height 2H, width W,
+/// roof height A. The upper row — roofs down, the lower — roofs up.
 pub fn penta_key(x: u32, y: u32, vertical: bool) -> Key {
     const W: f32 = 14.0;
     const H: f32 = 9.0;
@@ -88,7 +88,7 @@ pub const LOW_POLY_KINDS: &[&str] = &[
     "arrowhead",
 ];
 
-/// Low-poly: регулярні трикутні розбиття клітинки `s` за типом `kind`.
+/// Low-poly: regular triangle splits of cell `s` by type `kind`.
 pub fn low_poly_key(kind: &str, x: u32, y: u32, s: f32) -> Key {
     match kind {
         "isosceles" => return tri_key(x, y, s, s),

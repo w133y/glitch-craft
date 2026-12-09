@@ -5,7 +5,7 @@ use gc_palette::{Palette, Rgb};
 use rayon::prelude::*;
 use std::sync::OnceLock;
 
-/// Матриця Байєра n×n (n — степінь двійки), значення (rank + 0.5) / n².
+/// An n×n Bayer matrix (n — a power of two), values (rank + 0.5) / n².
 pub fn bayer(n: usize) -> Vec<f32> {
     let mut m = vec![0u32];
     let mut size = 1;
@@ -25,9 +25,9 @@ pub fn bayer(n: usize) -> Vec<f32> {
     m.into_iter().map(|r| (r as f32 + 0.5) / total).collect()
 }
 
-/// Clustered-dot матриця s×s: пікселі клітинки ранжуються за `f(dx, dy)` (відстань від центру
-/// в довільній метриці; менше — раніше «запалюється»), значення (rank + 0.5)/s². Ранжування
-/// дає рівномірний розподіл порогів, тож тон відтворюється точно для будь-якої форми точки.
+/// An s×s clustered-dot matrix: cell pixels are ranked by `f(dx, dy)` (distance from the centre
+/// in any metric; smaller — "lights up" earlier), values (rank + 0.5)/s². Ranking
+/// gives an even threshold distribution, so the tone is reproduced exactly for any dot shape.
 pub fn cell_matrix(s: u32, f: impl Fn(f32, f32) -> f32) -> Vec<f32> {
     let h = s as f32 / 2.0;
     let n = (s * s) as usize;
@@ -47,7 +47,7 @@ pub fn cell_matrix(s: u32, f: impl Fn(f32, f32) -> f32) -> Vec<f32> {
     m
 }
 
-/// Blue-noise 32×32 («void»-частина алгоритму void-and-cluster, тороїдальна гаусова енергія).
+/// 32×32 blue noise (the "void" part of the void-and-cluster algorithm, toroidal Gaussian energy).
 pub fn blue_noise_32() -> &'static [f32] {
     static M: OnceLock<Vec<f32>> = OnceLock::new();
     M.get_or_init(|| {
@@ -60,7 +60,7 @@ pub fn blue_noise_32() -> &'static [f32] {
                 lut[dy * N + dx] = (-(fx * fx + fy * fy) / two_sigma2).exp();
             }
         }
-        // Крихітний детермінований шум розриває «нічиї», інакше виходить регулярна решітка.
+        // Tiny deterministic noise breaks "ties", otherwise a regular lattice comes out.
         let mut energy: Vec<f32> = (0..N * N)
             .map(|i| util::hash2(i as u32, 0, 0x5EED) * 1e-3)
             .collect();
@@ -86,12 +86,12 @@ pub fn blue_noise_32() -> &'static [f32] {
     })
 }
 
-/// Кількість кандидатів pattern dithering (рівнів змішування на піксель).
+/// Number of pattern dithering candidates (mixing levels per pixel).
 pub const PATTERN_N: usize = 16;
 
-/// Pattern dithering (T. Knoll): будуємо `PATTERN_N` кандидатів, накопичуючи помилку,
-/// сортуємо за яскравістю, поріг `t` (0..1) обирає кандидата. Для ч/б палітри це
-/// класичний ordered dithering; для кольорових — коректне змішування кількох кольорів.
+/// Pattern dithering (T. Knoll): build `PATTERN_N` candidates accumulating the error,
+/// sort by luminance, threshold `t` (0..1) picks a candidate. For a b/w palette this is
+/// classic ordered dithering; for colour ones — a correct mix of several colours.
 pub fn ordered_pick(pal: &Palette, c: [f32; 3], t: f32) -> Rgb {
     let mut cand = [Rgb(0, 0, 0); PATTERN_N];
     let mut err = [0f32; 3];
@@ -108,8 +108,8 @@ pub fn ordered_pick(pal: &Palette, c: [f32; 3], t: f32) -> Rgb {
     cand[((t * PATTERN_N as f32) as usize).min(PATTERN_N - 1)]
 }
 
-/// Пороговий рушій: карта `t(x, y)` завжди рахується тут (на CPU), а вибір кольору —
-/// на прискорювачі, якщо він є, інакше `ordered_pick`.
+/// The threshold engine: the `t(x, y)` map is always computed here (on the CPU), and the colour pick —
+/// on the accelerator if there is one, otherwise `ordered_pick`.
 pub(crate) fn threshold(img: &Image, ctx: &EffectCtx, t: impl Fn(u32, u32) -> f32 + Sync) -> Image {
     if let Some(accel) = ctx.accel {
         let w = img.width();
@@ -298,7 +298,7 @@ mod tests {
             .collect();
         r.sort();
         assert_eq!(r, (0..1024).collect::<Vec<_>>());
-        // перші 64 точки не стоять поруч (мінімальна відстань > 1 на торі)
+        // the first 64 points are not next to each other (minimum distance > 1 on the torus)
         let first: Vec<(i32, i32)> = (0..1024)
             .filter(|&i| m[i] < 64.0 / 1024.0)
             .map(|i| ((i % 32) as i32, (i / 32) as i32))
@@ -343,7 +343,7 @@ mod tests {
             .map(|i| ordered_pick(&pal, [0.5, 0.0, 0.5], m[i]))
             .collect();
         assert_eq!(picks.len(), 2);
-        // колір усередині куба змішує більше двох кольорів «8 Primaries»
+        // a colour inside the cube mixes more than two "8 Primaries" colours
         let prim = Palette::from_hex_list(
             "P",
             "T",

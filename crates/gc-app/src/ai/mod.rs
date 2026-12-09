@@ -1,4 +1,4 @@
-//! Керування програмою з ШІ (MCP): інструменти, рушій, живий місток і фоновий режим.
+//! Controlling the app from AI (MCP): tools, engine, live bridge and headless mode.
 pub mod bridge;
 pub mod engine;
 pub mod headless;

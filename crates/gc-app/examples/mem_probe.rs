@@ -1,5 +1,5 @@
-//! Замір пам'яті: `cargo run --release -p gc-app --example mem_probe -- <фото>`.
-//! 4K-документ з маскою, 60 правок (кроки історії + рендер), потім 120 кадрів 1080p «відео».
+//! Memory probe: `cargo run --release -p gc-app --example mem_probe -- <photo>`.
+//! A 4K document with a mask, 60 edits (history steps + render), then 120 frames of 1080p "video".
 use gc_app::worker::{Mode, RenderWorker};
 use gc_core::{Document, EffectInstance, Image, Layer, LayerKind, Mask};
 use std::sync::Arc;
@@ -35,7 +35,7 @@ fn mem() -> Counters {
         ..Default::default()
     };
     #[cfg(windows)]
-    // SAFETY: структура має розмір і розкладку PROCESS_MEMORY_COUNTERS.
+    // SAFETY: the struct has the size and layout of PROCESS_MEMORY_COUNTERS.
     unsafe {
         K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, c.cb);
     }
@@ -126,7 +126,7 @@ fn main() {
     drop(vid);
     drop(w);
     report("closed", t0);
-    // Програма живе далі: дрібні виділення пам'яті щокадру (як інтерфейс), ~1 с.
+    // The app keeps living: small allocations each frame (like the UI), ~1 s.
     for _ in 0..100 {
         std::thread::sleep(Duration::from_millis(10));
         let v: Vec<Vec<u8>> = (0..64).map(|i| vec![i as u8; 4096]).collect();

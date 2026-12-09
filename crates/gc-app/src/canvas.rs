@@ -1,4 +1,4 @@
-//! Полотно: масштаб/зсув, шахівниця під прозорістю, зображення документа.
+//! Canvas: zoom/pan, a checkerboard under transparency, the document image.
 use crate::theme;
 use eframe::egui::{
     self, Color32, Pos2, Rect, Sense, TextureHandle, TextureOptions, Vec2, pos2, vec2,
@@ -14,12 +14,12 @@ const PRESETS: [f32; 18] = [
 #[derive(Clone, Debug, PartialEq)]
 pub struct View {
     pub zoom: f32,
-    /// Зсув центру зображення від центру полотна, екранні пікселі.
+    /// The offset of the image centre from the canvas centre, screen pixels.
     pub pan: Vec2,
-    /// Вмістити при наступному кадрі (коли відомий розмір полотна).
+    /// Fit on the next frame (when the canvas size is known).
     pub fit_pending: bool,
-    /// Розмір полотна, під який зображення вписано; поки вид не змінювали вручну, зміна
-    /// розміру полотна (нова панель, інша розкладка) вписує зображення заново.
+    /// The canvas size the image was fitted to; until the view is changed by hand, a change
+    /// of canvas size (a new panel, a different layout) fits the image again.
     pub fitted_to: Option<Vec2>,
 }
 
@@ -58,7 +58,7 @@ impl View {
         Rect::from_center_size(canvas.center() + self.pan, img * self.zoom)
     }
 
-    /// Масштабувати, утримуючи точку `at` (екранну) на місці.
+    /// Zoom while keeping the (screen) point `at` in place.
     pub fn zoom_at(&mut self, new_zoom: f32, at: Pos2, canvas: Rect) {
         let new_zoom = new_zoom.clamp(ZOOM_MIN, ZOOM_MAX);
         self.fitted_to = None;
@@ -69,7 +69,7 @@ impl View {
         self.zoom = new_zoom;
     }
 
-    /// Наступний/попередній «рівний» масштаб.
+    /// The next/previous "round" zoom.
     pub fn step(&self, up: bool) -> f32 {
         if up {
             PRESETS
@@ -87,7 +87,7 @@ impl View {
         }
     }
 
-    /// Екранна точка → координати зображення (пікселі).
+    /// Screen point → image coordinates (pixels).
     pub fn to_image(&self, p: Pos2, canvas: Rect, img: Vec2) -> Pos2 {
         let r = self.image_rect(canvas, img);
         pos2((p.x - r.min.x) / self.zoom, (p.y - r.min.y) / self.zoom)
@@ -109,8 +109,8 @@ pub fn checker_texture(ctx: &egui::Context) -> TextureHandle {
     )
 }
 
-/// Рівень піраміди для показу: найдетальніший, у якого на екранний піксель припадає ≤ 1 тексель
-/// (інакше дрібні регулярні візерунки дизерингу дають муар).
+/// The pyramid level to show: the most detailed one with ≤ 1 texel per screen pixel
+/// (otherwise fine regular dithering patterns cause moiré).
 pub fn mip_level(screen_per_texel: f32, levels: usize) -> usize {
     if screen_per_texel >= 1.0 || levels == 0 {
         return 0;
@@ -123,17 +123,17 @@ pub fn mip_level(screen_per_texel: f32, levels: usize) -> usize {
 
 pub struct CanvasInput<'a> {
     pub pan_mode: bool,
-    /// «Порівняти»: частка ширини зліва, де показано оригінал (0–1; тягнеться ручкою),
-    /// і текстура оригіналу. `force_full` — показати оригінал повністю (утримання `\`).
+    /// "Compare": the fraction of the width on the left showing the original (0–1; dragged by the handle),
+    /// and the original texture. `force_full` — show the original fully (holding `\`).
     pub compare: Option<(&'a mut f32, &'a TextureHandle)>,
     pub force_full: Option<&'a TextureHandle>,
-    /// Показати зображення повернутим на стільки градусів навколо центру (нахил кадрування).
+    /// Show the image rotated by this many degrees around the centre (crop straighten).
     pub rotation: f32,
-    /// Копія рівно під розмір на екрані (фізичні пікселі) при масштабі < 100 %.
+    /// A copy exactly the on-screen size (physical pixels) at zoom < 100 %.
     pub display: Option<&'a TextureHandle>,
 }
 
-/// Текстура в прямокутнику `rect`, повернута на `deg`° навколо його центру.
+/// A texture in rectangle `rect`, rotated by `deg`° around its centre.
 fn rotated_image(painter: &egui::Painter, tex: egui::TextureId, rect: Rect, uv: Rect, deg: f32) {
     let mut mesh = egui::Mesh::with_texture(tex);
     mesh.add_rect_with_uv(rect, uv, Color32::WHITE);
@@ -144,7 +144,7 @@ fn rotated_image(painter: &egui::Painter, tex: egui::TextureId, rect: Rect, uv: 
     painter.add(mesh);
 }
 
-/// Намалювати полотно й обробити навігацію. Повертає відповідь області полотна.
+/// Draw the canvas and handle navigation. Returns the canvas area response.
 pub fn show(
     ui: &mut egui::Ui,
     view: &mut View,
@@ -162,7 +162,7 @@ pub fn show(
     if (view.fit_pending || resized) && canvas.width() > 1.0 {
         view.fit(canvas, img_size);
     }
-    // Навігація: колесо — масштаб до курсора; перетягування середньою кнопкою або в режимі руки — зсув.
+    // Navigation: the wheel zooms to the cursor; dragging with the middle button or in hand mode pans.
     if resp.hovered() {
         let (scroll, pointer) = ui.input(|i| (i.smooth_scroll_delta.y, i.pointer.hover_pos()));
         if scroll != 0.0
@@ -180,7 +180,7 @@ pub fn show(
         }
     }
     let r = view.image_rect(canvas, img_size);
-    // Шахівниця: клітинка 8 екранних пікселів.
+    // Checkerboard: an 8 screen pixel cell.
     let uv = Rect::from_min_size(Pos2::ZERO, r.size() / 16.0);
     if input.rotation != 0.0 {
         rotated_image(&painter, checker.id(), r, uv, input.rotation);
@@ -198,7 +198,7 @@ pub fn show(
         .display
         .filter(|d| d.resolution_vec2() == phys && view.zoom * ppp < 1.0)
     {
-        // Піксель у піксель: кут — на сітці фізичних пікселів.
+        // Pixel for pixel: the corner on the physical pixel grid.
         let min = (r.min.to_vec2() * ppp).round() / ppp;
         let rect = Rect::from_min_size(min.to_pos2(), phys / ppp);
         painter.image(
@@ -208,7 +208,7 @@ pub fn show(
             Color32::WHITE,
         );
     } else if let Some(t0) = textures.first() {
-        // Рівень піраміди — за фізичними пікселями екрана (HiDPI).
+        // The pyramid level — by physical screen pixels (HiDPI).
         let k = mip_level(r.width() * ppp / t0.resolution()[0] as f32, textures.len());
         let t = &textures[k];
         painter.image(
@@ -222,7 +222,7 @@ pub fn show(
     if let Some(orig) = input.force_full {
         painter.image(orig.id(), r, full, Color32::WHITE);
     } else if let Some((split, orig)) = input.compare {
-        // Шторка: ліворуч оригінал, праворуч результат; ручка тягнеться мишею.
+        // The curtain: the original on the left, the result on the right; the handle is dragged with the mouse.
         let x = r.left() + r.width() * *split;
         let left = Rect::from_min_max(r.min, pos2(x, r.max.y));
         painter.image(

@@ -1,11 +1,11 @@
-//! Меню «Зображення» і його вікна: новий документ, розмір зображення, розмір полотна,
-//! поворот на кут, обрізання полів. Дії спільні для меню, палітри команд і гарячих клавіш.
+//! The "Image" menu and its windows: new document, image size, canvas size,
+//! rotate by angle, trim borders. The actions are shared by the menu, the command palette and shortcuts.
 use crate::state::DocTab;
 use crate::{Shell, Tool, theme};
 use eframe::egui::{self, RichText};
 use gc_core::transform::{Fill, Resample, RotateFit, Transform};
 
-/// Відкрите вікно «Розмір зображення».
+/// The "Image size" window is open.
 pub struct ResizeDialog {
     pub w: u32,
     pub h: u32,
@@ -24,7 +24,7 @@ impl ResizeDialog {
     }
 }
 
-/// Чим заповнити нове місце полотна (вибір у вікні).
+/// What to fill the new canvas area with (chosen in the window).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum FillKind {
     Transparent,
@@ -32,13 +32,13 @@ pub enum FillKind {
     Edge,
 }
 
-/// Відкрите вікно «Розмір полотна».
+/// The "Canvas size" window is open.
 pub struct CanvasDialog {
     pub w: i64,
     pub h: i64,
-    /// Значення — приріст до поточного розміру.
+    /// The values are an increment to the current size.
     pub relative: bool,
-    /// Прив'язка старого вмісту: 0 — ліво / верх, 1 — центр, 2 — право / низ.
+    /// The anchor of the old content: 0 — left / top, 1 — centre, 2 — right / bottom.
     pub anchor: (u8, u8),
     pub fill: FillKind,
     pub color: egui::Color32,
@@ -56,7 +56,7 @@ impl CanvasDialog {
         }
     }
 
-    /// Трансформація для документа `w0`×`h0` (`None` — розмір не змінився).
+    /// The transform for a `w0`×`h0` document (`None` — the size did not change).
     pub fn transform(&self, w0: u32, h0: u32) -> Option<Transform> {
         let (nw, nh) = if self.relative {
             (w0 as i64 + self.w, h0 as i64 + self.h)
@@ -83,13 +83,13 @@ impl CanvasDialog {
     }
 }
 
-/// Відкрите вікно «Повернути на кут».
+/// The "Rotate by angle" window is open.
 pub struct RotateDialog {
     pub deg: f32,
     pub crop: bool,
 }
 
-/// Тло нового документа.
+/// The new document's background.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Background {
     White,
@@ -98,7 +98,7 @@ pub enum Background {
     Color,
 }
 
-/// Відкрите вікно «Новий документ».
+/// The "New document" window is open.
 pub struct NewDialog {
     pub w: u32,
     pub h: u32,
@@ -117,7 +117,7 @@ impl Default for NewDialog {
     }
 }
 
-/// Шаблони нового документа: (ключ перекладу, ширина, висота).
+/// New document templates: (translation key, width, height).
 pub const NEW_PRESETS: [(&str, u32, u32); 8] = [
     ("new-p-square", 1080, 1080),
     ("new-p-portrait", 1080, 1350),
@@ -130,7 +130,7 @@ pub const NEW_PRESETS: [(&str, u32, u32); 8] = [
 ];
 
 impl NewDialog {
-    /// Картинка-тло нового документа.
+    /// The new document's background picture.
     pub fn image(&self) -> gc_core::Image {
         let c = match self.bg {
             Background::White => [255, 255, 255, 255],
@@ -142,7 +142,7 @@ impl NewDialog {
     }
 }
 
-/// Дії меню «Зображення» (і «Файл ⏵ Новий»).
+/// "Image" menu actions (and "File ⏵ New").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImgAct {
     New,
@@ -180,13 +180,13 @@ impl ImgAct {
         }
     }
 
-    /// Чи доступна дія зараз.
+    /// Whether the action is available now.
     pub fn enabled(self, s: &Shell) -> bool {
         let still = s.tab().is_some_and(|t| t.video.is_none());
         match self {
             ImgAct::New => true,
             ImgAct::CropSelection => still && s.tab().is_some_and(|t| t.selection.is_some()),
-            // Шари відео теж можна трансформувати; саме відео — ні.
+            // Video layers can be transformed too; the video itself cannot.
             ImgAct::FreeTransform => s
                 .tab()
                 .is_some_and(|t| t.video.is_none() || super::xform::target_layer(t).is_some()),
@@ -195,7 +195,7 @@ impl ImgAct {
     }
 }
 
-/// Виконати дію меню «Зображення».
+/// Run an "Image" menu action.
 pub fn run(s: &mut Shell, a: ImgAct) {
     if !a.enabled(s) {
         return;
@@ -316,7 +316,7 @@ pub fn menu(ui: &mut egui::Ui, s: &mut Shell) {
     }
 }
 
-/// Кнопки «Застосувати» / «Скасувати» внизу вікна.
+/// The "Apply" / "Cancel" buttons at the bottom of the window.
 fn buttons(ui: &mut egui::Ui, ok: String, cancel: String) -> (bool, bool) {
     ui.add_space(6.0);
     ui.horizontal(|ui| {
@@ -335,7 +335,7 @@ fn dialog(title: String) -> egui::Window<'static> {
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
 }
 
-/// Enter — застосувати, Esc — скасувати (коли вікно не друкує в поле).
+/// Enter — apply, Esc — cancel (when the window is not typing into a field).
 fn keys(ctx: &egui::Context) -> (bool, bool) {
     ctx.input(|i| {
         (
@@ -443,7 +443,7 @@ pub fn resample_key(f: Resample) -> &'static str {
     }
 }
 
-/// Сітка прив'язки 3×3: вибрана клітинка — крапка, решта — стрілки від неї.
+/// A 3×3 anchor grid: the selected cell is a dot, the rest are arrows away from it.
 fn anchor_grid(ui: &mut egui::Ui, anchor: &mut (u8, u8)) {
     const ARROWS: [[&str; 3]; 3] = [["↖", "⬆", "↗"], ["⬅", "", "➡"], ["↙", "⬇", "↘"]];
     egui::Grid::new("anchor-grid")
@@ -523,7 +523,7 @@ fn canvas_window(ctx: &egui::Context, s: &mut Shell) {
                 ui.end_row();
                 ui.label("");
                 if ui.checkbox(&mut d.relative, trel).changed() {
-                    // Перемкнути значення так, щоб підсумковий розмір не змінився.
+                    // Switch the values so the resulting size does not change.
                     let k = if d.relative { -1 } else { 1 };
                     d.w += k * w0 as i64;
                     d.h += k * h0 as i64;
@@ -723,7 +723,7 @@ mod tests {
             panic!()
         };
         assert_eq!((x, y), (100, 0));
-        // Відносно: −20 по ширині з прив'язкою ліворуч — обрізання справа.
+        // Relative: −20 in width anchored left — cropping on the right.
         d.relative = true;
         d.anchor = (0, 1);
         (d.w, d.h) = (-20, 0);

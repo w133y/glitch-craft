@@ -1,6 +1,6 @@
-//! «Текст і символи»: ASCII (символи за яскравістю або фраза) і «Своя форма» (символ, емодзі
-//! чи PNG у кожній клітинці). Гліфи — `ab_glyph`; вбудований моноширинний шрифт Hack і
-//! Noto Emoji — зі шрифтів egui. `ascii_grid` спільна для рендера й експорту.
+//! "Text and symbols": ASCII (symbols by brightness or a phrase) and "Custom shape" (a symbol, emoji
+//! or PNG in each cell). Glyphs — `ab_glyph`; the built-in monospace Hack font and
+//! Noto Emoji — from the egui fonts. `ascii_grid` is shared by rendering and export.
 use crate::{Category, Effect, EffectCtx, EffectMeta, Features};
 use ab_glyph::{Font, FontArc, PxScale, ScaleFont};
 use gc_core::params::{dropdown, file, slider, text, toggle};
@@ -10,7 +10,7 @@ use rayon::prelude::*;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-// ---------- Шрифти ----------
+// ---------- Fonts ----------
 
 pub(crate) fn builtin_mono() -> &'static FontArc {
     static F: OnceLock<FontArc> = OnceLock::new();
@@ -24,11 +24,11 @@ pub(crate) fn builtin_emoji() -> &'static FontArc {
     })
 }
 
-/// Префікс параметра шрифту для встановленого в системі шрифту: `sys:<родина>`.
+/// The font parameter prefix for a font installed in the system: `sys:<family>`.
 pub const SYSTEM_FONT: &str = "sys:";
 
-/// Свій шрифт: файл за шляхом або `sys:<родина>` із системи (кеш; нечитабельний — `None`,
-/// тоді вбудований).
+/// A custom font: a file by path or `sys:<family>` from the system (cached; unreadable — `None`,
+/// then the built-in one).
 fn custom_font(path: &str) -> Option<FontArc> {
     if path.is_empty() {
         return None;
@@ -58,7 +58,7 @@ pub(crate) fn builtin_extra() -> &'static [FontArc; 2] {
     })
 }
 
-/// Шрифт для символу: свій → Hack → Noto Emoji → Ubuntu → іконки; `None` — гліфа ніде немає.
+/// The font for a symbol: custom → Hack → Noto Emoji → Ubuntu → icons; `None` — the glyph is nowhere.
 fn font_for(main: &FontArc, ch: char) -> Option<&FontArc> {
     let [ubuntu, icons] = builtin_extra();
     [main, builtin_mono(), builtin_emoji(), ubuntu, icons]
@@ -66,7 +66,7 @@ fn font_for(main: &FontArc, ch: char) -> Option<&FontArc> {
         .find(|f| f.glyph_id(ch).0 != 0)
 }
 
-/// Покриття 0–1 розміром `w × h`.
+/// Coverage 0–1 of size `w × h`.
 #[derive(Clone)]
 pub(crate) struct Bitmap {
     w: u32,
@@ -91,7 +91,7 @@ impl Bitmap {
         }
     }
 
-    /// Білінійна вибірка в координатах пікселів бітмапи.
+    /// A bilinear sample in bitmap pixel coordinates.
     pub(crate) fn sample(&self, x: f32, y: f32) -> f32 {
         let (x, y) = (x - 0.5, y - 0.5);
         let (x0, y0) = (x.floor(), y.floor());
@@ -103,14 +103,14 @@ impl Bitmap {
     }
 }
 
-/// Розмір клітинки моноширинного тексту для висоти `px`: (ширина, висота).
+/// The cell size of monospace text for height `px`: (width, height).
 fn cell_metrics(font: &FontArc, px: u32) -> (u32, u32) {
     let sf = font.as_scaled(PxScale::from(px as f32));
     let adv = sf.h_advance(font.glyph_id('M'));
     ((adv.round() as u32).max(1), px.max(1))
 }
 
-/// Гліф у клітинці `w × h` (базова лінія — по висхідному виносу шрифту).
+/// A glyph in a `w × h` cell (baseline — by the font ascent).
 pub(crate) fn glyph_cell(main: &FontArc, ch: char, w: u32, h: u32) -> Bitmap {
     let mut bm = Bitmap::empty(w, h);
     if ch == ' ' {
@@ -138,7 +138,7 @@ pub(crate) fn glyph_cell(main: &FontArc, ch: char, w: u32, h: u32) -> Bitmap {
     bm
 }
 
-/// Символ, вписаний у квадрат `size × size` (для «Своєї форми»).
+/// A symbol fitted into a `size × size` square (for "Custom shape").
 fn glyph_fit(main: &FontArc, ch: char, size: u32) -> Bitmap {
     let mut bm = Bitmap::empty(size, size);
     let Some(font) = font_for(main, ch) else {
@@ -175,7 +175,7 @@ fn glyph_fit(main: &FontArc, ch: char, size: u32) -> Bitmap {
 
 type StampCache = HashMap<(String, u32), Option<Bitmap>>;
 
-/// PNG як відбиток: прозорість, а без неї — темні ділянки (кеш за шляхом).
+/// A PNG as a stamp: transparency, or dark areas without it (cached by path).
 fn image_stamp(path: &str, size: u32) -> Option<Bitmap> {
     if path.is_empty() {
         return None;
@@ -212,7 +212,7 @@ fn image_stamp(path: &str, size: u32) -> Option<Bitmap> {
         .clone()
 }
 
-// ---------- Спільне: клітинки, кольори, фон ----------
+// ---------- Shared: cells, colours, background ----------
 
 pub const CHARSETS: &[(&str, &str)] = &[
     ("standard", " .:-=+*#%@"),
@@ -222,21 +222,21 @@ pub const CHARSETS: &[(&str, &str)] = &[
         "dense",
         " .'`^\",:;Il!i><~+_-?][}{1)(|/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$",
     ),
-    // Знаки з виразною формою (лінії, кути, дуги) — для розташування «за формою».
+    // Characters with a distinct shape (lines, corners, arcs) — for "by shape" placement.
     (
         "detailed",
         " .,:;'`\"^-_~=+*<>/\\|()[]{}!?ilI1tfjrxnuvcztLJ7YTVvXAoaeCOQ0UHNMW#%&@$8",
     ),
 ];
 
-// ---------- Розташування «за формою» ----------
+// ---------- "By shape" placement ----------
 
-/// Ділянки клітинки для порівняння форми: SX × SY.
+/// Cell regions for shape comparison: SX × SY.
 const SX: usize = 3;
 const SY: usize = 4;
 const NS: usize = SX * SY;
 
-/// Межі ділянки `i` з `n` на відрізку довжини `len` (цілі пікселі, хоч один).
+/// The bounds of region `i` of `n` on a segment of length `len` (whole pixels, at least one).
 fn part(len: u32, n: usize, i: usize) -> (u32, u32) {
     let a = (len as usize * i / n) as u32;
     let b = ((len as usize * (i + 1) / n) as u32)
@@ -245,15 +245,15 @@ fn part(len: u32, n: usize, i: usize) -> (u32, u32) {
     (a.min(b.saturating_sub(1)), b)
 }
 
-/// Форма гліфа: покриття по ділянках і середнє.
+/// A glyph shape: coverage by region and the mean.
 struct GlyphShape {
     ch: char,
     v: [f32; NS],
     mean: f32,
 }
 
-/// Форми гліфів набору (без повторів), нормовані за справжнім покриттям у шрифті: найсвітліший
-/// має середнє 0, найщільніший — 1 (тон не залежить від порядку символів у наборі).
+/// The glyph shapes of a set (no repeats), normalised by the real coverage in the font: the lightest
+/// has mean 0, the densest — 1 (the tone does not depend on the order of characters in the set).
 fn glyph_shapes(font: &FontArc, set: &[char], cw: u32, ch: u32, smooth: bool) -> Vec<GlyphShape> {
     let mut seen = std::collections::HashSet::new();
     let mut out: Vec<GlyphShape> = set
@@ -268,7 +268,7 @@ fn glyph_shapes(font: &FontArc, set: &[char], cw: u32, ch: u32, smooth: bool) ->
                 for y in y0..y1 {
                     for x in x0..x1 {
                         let c = bm.data[(y * cw + x) as usize];
-                        // Без згладжування гліф малюється за порогом 0,5 — рахуємо те, що видно.
+                        // Without anti-aliasing the glyph is drawn at a 0.5 threshold — we count what is visible.
                         acc += if smooth { c } else { (c >= 0.5) as u8 as f32 };
                     }
                 }
@@ -281,7 +281,7 @@ fn glyph_shapes(font: &FontArc, set: &[char], cw: u32, ch: u32, smooth: bool) ->
     let top = out.iter().map(|g| g.mean).fold(0.0f32, f32::max);
     let low = out.iter().map(|g| g.mean).fold(top, f32::min);
     if top > 0.0 {
-        // Без пробілу в наборі найсвітліший символ — це «0», інакше темні місця пересвічені.
+        // Without a space in the set the lightest character is "0", otherwise dark areas are blown out.
         let span = if top - low > 1e-3 { top - low } else { top };
         let low = if top - low > 1e-3 { low } else { 0.0 };
         for g in &mut out {
@@ -292,7 +292,7 @@ fn glyph_shapes(font: &FontArc, set: &[char], cw: u32, ch: u32, smooth: bool) ->
     out
 }
 
-/// Щільність по ділянках кожної клітинки (0 — фон, 1 — повне «чорнило»).
+/// Density by region of each cell (0 — background, 1 — full "ink").
 fn cell_regions(
     img: &Image,
     cw: u32,
@@ -326,7 +326,7 @@ fn cell_regions(
                     empty[j] = true;
                 }
             }
-            // Ділянки за краєм кадру — середнє клітинки.
+            // Regions past the frame edge — the cell mean.
             let m = cell_acc.0 / cell_acc.1.max(1.0);
             for j in 0..NS {
                 if empty[j] {
@@ -338,8 +338,8 @@ fn cell_regions(
         .collect()
 }
 
-/// Найкращий гліф для клітинки: покриття по ділянках близьке до `v` (відхилення від середнього
-/// посилені в `gain` разів), а середнє — до `m` (тон).
+/// The best glyph for a cell: coverage by region close to `v` (deviations from the mean
+/// amplified `gain` times), and the mean close to `m` (the tone).
 fn best_glyph<'a>(
     shapes: &'a [GlyphShape],
     v: &[f32; NS],
@@ -366,7 +366,7 @@ fn best_glyph<'a>(
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Background {
     Solid([u8; 3]),
-    /// Приглушене фото під символами.
+    /// A muted photo under the symbols.
     Dimmed,
 }
 
@@ -374,18 +374,18 @@ pub enum Background {
 pub struct Cell {
     pub ch: char,
     pub fg: [u8; 3],
-    /// Щільність 0–1 (скільки «чорнила» в клітинці).
+    /// Density 0–1 (how much "ink" is in the cell).
     pub density: f32,
 }
 
-/// Сітка символів (для рендера й експорту).
+/// The symbol grid (for rendering and export).
 pub struct Grid {
     pub cols: u32,
     pub rows: u32,
-    /// Крок сітки (символ разом із відступами).
+    /// Grid step (a symbol together with spacing).
     pub cell_w: u32,
     pub cell_h: u32,
-    /// Розмір символу (без відступів).
+    /// Symbol size (without spacing).
     pub glyph_w: u32,
     pub glyph_h: u32,
     pub cells: Vec<Cell>,
@@ -397,7 +397,7 @@ impl Grid {
         &self.cells[(cy * self.cols + cx) as usize]
     }
 
-    /// Рядки тексту (для `.txt`).
+    /// Text rows (for `.txt`).
     pub fn lines(&self) -> Vec<String> {
         (0..self.rows)
             .map(|y| {
@@ -433,7 +433,7 @@ fn nearest(colors: &[Rgb], c: [f32; 3], skip: Option<Rgb>) -> [u8; 3] {
         .map_or([255; 3], |p| [p.0, p.1, p.2])
 }
 
-/// Фон і чи він світлий (тоді «чорнило» — темні ділянки).
+/// The background and whether it is light (then the "ink" is the dark areas).
 fn background(p: &ParamMap, pal: &Palette) -> (Background, bool, Option<Rgb>) {
     match p.text("background") {
         "black" => (Background::Solid([0; 3]), false, None),
@@ -456,7 +456,7 @@ fn background(p: &ParamMap, pal: &Palette) -> (Background, bool, Option<Rgb>) {
     }
 }
 
-/// Середній колір і яскравість кожної клітинки (рядок за рядком).
+/// The average colour and brightness of each cell (row by row).
 fn cell_stats(img: &Image, cw: u32, ch: u32) -> (u32, u32, Vec<[f32; 3]>) {
     let (w, h) = img.dimensions();
     let cols = w.div_ceil(cw).max(1);
@@ -482,7 +482,7 @@ fn cell_stats(img: &Image, cw: u32, ch: u32) -> (u32, u32, Vec<[f32; 3]>) {
     (cols, rows, stats)
 }
 
-/// Тон ASCII: автоматичні рівні, контраст, яскравість, інверсія й світлий фон → щільність 0–1.
+/// ASCII tone: auto levels, contrast, brightness, inversion and light background → density 0–1.
 #[derive(Clone, Copy, Debug)]
 struct Tone {
     lo: f32,
@@ -495,7 +495,7 @@ struct Tone {
 impl Tone {
     fn new(p: &ParamMap, stats: &[[f32; 3]], bright_bg: bool) -> Self {
         let (lo, hi) = if p.flag("autoLevels") && !stats.is_empty() {
-            // Рівні за клітинками: 1 % найтемніших і найсвітліших не рахуються.
+            // Levels by cell: the darkest and lightest 1 % are not counted.
             let mut l: Vec<f32> = stats.iter().map(|c| lum(*c)).collect();
             l.sort_by(f32::total_cmp);
             let q = |f: f32| l[((l.len() - 1) as f32 * f).round() as usize];
@@ -513,7 +513,7 @@ impl Tone {
         }
     }
 
-    /// Яскравість 0–1 після рівнів (без обрізання).
+    /// Brightness 0–1 after levels (without clipping).
     fn level(&self, l: f32) -> f32 {
         (l - self.lo) / self.span
     }
@@ -524,11 +524,11 @@ impl Tone {
     }
 }
 
-/// Символи країв за напрямком лінії на екрані: горизонталь, «/», вертикаль, «\».
+/// Edge characters by the on-screen line direction: horizontal, "/", vertical, "\".
 const EDGE_CHARS: [char; 4] = ['-', '/', '|', '\\'];
 
-/// Краї в клітинках: для кожної — індекс у `EDGE_CHARS`, якщо в ній є чітка лінія з
-/// контрастом (після рівнів) понад `threshold`.
+/// Edges in cells: for each, an index into `EDGE_CHARS` if it holds a clear line with
+/// contrast (after levels) above `threshold`.
 fn cell_edges(
     img: &Image,
     cw: u32,
@@ -554,7 +554,7 @@ fn cell_edges(
             for y in cy * ch..((cy + 1) * ch).min(h) {
                 for x in cx * cw..((cx + 1) * cw).min(w) {
                     let (x, y) = (x as i64, y as i64);
-                    // Собель, поділений на 8: похідна яскравості на піксель.
+                    // Sobel divided by 8: the brightness derivative per pixel.
                     let gx = (at(x + 1, y - 1) + 2.0 * at(x + 1, y) + at(x + 1, y + 1)
                         - at(x - 1, y - 1)
                         - 2.0 * at(x - 1, y)
@@ -571,18 +571,18 @@ fn cell_edges(
                     mag += gx.hypot(gy);
                 }
             }
-            // Сума модулів градієнта / сторону клітинки ≈ контраст лінії, що її перетинає.
+            // Sum of gradient magnitudes / cell side ≈ the contrast of the line crossing it.
             let strength = mag / ((cw + ch) as f32 / 2.0);
             let tr = sxx + syy;
             if tr <= 1e-9 {
                 return None;
             }
-            // Узгодженість напрямку: 1 — одна лінія, 0 — шум чи текстура.
+            // Direction coherence: 1 — a single line, 0 — noise or texture.
             let coherence = ((sxx - syy).powi(2) + 4.0 * sxy * sxy).sqrt() / tr;
             if strength * coherence < threshold {
                 return None;
             }
-            // Напрям градієнта (y донизу) → напрям лінії (перпендикуляр) → кут на екрані (y догори).
+            // Gradient direction (y down) → line direction (perpendicular) → on-screen angle (y up).
             let grad = 0.5 * (2.0 * sxy).atan2(sxx - syy);
             let line = -(grad + std::f32::consts::FRAC_PI_2);
             let k = (line / std::f32::consts::FRAC_PI_4).round() as i64;
@@ -591,7 +591,7 @@ fn cell_edges(
         .collect()
 }
 
-/// Щільність клітинки з урахуванням контрасту, інверсії й світлого фону.
+/// Cell density accounting for contrast, inversion and light background.
 fn density(p: &ParamMap, c: [f32; 3], bright_bg: bool) -> f32 {
     let k = (p.num("contrast") / 100.0) as f32;
     let mut l = ((lum(c) - 0.5) * k + 0.5).clamp(0.0, 1.0);
@@ -604,7 +604,7 @@ fn density(p: &ParamMap, c: [f32; 3], bright_bg: bool) -> f32 {
     l
 }
 
-/// Колір «чорнила» клітинки.
+/// The cell's "ink" colour.
 fn ink(p: &ParamMap, pal: &Palette, c: [f32; 3], bright_bg: bool, bg: Option<Rgb>) -> [u8; 3] {
     match p.text("color") {
         "image" => c.map(|v| v.round() as u8),
@@ -629,7 +629,7 @@ fn hash(seed: u64, a: u32, b: u32, k: u32) -> f32 {
     ((z ^ (z >> 31)) >> 11) as f32 / (1u64 << 53) as f32
 }
 
-/// Сітка ASCII для картинки (після «перед ефектом»).
+/// The ASCII grid for a picture (after "before effect").
 pub fn ascii_grid(img: &Image, p: &ParamMap, pal: &Palette) -> Grid {
     let font = custom_font(p.text("font")).unwrap_or_else(|| builtin_mono().clone());
     let (gw, gh) = cell_metrics(&font, p.num("cellSize").round().max(2.0) as u32);
@@ -648,7 +648,7 @@ pub fn ascii_grid(img: &Image, p: &ParamMap, pal: &Palette) -> Grid {
     let phrase: Vec<char> = p.text("text").chars().collect();
     let text_mode = p.text("mode") == "text" && phrase.iter().any(|c| !c.is_whitespace());
     let tone = Tone::new(p, &stats, bright_bg);
-    // Символи — за справжнім покриттям у шрифті; «за формою» — ще й щільність по ділянках.
+    // Symbols — by the real coverage in the font; "by shape" — also density by region.
     let shape = (!text_mode && !set.is_empty()).then(|| {
         let regions = (p.text("placement") == "shape")
             .then(|| cell_regions(img, cw, ch, cols, rows, &|l| tone.density(l)));
@@ -664,7 +664,7 @@ pub fn ascii_grid(img: &Image, p: &ParamMap, pal: &Palette) -> Grid {
     });
     let threshold = (p.num("threshold") / 100.0) as f32;
     let repeat = p.flag("repeat");
-    // Між повторами — пробіл, якщо фраза ним не закінчується.
+    // A space between repeats, unless the phrase ends with one.
     let gap_at_end = phrase.last().is_some_and(|c| c.is_whitespace());
     let mut cells = Vec::with_capacity(stats.len());
     let mut k = 0usize;
@@ -675,8 +675,8 @@ pub fn ascii_grid(img: &Image, p: &ParamMap, pal: &Palette) -> Grid {
             let c = stats[(cy * cols + cx) as usize];
             let d = tone.density(lum(c));
             let ch_ = if text_mode {
-                // Фраза лягає по черзі на «темні» клітинки. Без повтору (вірш один раз) новий
-                // рядок фрази — новий рядок сітки; з повтором текст суцільний, рядки — пробіли.
+                // The phrase goes onto the "dark" cells in turn. Without repeat (the verse once) a new
+                // phrase line is a new grid row; with repeat the text is continuous, line breaks are spaces.
                 if done || skip_row || d < threshold {
                     ' '
                 } else {
@@ -707,7 +707,7 @@ pub fn ascii_grid(img: &Image, p: &ParamMap, pal: &Palette) -> Grid {
                     }
                 }
             } else {
-                // Символи — після циклу (дизеринг потребує сусідів).
+                // Symbols — after the loop (dithering needs neighbours).
                 ' '
             };
             cells.push(Cell {
@@ -740,8 +740,8 @@ pub fn ascii_grid(img: &Image, p: &ParamMap, pal: &Palette) -> Grid {
     }
 }
 
-/// Символи за тоном (або «за формою», коли є `regions`), лінії країв (`edges`) і дизеринг
-/// символів (похибка тону — сусідам, як у Флойда — Стейнберга).
+/// Symbols by tone (or "by shape" when there are `regions`), edge lines (`edges`) and symbol
+/// dithering (the tone error goes to neighbours, as in Floyd — Steinberg).
 fn place_glyphs(
     p: &ParamMap,
     shapes: &[GlyphShape],
@@ -766,7 +766,7 @@ fn place_glyphs(
             let v = regions.map_or([cells[i].density; NS], |r| r[i]);
             let m0 = v.iter().sum::<f32>() / NS as f32;
             if let Some(k) = edges.and_then(|e| e[i]) {
-                // Лінія краю; її похибку тону не розносимо — інакше довкола ліній «бруд».
+                // An edge line; its tone error is not spread — otherwise lines get "dirt" around them.
                 cells[i].ch = EDGE_CHARS[k];
                 cells[i].density = m0;
                 continue;
@@ -792,8 +792,8 @@ fn place_glyphs(
     }
 }
 
-/// Сітка ASCII-шару `id` для експорту: вхід — рендер шарів під ним (`render`) і «перед ефектом».
-/// `None` — шару немає або це не ASCII.
+/// The grid of ASCII layer `id` for export: the input is the render of the layers below it (`render`) and "before effect".
+/// `None` — no such layer, or it is not ASCII.
 pub fn layer_grid(
     doc: &gc_core::Document,
     id: gc_core::LayerId,
@@ -814,7 +814,7 @@ pub fn layer_grid(
     Some(ascii_grid(&pre, &p, &pal))
 }
 
-/// Текст сітки (`.txt`).
+/// The grid text (`.txt`).
 pub fn to_txt(g: &Grid) -> String {
     let mut s = g.lines().join("\n");
     s.push('\n');
@@ -825,7 +825,7 @@ fn hex(c: [u8; 3]) -> String {
     format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
 }
 
-/// Кольоровий HTML (`<pre>` з відрізками однакового кольору).
+/// Coloured HTML (`<pre>` with runs of the same colour).
 pub fn to_html(g: &Grid, title: &str) -> String {
     let esc = |s: &str| {
         s.replace('&', "&amp;")
@@ -852,7 +852,7 @@ pub fn to_html(g: &Grid, title: &str) -> String {
         for x in 0..g.cols {
             let c = g.at(x, y);
             if c.ch == ' ' {
-                // Пробіли без кольору — приєднуємо до поточного відрізка.
+                // Uncoloured spaces join the current run.
                 match &mut run {
                     Some((_, t)) => t.push(' '),
                     None => body.push(' '),
@@ -886,21 +886,21 @@ pub fn to_html(g: &Grid, title: &str) -> String {
     )
 }
 
-/// Крок сітки з відступами між символами (`spacingX`, `spacingY` у % від розміру символу).
+/// The grid step with spacing between symbols (`spacingX`, `spacingY` in % of the symbol size).
 fn pitch(p: &ParamMap, gw: u32, gh: u32) -> (u32, u32) {
     let f = |g: u32, s: f64| ((g as f64 * (1.0 + s / 100.0)).round() as u32).max(1);
     (f(gw, p.num("spacingX")), f(gh, p.num("spacingY")))
 }
 
-/// Розкладка символів: крок сітки, розмір, поворот, тремтіння й випадкові зміни
-/// (детерміновано за seed).
+/// Symbol layout: grid step, size, rotation, jitter and random variations
+/// (deterministic by seed).
 struct Layout {
-    /// Крок сітки (клітинка разом із відступами).
+    /// Grid step (a cell together with spacing).
     pitch: (u32, u32),
-    /// Розмір символу при масштабі 1.
+    /// Symbol size at scale 1.
     glyph: (f32, f32),
     scale: f32,
-    /// Найбільший додатковий масштаб відбитка (у «Своїй формі» — «Макс. розмір»).
+    /// The largest extra stamp scale (in "Custom shape" — "Max size").
     grow: f32,
     size_rand: f32,
     rot: f32,
@@ -911,7 +911,7 @@ struct Layout {
     seed: u64,
 }
 
-/// Перетворення однієї клітинки: зсув центру, поворот (sin, cos) і 1/масштаб.
+/// The transform of one cell: centre shift, rotation (sin, cos) and 1/scale.
 #[derive(Clone, Copy)]
 struct Xf {
     dx: f32,
@@ -922,7 +922,7 @@ struct Xf {
 }
 
 impl Xf {
-    /// Точка відносно центру клітинки → координати в системі символу (центр — 0,0).
+    /// A point relative to the cell centre → coordinates in the symbol space (centre — 0,0).
     fn map(&self, x: f32, y: f32) -> (f32, f32) {
         let (x, y) = (x - self.dx, y - self.dy);
         (
@@ -950,7 +950,7 @@ impl Layout {
         }
     }
 
-    /// Найбільший масштаб символу.
+    /// The largest symbol scale.
     fn max_scale(&self) -> f32 {
         self.scale * (1.0 + self.size_rand) * self.grow.max(1.0)
     }
@@ -988,7 +988,7 @@ impl Layout {
         }
     }
 
-    /// Скільки сусідніх клітинок (по x, по y) може зачепити символ.
+    /// How many neighbouring cells (in x, in y) a symbol can touch.
     fn reach(&self) -> (u32, u32) {
         let s = self.max_scale();
         let (hw, hh) = (self.glyph.0 * s / 2.0, self.glyph.1 * s / 2.0);
@@ -1008,8 +1008,8 @@ impl Layout {
     }
 }
 
-/// Спільний рендер сітки: фон, потім «чорнило» за покриттям `cover(cell, u, v)` (u, v — у
-/// системі символу клітинки). Символ може заходити в сусідні клітинки — береться найщільніший.
+/// The shared grid render: background, then "ink" by coverage `cover(cell, u, v)` (u, v — in the
+/// cell's symbol space). A symbol may reach into neighbouring cells — the densest is taken.
 fn paint(
     img: &Image,
     grid: &Grid,
@@ -1061,7 +1061,7 @@ fn paint(
     out
 }
 
-/// Чи має контрол сенс за поточних параметрів (зайві ховаються у Властивостях).
+/// Whether a control makes sense for the current parameters (extra ones are hidden in Properties).
 pub fn control_shown(effect: &str, control: &str, p: &ParamMap) -> bool {
     let text = p.text("mode") == "text";
     match (effect, control) {
@@ -1164,7 +1164,7 @@ impl Effect for Ascii {
             (grid.cell_w, grid.cell_h),
             (gw as f32, gh as f32),
         );
-        // Збільшені символи — з більших бітмап, щоб краї лишались чіткими.
+        // Enlarged symbols come from larger bitmaps so the edges stay sharp.
         let o = lay.max_scale().ceil().clamp(1.0, 4.0) as u32;
         let mut glyphs: HashMap<char, Bitmap> = HashMap::new();
         for c in &grid.cells {
@@ -1182,7 +1182,7 @@ impl Effect for Ascii {
     }
 }
 
-// ---------- Своя форма ----------
+// ---------- Custom shape ----------
 
 pub struct ShapeGrid;
 
@@ -1348,7 +1348,7 @@ mod tests {
         assert_eq!(lines[0], "AB");
         assert_eq!(lines[1], "CD");
         assert!(lines[2..].iter().all(|l| l.is_empty()));
-        // З повтором — суцільний текст: рядки фрази й повтори розділені пробілами.
+        // With repeat the text is continuous: phrase lines and repeats are separated by spaces.
         let g = ascii_grid(&img, &p.clone().with("repeat", true), &pal());
         assert!(
             g.lines()[0].starts_with("AB CD AB CD"),
@@ -1360,7 +1360,7 @@ mod tests {
             &p.clone().with("repeat", true).with("text", "xy"),
             &pal(),
         );
-        // Без пропусків: кожен рядок заповнений до краю (останній пробіл обрізає `lines`).
+        // No gaps: each row is filled to the edge (the last space trims `lines`).
         assert!(g.lines().iter().all(|l| l.len() as u32 + 1 >= g.cols));
     }
 
@@ -1388,7 +1388,7 @@ mod tests {
         let html = to_html(&g, "t");
         assert!(html.contains("&lt;a&amp;b&gt;"), "escaped phrase");
         assert!(!html.contains("<a&b>"));
-        // Текст HTML без тегів — ті самі рядки.
+        // HTML text without tags — the same rows.
         let pre = &html[html.find("<pre").unwrap()..html.find("</pre>").unwrap()];
         let pre = &pre[pre.find('>').unwrap() + 1..];
         let mut plain = String::new();
@@ -1407,7 +1407,7 @@ mod tests {
             .replace("&amp;", "&");
         let lines: Vec<&str> = plain.lines().map(str::trim_end).collect();
         assert_eq!(lines, g.lines());
-        // Не-ASCII шар — None.
+        // A non-ASCII layer — None.
         let id2 = doc.alloc_id();
         doc.layers.push(Layer::new(
             id2,
@@ -1419,7 +1419,7 @@ mod tests {
 
     #[test]
     fn auto_levels_use_the_whole_charset() {
-        // Бляклий градієнт 100–150: без рівнів — лише середина набору, з рівнями — від « » до «@».
+        // A faint 100–150 gradient: without levels only the middle of the set, with levels from " " to "@".
         let dull = Image::from_fn(400, 40, |x, _| {
             let v = (100 + x * 50 / 399) as u8;
             image::Rgba([v, v, v, 255])
@@ -1432,14 +1432,14 @@ mod tests {
         let flat =
             ascii_grid(&dull, &p.clone().with("autoLevels", false), &pal()).lines()[0].clone();
         assert!(!flat.starts_with(' ') && !flat.contains('@'), "{flat:?}");
-        // Яскравість зсуває тон.
+        // Brightness shifts the tone.
         let dark = ascii_grid(&dull, &p.clone().with("brightness", -100.0), &pal());
         assert!(dark.lines()[0].trim().is_empty(), "{:?}", dark.lines()[0]);
     }
 
     #[test]
     fn glyph_tone_follows_real_coverage_not_charset_order() {
-        // Набір у «неправильному» порядку: світлі клітинки все одно отримують найщільніший символ.
+        // A set in the "wrong" order: light cells still get the densest character.
         let p = defaults(ASCII_META.controls)
             .with("background", "black")
             .with("charset", "custom")
@@ -1461,7 +1461,7 @@ mod tests {
         let p = defaults(ASCII_META.controls)
             .with("background", "black")
             .with("edges", true)
-            // Блоки — щоб символи тону не збігались із символами країв.
+            // Blocks — so that the tone characters do not coincide with the edge characters.
             .with("charset", "blocks")
             .with("cellSize", 12.0);
         let edge_chars = |img: &Image| -> Vec<char> {
@@ -1488,7 +1488,7 @@ mod tests {
             edge_chars(&Image::from_fn(240, 240, |_, y| px(y > 117))),
             '-',
         );
-        // y донизу: межа x = y на екрані йде згори-зліва вниз-праворуч — «\».
+        // y down: the x = y border on screen goes from top left to bottom right — "\".
         only(
             edge_chars(&Image::from_fn(240, 240, |x, y| px(x > y))),
             '\\',
@@ -1497,7 +1497,7 @@ mod tests {
             edge_chars(&Image::from_fn(240, 240, |x, y| px(x + y > 240))),
             '/',
         );
-        // Рівна заливка й без «Ліній країв» — жодних ліній.
+        // A flat fill and no "Edge lines" — no lines at all.
         assert!(edge_chars(&Image::from_pixel(120, 120, px(true))).is_empty());
         let g = ascii_grid(
             &Image::from_fn(240, 240, |x, _| px(x > 117)),
@@ -1531,7 +1531,7 @@ mod tests {
         assert!(
             control_shown("ascii", "detail", &p) && control_shown("ascii", "edgeThreshold", &p)
         );
-        // Усі названі контроли справді існують.
+        // All named controls really exist.
         for (m, ids) in [
             (
                 &ASCII_META,
@@ -1576,7 +1576,7 @@ mod tests {
         let big = base.clone().with("glyphScale", 300.0);
         let (rx, ry) = Layout::new(&big, 1, (6, 10), glyph).reach();
         assert!(rx >= 1 && ry >= 1);
-        // Збільшений символ малюється й за межами своєї клітинки (сусід — порожній).
+        // An enlarged symbol is drawn past its own cell too (the neighbour is empty).
         let one = Image::from_fn(60, 60, |x, y| {
             let v = if (20..40).contains(&x) && (20..40).contains(&y) {
                 255
@@ -1652,7 +1652,7 @@ mod tests {
                 .count()
         };
         assert!(ink(288) > ink(32) * 2, "{} vs {}", ink(288), ink(32));
-        // PNG-відбиток: квадрат із прозорістю.
+        // PNG stamp: a square with transparency.
         let dir = std::env::temp_dir().join(format!("gc-stamp-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let png = dir.join("sq.png");

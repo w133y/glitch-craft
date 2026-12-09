@@ -1,7 +1,7 @@
-//! Системний буфер обміну: копіювати результат, вставити зображення (або скопійований файл).
+//! System clipboard: copy the result, paste an image (or a copied file).
 use gc_core::Image;
 
-/// Скопіювати зображення в буфер.
+/// Copy an image to the clipboard.
 pub fn copy_image(img: &Image) -> Result<(), String> {
     let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;
     cb.set_image(arboard::ImageData {
@@ -12,8 +12,8 @@ pub fn copy_image(img: &Image) -> Result<(), String> {
     .map_err(|e| e.to_string())
 }
 
-/// Зображення з буфера: пікселі або перший скопійований файл-зображення.
-/// `Ok(None)` — у буфері немає зображення.
+/// An image from the clipboard: pixels or the first copied image file.
+/// `Ok(None)` — there is no image in the clipboard.
 pub fn paste_image() -> Result<Option<(Image, Option<String>)>, String> {
     let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;
     if let Ok(data) = cb.get_image() {

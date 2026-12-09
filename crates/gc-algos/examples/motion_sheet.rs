@@ -1,5 +1,5 @@
-//! Ручна перевірка ефектів «Руху»: `cargo run --release -p gc-algos --example motion_sheet --
-//! <фото> <out.png> [ширина] [палітра]` — кожен ефект у фазах 0, ⅓, ⅔ рядком.
+//! Manual check of the Motion effects: `cargo run --release -p gc-algos --example motion_sheet --
+//! <photo> <out.png> [width] [palette]` — each effect at phases 0, ⅓, ⅔ in a row.
 use gc_algos::{Category, EffectSettings, all, run};
 use gc_core::params::defaults;
 use gc_palette::find_builtin;

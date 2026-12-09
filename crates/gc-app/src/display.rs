@@ -1,14 +1,14 @@
-//! Чітке зменшення для показу: при масштабі < 100 % окремий потік перераховує результат
-//! рендеру рівно під розмір на екрані (фізичні пікселі) згладжувальним фільтром. Полотно
-//! малює цю копію піксель у піксель — без розтягування зменшеної вдвічі копії, яке
-//! розмивало зображення. Поки копія рахується (масштабування колесом), показуються
-//! рівні піраміди.
+//! Sharp downscaling for display: at zoom < 100 % a separate thread recomputes the render
+//! result to exactly the on-screen size (physical pixels) with a smoothing filter. The canvas
+//! draws this copy pixel for pixel — without stretching a copy halved in size, which
+//! blurred the image. While the copy is being computed (wheel zooming), pyramid levels
+//! are shown.
 use gc_core::Image;
 use image::imageops::{FilterType, resize};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Condvar, Mutex};
 
-/// (вкладка, покоління показаного рендеру, ширина, висота у фізичних пікселях).
+/// (tab, generation of the shown render, width, height in physical pixels).
 pub type Key = (u64, u64, u32, u32);
 
 #[derive(Default)]
@@ -20,12 +20,12 @@ struct Slot {
 pub struct DisplayWorker {
     slot: Arc<(Mutex<Slot>, Condvar)>,
     rx: Receiver<(Key, Image)>,
-    /// Останній запитаний ключ (повтор не ставиться в чергу).
+    /// The last requested key (a repeat is not queued).
     requested: Option<Key>,
 }
 
-/// Якісне зменшення до `w`×`h`: Catmull-Rom, масштабований на коефіцієнт зменшення
-/// (згладжує дрібні візерунки дизерингу без муару й лишає краї чіткими).
+/// High-quality downscaling to `w`×`h`: Catmull-Rom, scaled by the downscale factor
+/// (smooths fine dithering patterns without moiré and keeps edges sharp).
 pub fn downscale(img: &Image, w: u32, h: u32) -> Image {
     resize(img, w.max(1), h.max(1), FilterType::CatmullRom)
 }
@@ -69,7 +69,7 @@ impl DisplayWorker {
         }
     }
 
-    /// Попросити копію; новий запит заміняє ще не взятий попередній.
+    /// Request a copy; a new request replaces a previous one not yet taken.
     pub fn request(&mut self, key: Key, img: Arc<Image>) {
         if self.requested == Some(key) {
             return;
@@ -80,7 +80,7 @@ impl DisplayWorker {
         cv.notify_one();
     }
 
-    /// Готові копії (старіші за поточний запит теж — їх відкине перевірка ключа).
+    /// Ready copies (older than the current request too — the key check discards them).
     pub fn poll(&mut self) -> Option<(Key, Image)> {
         let mut last = None;
         while let Ok(r) = self.rx.try_recv() {
@@ -106,7 +106,7 @@ mod tests {
 
     #[test]
     fn fine_checkerboard_becomes_even_grey() {
-        // Шахівниця 1 px (найгірший випадок для муару) при 37 % — рівний сірий.
+        // A 1 px checkerboard (the worst case for moiré) at 37 % — flat grey.
         let img = Image::from_fn(400, 300, |x, y| {
             let v = if (x + y) % 2 == 0 { 255 } else { 0 };
             image::Rgba([v, v, v, 255])

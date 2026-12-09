@@ -1,7 +1,7 @@
-//! Сітка варіантів ефектів для ручної перевірки:
-//! `cargo run --release -p gc-algos --example fx_grid -- <variants.json> <out.png> [ширина] [колонки]`.
-//! JSON — масив `{"photo": шлях, "effect": id, "params": {...}, "palette": "#000 #fff …",
-//! "phase": 0.3}`; кожен варіант — окрема плитка (параметри поверх типових).
+//! A grid of effect variants for a manual check:
+//! `cargo run --release -p gc-algos --example fx_grid -- <variants.json> <out.png> [width] [columns]`.
+//! JSON — an array of `{"photo": path, "effect": id, "params": {...}, "palette": "#000 #fff …",
+//! "phase": 0.3}`; each variant is its own tile (params on top of the defaults).
 use gc_algos::{EffectSettings, get, run};
 use gc_core::ParamMap;
 use gc_core::params::{defaults, sanitize};

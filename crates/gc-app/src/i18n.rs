@@ -1,5 +1,5 @@
-//! Переклади інтерфейсу (Fluent): українська й англійська, перемикання без перезапуску.
-//! Назви алгоритмів не перекладаються.
+//! UI translations (Fluent): Ukrainian and English, switched without a restart.
+//! Algorithm names are not translated.
 use fluent_bundle::{FluentArgs, FluentBundle, FluentResource, FluentValue};
 use unic_langid::langid;
 
@@ -13,7 +13,7 @@ pub enum Lang {
 impl Lang {
     pub const ALL: [Lang; 2] = [Lang::En, Lang::Uk];
 
-    /// Код для файлу налаштувань.
+    /// The code for the settings file.
     pub fn code(self) -> &'static str {
         match self {
             Lang::Uk => "uk",
@@ -25,7 +25,7 @@ impl Lang {
         Lang::ALL.into_iter().find(|l| l.code() == c)
     }
 
-    /// Назва мови її ж мовою (для списку в налаштуваннях).
+    /// The language name in that language (for the list in Settings).
     pub fn native_name(self) -> &'static str {
         match self {
             Lang::Uk => "Українська",
@@ -59,7 +59,7 @@ impl I18n {
         self.lang
     }
 
-    /// Переклад; відсутній ключ повертається як є (щоб помилка була видна в UI, а не падала).
+    /// A translation; a missing key is returned as is (so the error is visible in the UI instead of crashing).
     pub fn tr(&self, key: &str) -> String {
         self.tr_args(key, &[])
     }

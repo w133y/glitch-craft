@@ -1,5 +1,5 @@
-// Epsilon Glow (паритет з gc_algos::postfx::epsilon_glow, параметри з glow_plan).
-// op 0: яскраві пікселі → зменшена сітка; op 1: згортка з тапами; op 2: upsample + screen.
+// Epsilon Glow (parity with gc_algos::postfx::epsilon_glow, parameters from glow_plan).
+// op 0: bright pixels → a reduced grid; op 1: convolution with taps; op 2: upsample + screen.
 struct P { w: u32, h: u32, sw: u32, sh: u32, f: u32, op: u32, ntaps: u32, t0: f32, t1: f32, norm: f32, gain: f32 }
 @group(0) @binding(0) var<uniform> p: P;
 @group(0) @binding(1) var<storage, read> src: array<u32>;

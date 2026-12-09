@@ -1,4 +1,4 @@
-// Режими накладання W3C і змішування шару (паритет з gc_algos::blend::mix_layer).
+// W3C blend modes and layer mixing (parity with gc_algos::blend::mix_layer).
 struct P { w: u32, h: u32, mode: u32, opacity: f32, has_mask: u32 }
 @group(0) @binding(0) var<uniform> p: P;
 @group(0) @binding(1) var<storage, read> acc: array<u32>;

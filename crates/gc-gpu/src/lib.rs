@@ -1,9 +1,9 @@
-//! GPU-прискорення на wgpu: контекст, буфери, кеш compute-пайплайнів, dispatch і readback.
+//! GPU acceleration on wgpu: context, buffers, a compute pipeline cache, dispatch and readback.
 //!
-//! Зображення живуть у storage-буферах `array<u32>` (RGBA8, `unpack4x8unorm`/`pack4x8unorm`),
-//! проміжні дані — `array<vec4<f32>>`. Кожне ядро — окремий WGSL-модуль (`common.wgsl` +
-//! код ядра) з bind group 0: `@binding(0)` — uniform-параметри, далі буфери за порядком.
-//! Будь-яка помилка (ліміти, валідація, втрата пристрою) → `None`, і викликач іде CPU-шляхом.
+//! Images live in `array<u32>` storage buffers (RGBA8, `unpack4x8unorm`/`pack4x8unorm`),
+//! intermediate data — `array<vec4<f32>>`. Each kernel is a separate WGSL module (`common.wgsl` +
+//! the kernel code) with bind group 0: `@binding(0)` — uniform parameters, then the buffers in order.
+//! Any error (limits, validation, device loss) → `None`, and the caller takes the CPU path.
 pub mod accel;
 
 pub use accel::GpuAccel;
@@ -22,7 +22,7 @@ pub struct Gpu {
     pipelines: Mutex<HashMap<&'static str, Option<Arc<wgpu::ComputePipeline>>>>,
 }
 
-/// Параметри ядра: послідовність 32-бітних слів (u32 / f32 / i32), вирівняна до 16 байт.
+/// Kernel parameters: a sequence of 32-bit words (u32 / f32 / i32), aligned to 16 bytes.
 #[derive(Default, Clone)]
 pub struct Uniforms(Vec<u32>);
 
@@ -43,8 +43,8 @@ impl Uniforms {
         self
     }
     fn bytes(&self) -> Vec<u8> {
-        // Буфер не менший за 128 байт: якщо викликач передав менше полів, ніж у WGSL-структурі,
-        // решта читається як нулі замість помилки валідації (найбільша структура — 112 байт).
+        // The buffer is at least 128 bytes: if the caller passed fewer fields than the WGSL struct has,
+        // the rest reads as zeros instead of a validation error (the largest struct is 112 bytes).
         let mut w = self.0.clone();
         while w.len() < 32 || !w.len().is_multiple_of(4) {
             w.push(0);
@@ -53,13 +53,13 @@ impl Uniforms {
     }
 }
 
-/// Кількість робочих груп 16×16 для зображення w×h.
+/// The number of 16×16 workgroups for a w×h image.
 pub fn groups(w: u32, h: u32) -> (u32, u32) {
     (w.div_ceil(16), h.div_ceil(16))
 }
 
 impl Gpu {
-    /// Headless-контекст на найпотужнішому адаптері з його максимальними лімітами.
+    /// A headless context on the most powerful adapter with its maximum limits.
     pub fn new() -> Option<Self> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -81,7 +81,7 @@ impl Gpu {
         ))
     }
 
-    /// Використати вже створений пристрій (напр. eframe).
+    /// Use an already created device (e.g. eframe).
     pub fn from_device(device: wgpu::Device, queue: wgpu::Queue, name: &str) -> Self {
         Self {
             device,
@@ -108,7 +108,7 @@ impl Gpu {
         bytes.max(16).next_multiple_of(4)
     }
 
-    /// Storage-буфер з даними (u32/f32/…).
+    /// A storage buffer with data (u32/f32/…).
     pub fn data<T: bytemuck::Pod>(&self, data: &[T]) -> Option<wgpu::Buffer> {
         let raw = bytemuck::cast_slice::<T, u8>(data);
         let size = Self::padded(raw.len() as u64);
@@ -123,7 +123,7 @@ impl Gpu {
                 | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        // Без проміжної копії: хвіст (якщо дані не кратні 4 або < 16 байт) дописується окремо.
+        // Without an intermediate copy: the tail (if the data is not a multiple of 4 or < 16 bytes) is written separately.
         let body = raw.len() / 4 * 4;
         if body > 0 {
             self.queue.write_buffer(&buf, 0, &raw[..body]);
@@ -140,7 +140,7 @@ impl Gpu {
         self.data::<u8>(img.as_raw())
     }
 
-    /// Порожній storage-буфер на `bytes` байт.
+    /// An empty storage buffer of `bytes` bytes.
     pub fn scratch(&self, bytes: u64) -> Option<wgpu::Buffer> {
         let size = Self::padded(bytes);
         if !self.fits(size) {
@@ -156,8 +156,8 @@ impl Gpu {
         }))
     }
 
-    /// Скомпільований пайплайн ядра `name` (кешується, разом із невдачею).
-    /// `src` — код без `common.wgsl`. Помилка компіляції → `None`.
+    /// The compiled pipeline of kernel `name` (cached, failure included).
+    /// `src` — the code without `common.wgsl`. A compile error → `None`.
     pub fn pipeline(&self, name: &'static str, src: &str) -> Option<Arc<wgpu::ComputePipeline>> {
         let mut cache = self.pipelines.lock().expect("pipeline cache");
         cache
@@ -197,7 +197,7 @@ impl Gpu {
             .clone()
     }
 
-    /// Почати послідовність dispatch-ів; помилки валідації/пам'яті ловляться до `finish`.
+    /// Start a sequence of dispatches; validation/memory errors are caught until `finish`.
     pub fn job(&self) -> Job<'_> {
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
@@ -216,7 +216,7 @@ pub struct Job<'a> {
 }
 
 impl Job<'_> {
-    /// Один dispatch: bind group 0 = [uniform, буфери…], сітка `groups` робочих груп.
+    /// One dispatch: bind group 0 = [uniform, buffers…], a grid of `groups` workgroups.
     pub fn dispatch(
         &mut self,
         pipeline: &wgpu::ComputePipeline,
@@ -251,7 +251,7 @@ impl Job<'_> {
         pass.dispatch_workgroups(groups.0.max(1), groups.1.max(1), 1);
     }
 
-    /// Скопіювати буфер у буфер (розміри мають збігатися з `bytes`).
+    /// Copy a buffer to a buffer (the sizes must match `bytes`).
     pub fn copy(&mut self, from: &wgpu::Buffer, to: &wgpu::Buffer, bytes: u64) {
         self.enc.copy_buffer_to_buffer(from, 0, to, 0, bytes);
     }
@@ -268,7 +268,7 @@ impl Job<'_> {
         oom.is_none() && val.is_none()
     }
 
-    /// Виконати без читання результату.
+    /// Run without reading the result.
     pub fn submit(mut self) -> Option<()> {
         let enc = std::mem::replace(
             &mut self.enc,
@@ -282,7 +282,7 @@ impl Job<'_> {
         self.check().then_some(())
     }
 
-    /// Виконати і прочитати RGBA8-зображення w×h з буфера `out`.
+    /// Run and read a w×h RGBA8 image from buffer `out`.
     pub fn read_image(mut self, out: &wgpu::Buffer, w: u32, h: u32) -> Option<Image> {
         let bytes = w as u64 * h as u64 * 4;
         let staging = self.gpu.device.create_buffer(&wgpu::BufferDescriptor {

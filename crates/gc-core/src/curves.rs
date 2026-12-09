@@ -1,11 +1,11 @@
-//! Криві кольору: точки 0–1 з монотонною кубічною інтерполяцією (Fritsch–Carlson).
-//! `Curves::tables()` — три таблиці по 256 значень (канал, потім RGB), спільні для CPU й GPU.
+//! Colour curves: points 0–1 with monotone cubic interpolation (Fritsch–Carlson).
+//! `Curves::tables()` — three tables of 256 values (the channel, then RGB), shared by CPU and GPU.
 use serde::{Deserialize, Serialize};
 
-/// Найбільше точок на кривій.
+/// The most points on a curve.
 pub const MAX_POINTS: usize = 16;
 
-/// Точки `[x, y]`, відсортовані за x.
+/// Points `[x, y]`, sorted by x.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Curve(pub Vec<[f32; 2]>);
@@ -24,7 +24,7 @@ impl Curve {
             && self.0[self.0.len() - 1][0] >= 1.0 - 1e-4
     }
 
-    /// Дотичні Fritsch–Carlson: без викидів між точками, монотонні ділянки лишаються монотонними.
+    /// Fritsch–Carlson tangents: no overshoot between points, monotone parts stay monotone.
     fn tangents(&self) -> Vec<f32> {
         let p = &self.0;
         let n = p.len();
@@ -59,7 +59,7 @@ impl Curve {
         m
     }
 
-    /// Значення кривої в x (поза крайніми точками — їхні y), 0–1.
+    /// The curve value at x (outside the end points — their y), 0–1.
     pub fn eval(&self, x: f32) -> f32 {
         let p = &self.0;
         match p.len() {
@@ -89,7 +89,7 @@ impl Curve {
         y.clamp(0.0, 1.0)
     }
 
-    /// Привести до ладу: скінченні 0–1, за x, без однакових x, 2–`MAX_POINTS` точок.
+    /// Tidy up: finite 0–1, sorted by x, no equal x, 2–`MAX_POINTS` points.
     pub fn clamp(&mut self) {
         let mut pts: Vec<[f32; 2]> = self
             .0
@@ -123,7 +123,7 @@ impl CurvePreset {
         CurvePreset::Invert,
     ];
 
-    /// Ключ перекладу назви.
+    /// The name translation key.
     pub fn key(self) -> &'static str {
         match self {
             CurvePreset::SContrast => "curves-s-contrast",
@@ -134,7 +134,7 @@ impl CurvePreset {
     }
 }
 
-/// Загальна крива й криві каналів.
+/// The master curve and the channel curves.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Curves {
@@ -144,7 +144,7 @@ pub struct Curves {
     pub b: Curve,
 }
 
-/// Значення таблиці з лінійною інтерполяцією між сусідніми елементами.
+/// A table value with linear interpolation between neighbouring entries.
 pub fn lut(t: &[f32; 256], v: f32) -> f32 {
     let x = v.clamp(0.0, 1.0) * 255.0;
     let i = (x as usize).min(254);
@@ -169,7 +169,7 @@ impl Curves {
         }
     }
 
-    /// Таблиці R, G, B: спершу крива каналу, потім загальна.
+    /// The R, G, B tables: the channel curve first, then the master one.
     pub fn tables(&self) -> [[f32; 256]; 3] {
         [&self.r, &self.g, &self.b]
             .map(|c| std::array::from_fn(|i| self.master.eval(c.eval(i as f32 / 255.0))))
@@ -231,7 +231,7 @@ mod tests {
             assert!((0.0..=1.0).contains(&y));
             prev = y;
         }
-        // Проходить через точки.
+        // Passes through the points.
         assert!((c.eval(0.1) - 0.6).abs() < 1e-5);
         let s = Curves::preset(CurvePreset::SContrast).tables();
         assert!(s[0][64] < 64.0 / 255.0 && s[0][192] > 192.0 / 255.0);

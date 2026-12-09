@@ -1,4 +1,4 @@
-//! Послідовне читання кадрів RGBA з певного кадру (`ffmpeg … -f rawvideo -`).
+//! Sequential reading of RGBA frames from a given frame (`ffmpeg … -f rawvideo -`).
 use crate::ffmpeg::{Tools, VideoInfo, quiet};
 use gc_core::Image;
 use std::io::Read;
@@ -10,19 +10,19 @@ pub struct FrameReader {
     stdout: ChildStdout,
     width: u32,
     height: u32,
-    /// Індекс кадру, який поверне наступний `next_frame`.
+    /// The index of the frame the next `next_frame` will return.
     pub next_index: u64,
 }
 
 impl FrameReader {
-    /// Почати з кадру `start`. Точний пошук: FFmpeg декодує від ключового кадру й відкидає
-    /// кадри з часом < (start − ½) / fps.
+    /// Start at frame `start`. An exact seek: FFmpeg decodes from the keyframe and drops
+    /// frames with time < (start − ½) / fps.
     pub fn open(tools: &Tools, path: &Path, info: &VideoInfo, start: u64) -> Result<Self, String> {
         Self::open_scaled(tools, path, info, start, None)
     }
 
-    /// Як [`FrameReader::open`], але кадри зменшує сам FFmpeg до `size` (проксі для
-    /// відтворення великих відео: менше даних через канал і без зменшення в програмі).
+    /// Like [`FrameReader::open`], but FFmpeg itself downscales the frames to `size` (a proxy for
+    /// playing large videos: less data through the pipe and no downscaling in the app).
     pub fn open_scaled(
         tools: &Tools,
         path: &Path,
@@ -39,8 +39,8 @@ impl FrameReader {
         }
         cmd.arg("-i")
             .arg(path)
-            // Кадри як є: інакше після пошуку вихід «вирівнюється» під сталу частоту й перший
-            // кадр дублюється — далі все зсунуто на кадр.
+            // Frames as they are: otherwise after a seek the output is "aligned" to a constant rate and the first
+            // frame is duplicated — everything after is shifted by a frame.
             .args(["-an", "-sn", "-dn"])
             .args(
                 size.map(|(w, h)| ["-vf".to_string(), format!("scale={w}:{h}:flags=area")])
@@ -69,12 +69,12 @@ impl FrameReader {
         })
     }
 
-    /// Розмір кадрів, які повертає читач.
+    /// The size of the frames the reader returns.
     pub fn dimensions(&self) -> (u32, u32) {
         (self.width, self.height)
     }
 
-    /// Пропустити кадр без виділення пам'яті під зображення.
+    /// Skip a frame without allocating memory for the image.
     pub fn skip_frame(&mut self) -> bool {
         let n = self.width as u64 * self.height as u64 * 4;
         let got = std::io::copy(&mut (&mut self.stdout).take(n), &mut std::io::sink()).unwrap_or(0);
@@ -99,7 +99,7 @@ impl Drop for FrameReader {
     }
 }
 
-/// Один кадр (для перегляду на паузі).
+/// One frame (for viewing while paused).
 pub fn read_frame(tools: &Tools, path: &Path, info: &VideoInfo, frame: u64) -> Option<Image> {
     FrameReader::open(tools, path, info, frame)
         .ok()?

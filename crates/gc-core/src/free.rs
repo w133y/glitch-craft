@@ -1,12 +1,12 @@
-//! Вільна трансформація шару (Ctrl+T): переміщення, масштаб (зокрема від'ємний — віддзеркалення)
-//! і поворот рамки. Картинка перераховується з оригіналу щоразу, тож якість не падає від
-//! проміжних кроків.
+//! Free layer transform (Ctrl+T): moving, scaling (including negative — a flip)
+//! and rotating the box. The picture is recomputed from the original every time, so quality does not drop from
+//! intermediate steps.
 use crate::Image;
 use crate::doc::{Layer, LayerKind};
 use crate::transform::warp;
 use image::imageops::{FilterType, resize};
 
-/// Рамка трансформації: центр, половини сторін (у власних осях рамки) і кут за годинниковою, °.
+/// The transform box: centre, half sides (in the box's own axes) and the clockwise angle, °.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frame {
     pub center: [f32; 2],
@@ -15,7 +15,7 @@ pub struct Frame {
 }
 
 impl Frame {
-    /// Рамка прямокутника без повороту.
+    /// The box of a rectangle without rotation.
     pub fn rect(x: f32, y: f32, w: f32, h: f32) -> Self {
         Self {
             center: [x + w / 2.0, y + h / 2.0],
@@ -24,7 +24,7 @@ impl Frame {
         }
     }
 
-    /// Точка у власних осях рамки (`u`, `v` від −1 до 1) → координати документа.
+    /// A point in the box's own axes (`u`, `v` from −1 to 1) → document coordinates.
     pub fn at(&self, u: f32, v: f32) -> [f32; 2] {
         let (s, c) = self.angle.to_radians().sin_cos();
         let (x, y) = (u * self.half[0], v * self.half[1]);
@@ -34,7 +34,7 @@ impl Frame {
         ]
     }
 
-    /// Чотири кути за годинниковою стрілкою від лівого верхнього.
+    /// Four corners clockwise from the top left.
     pub fn corners(&self) -> [[f32; 2]; 4] {
         [
             self.at(-1.0, -1.0),
@@ -44,7 +44,7 @@ impl Frame {
         ]
     }
 
-    /// Точка документа → власні осі рамки в пікселях (без ділення на половини сторін).
+    /// A document point → the box's own axes in pixels (without dividing by the half sides).
     pub fn local(&self, p: [f32; 2]) -> [f32; 2] {
         let (s, c) = self.angle.to_radians().sin_cos();
         let (dx, dy) = (p[0] - self.center[0], p[1] - self.center[1]);
@@ -52,7 +52,7 @@ impl Frame {
     }
 }
 
-/// Лінійна частина відображення `from` → `to` (2×2, за рядками) і масштаби по осях рамки.
+/// The linear part of the `from` → `to` mapping (2×2, row-major) and the scales along the box axes.
 fn linear(from: &Frame, to: &Frame) -> ([f32; 4], f32, f32) {
     let sx = to.half[0] / nonzero(from.half[0]);
     let sy = to.half[1] / nonzero(from.half[1]);
@@ -82,9 +82,9 @@ fn inverse(m: &[f32; 4]) -> [f32; 4] {
     [m[3] / det, -m[1] / det, -m[2] / det, m[0] / det]
 }
 
-/// Перерахувати картинку, що лежить у документі в (`x`, `y`), рамкою `from` → `to`.
-/// `clip` — вихід розміром із полотно в (0, 0) (для джерела документа), інакше —
-/// обмежувальний прямокутник результату. Повертає картинку і її позицію.
+/// Recompute a picture lying in the document at (`x`, `y`) with box `from` → `to`.
+/// `clip` — an output the size of the canvas at (0, 0) (for the document source), otherwise —
+/// the bounding rectangle of the result. Returns the picture and its position.
 pub fn warp_image(
     img: &Image,
     x: i32,
@@ -117,7 +117,7 @@ pub fn warp_image(
             (bx, by, bw, bh)
         }
     };
-    // Сильне зменшення: спершу згладжене зменшення, інакше білінійна вибірка дає «пісок».
+    // Strong downscaling: a smoothed downscale first, otherwise bilinear sampling gives "sand".
     let (kx, ky) = (sx.abs().min(1.0), sy.abs().min(1.0));
     let small = (kx < 0.6 || ky < 0.6).then(|| {
         let w = ((iw * kx).round() as u32).max(1);
@@ -146,8 +146,8 @@ pub fn warp_image(
     (out, bx as i32, by as i32)
 }
 
-/// Шар `orig` (у стані на початку трансформації з рамкою `from`) після рамки `to`.
-/// Ефекти, корекції й групи не змінюються.
+/// Layer `orig` (in its state at the start of the transform with box `from`) after box `to`.
+/// Effects, adjustments and groups do not change.
 pub fn transform_layer(orig: &Layer, from: &Frame, to: &Frame) -> Layer {
     let mut l = orig.clone();
     let (m, sx, sy) = linear(from, to);
@@ -164,7 +164,7 @@ pub fn transform_layer(orig: &Layer, from: &Frame, to: &Frame) -> Layer {
         }
         LayerKind::Text(tx) => {
             [tx.x, tx.y] = pt([tx.x, tx.y]);
-            // Текст масштабується рівномірно; віддзеркалення не передається (лишається читабельним).
+            // Text is scaled uniformly; the flip is not passed on (it stays readable).
             let ky = sy.abs().max(1e-3);
             tx.size = (tx.size * ky).clamp(1.0, 4000.0);
             tx.box_width = tx.box_width.map(|b| (b * sx.abs()).max(8.0));
@@ -235,7 +235,7 @@ mod tests {
         };
         let (w, h, x, y) = pos(&transform_layer(&l, &from, &to));
         assert_eq!((w, h, x, y), (20, 40, 10, -10));
-        // Від'ємна половина — віддзеркалення: розмір і місце ті самі.
+        // A negative half is a flip: the size and place are the same.
         let to = Frame {
             half: [-20.0, 10.0],
             ..from

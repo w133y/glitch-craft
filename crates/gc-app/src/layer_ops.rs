@@ -1,11 +1,11 @@
-//! Дії панелі шарів над `DocTab`: мультивибір, перенесення, групування, блокування, соло,
-//! шари-зображення. Кожна дія — один крок історії; заблоковані шари пропускаються з поясненням.
+//! Layer panel actions on `DocTab`: multi-select, moving, grouping, locking, solo,
+//! image layers. Each action is one history step; locked layers are skipped with an explanation.
 use crate::state::DocTab;
 use gc_core::history::{AddLayer, Batch, Command, Flag, RemoveLayer, ReplaceLayer, SetFlag};
 use gc_core::{Image, ImageLayer, Layer, LayerId, LayerKind, doc::reassign_ids};
 use std::collections::{BTreeSet, HashMap};
 
-/// Ключ перекладу пояснення, коли дію пропущено через блокування.
+/// The translation key of the explanation when an action is skipped because of a lock.
 pub const LOCKED_NOTICE: &str = "msg-layer-locked";
 
 type Loc = (Option<LayerId>, usize);
@@ -15,14 +15,14 @@ impl DocTab {
         self.selected == Some(id) || self.extra.contains(&id)
     }
 
-    /// Звичайний клік: лише цей шар.
+    /// A plain click: only this layer.
     pub fn select_only(&mut self, id: LayerId) {
         self.commit_edit();
         self.selected = Some(id);
         self.extra.clear();
     }
 
-    /// Ctrl+клік: додати / прибрати шар із вибраних.
+    /// Ctrl+click: add / remove a layer from the selection.
     pub fn toggle_selected(&mut self, id: LayerId) {
         self.commit_edit();
         if self.selected == Some(id) {
@@ -35,7 +35,7 @@ impl DocTab {
         }
     }
 
-    /// Shift+клік: діапазон від основного вибраного до `id` у порядку рядків панелі.
+    /// Shift+click: a range from the primary selected one to `id` in panel row order.
     pub fn select_range(&mut self, rows: &[LayerId], id: LayerId) {
         let from = self
             .selected
@@ -49,7 +49,7 @@ impl DocTab {
         self.extra.remove(&id);
     }
 
-    /// Батьківські групи шару від найближчої до кореня.
+    /// The layer's parent groups from the nearest to the root.
     pub fn ancestors(&self, id: LayerId) -> Vec<LayerId> {
         let mut out = Vec::new();
         let mut cur = id;
@@ -60,14 +60,14 @@ impl DocTab {
         out
     }
 
-    /// Шар або одна з його груп заблоковані.
+    /// The layer or one of its groups is locked.
     pub fn is_locked(&self, id: LayerId) -> bool {
         std::iter::once(id)
             .chain(self.ancestors(id))
             .any(|i| self.doc.find(i).is_some_and(|l| l.locked))
     }
 
-    /// `true` (і пояснення в рядок стану), якщо шар не можна змінювати.
+    /// `true` (and an explanation in the status bar) if the layer cannot be changed.
     pub(crate) fn check_locked(&mut self, id: LayerId) -> bool {
         let locked = self.is_locked(id);
         if locked {
@@ -76,7 +76,7 @@ impl DocTab {
         locked
     }
 
-    /// Вибрані шари без тих, що лежать у вибраних групах, у порядку документа (знизу вгору).
+    /// The selected layers without those inside selected groups, in document order (bottom to top).
     pub fn targets(&self) -> Vec<LayerId> {
         fn go(ls: &[Layer], t: &DocTab, covered: bool, out: &mut Vec<LayerId>) {
             for l in ls {
@@ -94,7 +94,7 @@ impl DocTab {
         out
     }
 
-    /// Незаблоковані з `ids` (з поясненням, якщо щось відкинуто).
+    /// The unlocked ones of `ids` (with an explanation if something was dropped).
     fn unlocked(&mut self, ids: Vec<LayerId>) -> Vec<LayerId> {
         let n = ids.len();
         let ids: Vec<_> = ids.into_iter().filter(|&id| !self.is_locked(id)).collect();
@@ -104,7 +104,7 @@ impl DocTab {
         ids
     }
 
-    /// Упорядкувати за документом, прибрати відсутні й вкладені в інші з набору.
+    /// Order by the document, drop missing ones and ones nested in others of the set.
     fn normalize(&self, ids: &[LayerId]) -> Vec<LayerId> {
         let set: BTreeSet<_> = ids.iter().copied().collect();
         let mut order = HashMap::new();
@@ -136,8 +136,8 @@ impl DocTab {
         }
     }
 
-    /// Перенести шари блоком у `parent` перед позицією `slot` (індекс у поточному списку
-    /// сусідів, до вилучення шарів, що переносяться). Порядок шарів зберігається.
+    /// Move layers as a block into `parent` before position `slot` (an index in the current list
+    /// of siblings, before removing the layers being moved). The layer order is kept.
     pub fn move_layers(&mut self, ids: &[LayerId], parent: Option<LayerId>, slot: usize) -> bool {
         let ids = self.normalize(ids);
         let ids = self.unlocked(ids);
@@ -148,7 +148,7 @@ impl DocTab {
             return false;
         }
         if let Some(p) = parent {
-            // Не всередину самого себе; не в заблоковану групу.
+            // Not into itself; not into a locked group.
             if ids.contains(&p) || self.ancestors(p).iter().any(|a| ids.contains(a)) {
                 return false;
             }
@@ -183,7 +183,7 @@ impl DocTab {
         }))
     }
 
-    /// Видалити вибрані (крім заблокованих); вибір переходить на сусіда нижче.
+    /// Delete the selected ones (except locked); the selection moves to the neighbour below.
     pub fn delete_targets(&mut self) {
         let targets = self.targets();
         let ids = self.unlocked(targets);
@@ -210,7 +210,7 @@ impl DocTab {
         }
     }
 
-    /// Загорнути вибрані в нову групу на місці верхнього з них.
+    /// Wrap the selected ones in a new group in place of the topmost of them.
     pub fn group_targets(&mut self, name: &str) {
         let targets = self.targets();
         let ids = self.unlocked(targets);
@@ -243,7 +243,7 @@ impl DocTab {
         }
     }
 
-    /// Розгрупувати вибрані групи: дочірні шари стають на місце групи.
+    /// Ungroup the selected groups: the child layers take the group's place.
     pub fn ungroup(&mut self) {
         let targets = self.targets();
         let groups: Vec<_> = self
@@ -254,7 +254,7 @@ impl DocTab {
         let locs = self.locs(&groups);
         let mut cmds: Vec<Box<dyn Command>> = Vec::new();
         let mut freed = Vec::new();
-        // Згори вниз: розгортання вищої групи не зсуває індекси нижчих.
+        // Top to bottom: unwrapping a higher group does not shift the indices of lower ones.
         for (&gid, &(parent, index)) in groups.iter().zip(&locs).rev() {
             let children = self
                 .doc
@@ -279,13 +279,13 @@ impl DocTab {
         }
     }
 
-    /// Дублювати вибрані: копія — над оригіналом, з новими id; вибір переходить на копії.
+    /// Duplicate the selected ones: the copy goes above the original, with new ids; the selection moves to the copies.
     pub fn duplicate_targets(&mut self, copy_suffix: &str) {
         let ids = self.targets();
         let locs = self.locs(&ids);
         let mut cmds: Vec<Box<dyn Command>> = Vec::new();
         let mut copies = Vec::new();
-        // Згори вниз: вставка над вищим шаром не зсуває індекси нижчих.
+        // Top to bottom: inserting above a higher layer does not shift the indices of lower ones.
         for (&id, &(parent, index)) in ids.iter().zip(&locs).rev() {
             let mut copy = self.doc.find(id).expect("located").clone();
             copy.name = format!("{} {copy_suffix}", copy.name);
@@ -310,7 +310,7 @@ impl DocTab {
         }
     }
 
-    /// Копії вибраних шарів (знизу вгору) для буфера обміну.
+    /// Copies of the selected layers (bottom to top) for the clipboard.
     pub fn copy_targets(&self) -> Vec<Layer> {
         self.targets()
             .iter()
@@ -318,7 +318,7 @@ impl DocTab {
             .collect()
     }
 
-    /// Вставити шари над вибраним (з новими id) одним кроком; вибір — на вставлених.
+    /// Paste layers above the selected one (with new ids) in one step; the selection goes to the pasted ones.
     pub fn paste_layers(&mut self, layers: &[Layer]) -> bool {
         let (parent, index) = self.insert_point();
         let mut cmds: Vec<Box<dyn Command>> = Vec::new();
@@ -347,7 +347,7 @@ impl DocTab {
         true
     }
 
-    /// Перейменувати шар (порожня або та сама назва — без змін).
+    /// Rename a layer (an empty or the same name — no change).
     pub fn rename(&mut self, id: LayerId, name: &str) -> bool {
         let name = name.trim();
         let Some(mut layer) = self.doc.find(id).cloned() else {
@@ -374,7 +374,7 @@ impl DocTab {
         !items.is_empty() && self.push(Box::new(SetFlag { flag, items }))
     }
 
-    /// Заблокувати вибрані (або розблокувати, якщо всі вже заблоковані).
+    /// Lock the selected ones (or unlock if all are already locked).
     pub fn toggle_lock(&mut self) -> bool {
         let ids = self.targets();
         let lock = ids
@@ -383,8 +383,8 @@ impl DocTab {
         self.set_flag(Flag::Locked, ids.into_iter().map(|id| (id, lock)).collect())
     }
 
-    /// Живе редагування вікна «Стиль шару»: режим, непрозорість і стиль пишуться в документ
-    /// без історії (крок — у `commit_style`).
+    /// Live editing in the "Layer style" window: mode, opacity and style are written to the document
+    /// without history (the step is in `commit_style`).
     pub fn set_style_live(
         &mut self,
         id: LayerId,
@@ -406,7 +406,7 @@ impl DocTab {
         true
     }
 
-    /// «ОК» у вікні стилю: один крок історії «Layer style», якщо шар змінився від `before`.
+    /// "OK" in the style window: one "Layer style" history step if the layer changed since `before`.
     pub fn commit_style(&mut self, before: Layer) -> bool {
         self.commit_edit();
         let changed = self.doc.find(before.id).is_some_and(|now| *now != before);
@@ -417,7 +417,7 @@ impl DocTab {
         changed
     }
 
-    /// Задати стиль одним кроком (стиль із Бібліотеки, «Очистити стиль»).
+    /// Set the style in one step (a style from the Library, "Clear style").
     pub fn set_style(&mut self, id: LayerId, style: Option<gc_core::LayerStyle>) -> bool {
         if self.check_locked(id) {
             return false;
@@ -434,7 +434,7 @@ impl DocTab {
         self.push(Box::new(ReplaceLayer::new(l, label)))
     }
 
-    /// Обтравити вибрані (або зняти обтравку, якщо всі вже обтравлені); заблоковані — ні.
+    /// Clip the selected ones (or unclip if all are already clipped); locked ones — no.
     pub fn toggle_clip(&mut self) -> bool {
         let targets = self.targets();
         let ids = self.unlocked(targets);
@@ -444,7 +444,7 @@ impl DocTab {
         self.set_flag(Flag::Clip, ids.into_iter().map(|id| (id, clip)).collect())
     }
 
-    /// Обтравити / зняти обтравку одного шару.
+    /// Clip / unclip one layer.
     pub fn set_clip(&mut self, id: LayerId, clip: bool) -> bool {
         if self.check_locked(id) {
             return false;
@@ -456,8 +456,8 @@ impl DocTab {
         self.set_flag(Flag::Visible, vec![(id, visible)])
     }
 
-    /// Alt+клік по оку: показати лише цей шар (сховати сусідів на кожному рівні вкладеності);
-    /// повторно — показати їх знову.
+    /// Alt+click on the eye: show only this layer (hide siblings at every nesting level);
+    /// again — show them again.
     pub fn solo(&mut self, id: LayerId) -> bool {
         let mut chain = vec![id];
         chain.extend(self.ancestors(id));
@@ -481,7 +481,7 @@ impl DocTab {
         self.set_flag(Flag::Visible, items)
     }
 
-    /// Новий шар-зображення над вибраним, по центру документа.
+    /// A new image layer above the selected one, centred in the document.
     pub fn place_image(&mut self, image: Image, name: &str) -> LayerId {
         let x = (self.doc.width as i32 - image.width() as i32) / 2;
         let y = (self.doc.height as i32 - image.height() as i32) / 2;
@@ -506,7 +506,7 @@ impl DocTab {
         id
     }
 
-    /// Новий текстовий шар над вибраним з центром у `at` (px документа).
+    /// A new text layer above the selected one centred at `at` (document px).
     pub fn add_text(&mut self, name: &str, text: &str, at: [f32; 2]) -> LayerId {
         let t = gc_core::TextLayer {
             text: text.into(),
@@ -520,14 +520,14 @@ impl DocTab {
         id
     }
 
-    /// Новий шар-контур над вибраним.
+    /// A new path layer above the selected one.
     pub fn add_path(&mut self, name: &str, path: gc_core::PathLayer) -> LayerId {
         let id = self.add_layer(LayerKind::Path(Box::new(path)), name);
         self.extra.clear();
         id
     }
 
-    /// Змінити вузли шару-контуру (серія змін — один крок історії «Edit path»).
+    /// Change the nodes of a path layer (a series of changes is one "Edit path" history step).
     pub fn edit_path(&mut self, id: LayerId, f: impl FnOnce(&mut gc_core::PathLayer)) -> bool {
         if !matches!(self.doc.find(id).map(|l| &l.kind), Some(LayerKind::Path(_)))
             || self.check_locked(id)
@@ -541,7 +541,7 @@ impl DocTab {
         true
     }
 
-    /// Зсунути вибраний шар-зображення або текст (серія зсувів — один крок історії).
+    /// Move the selected image or text layer (a series of moves is one history step).
     pub fn nudge(&mut self, dx: i32, dy: i32) -> bool {
         let Some(id) = self.selected else {
             return false;
@@ -571,7 +571,7 @@ impl DocTab {
         true
     }
 
-    /// «🎲»: ефект — нові випадкові параметри й палітра; група — варіація всіх ефектів у ній.
+    /// "🎲": an effect — new random parameters and palette; a group — a variation of all effects in it.
     pub fn randomize_selected(&mut self, seed: u64) -> bool {
         let Some(id) = self.selected else {
             return false;
@@ -600,19 +600,19 @@ impl DocTab {
         }
     }
 
-    /// Шар, з яким `id` об'єднується вниз (сусід під ним), якщо обидва можна змінювати.
+    /// The layer `id` merges down into (the neighbour below it), if both can be changed.
     pub fn merge_target(&self, id: LayerId) -> Option<LayerId> {
         let (parent, i) = self.doc.locate(id)?;
         let lower = self.siblings(parent).get(i.checked_sub(1)?)?.id;
         (!self.is_locked(id) && !self.is_locked(lower)).then_some(lower)
     }
 
-    /// Чи можна растеризувати шар (видимий, не заблокований).
+    /// Whether a layer can be rasterised (visible, not locked).
     pub fn can_rasterize(&self, id: LayerId) -> bool {
         self.doc.find(id).is_some_and(|l| l.visible) && !self.is_locked(id)
     }
 
-    /// Шар-зображення з растру на весь документ замість `old` (той самий id).
+    /// An image layer from a full-document raster in place of `old` (the same id).
     fn raster_layer(old: &Layer, raster: Image, name: &str) -> Layer {
         Layer::new(
             old.id,
@@ -625,7 +625,7 @@ impl DocTab {
         )
     }
 
-    /// Вимкнути сусідів під позицією `below` — їхній внесок уже в растрі.
+    /// Turn off the siblings below position `below` — their contribution is already in the raster.
     fn hide_below(&self, parent: Option<LayerId>, below: usize) -> Option<Box<dyn Command>> {
         let items: Vec<_> = self.siblings(parent)[..below]
             .iter()
@@ -640,8 +640,8 @@ impl DocTab {
         })
     }
 
-    /// Растеризувати шар: він стає шаром-зображенням із `raster` (рендер `doc.upto(id)`),
-    /// шари під ним у тому ж списку вимикаються. Вигляд документа не змінюється.
+    /// Rasterise a layer: it becomes an image layer with `raster` (the render of `doc.upto(id)`),
+    /// the layers below it in the same list are turned off. The document looks the same.
     pub fn rasterize(&mut self, id: LayerId, raster: Image) -> bool {
         if self.check_locked(id) || !self.can_rasterize(id) {
             return false;
@@ -664,7 +664,7 @@ impl DocTab {
         }))
     }
 
-    /// Текст → картинка з тією ж альфою на тому ж місці; режим, маска й обтравка зберігаються.
+    /// Text → a picture with the same alpha in the same place; mode, mask and clipping are kept.
     fn rasterize_text(&mut self, id: LayerId) -> bool {
         let old = self.doc.find(id).expect("checked");
         let LayerKind::Text(t) = &old.kind else {
@@ -683,7 +683,7 @@ impl DocTab {
         self.push(Box::new(ReplaceLayer::new(layer, "Rasterize")))
     }
 
-    /// Об'єднати шар із сусідом під ним в один шар-зображення (назва — нижнього).
+    /// Merge a layer with the neighbour below it into one image layer (named after the lower one).
     pub fn merge_down(&mut self, id: LayerId, raster: Image) -> bool {
         let Some(lower) = self.merge_target(id) else {
             self.notice = self.is_locked(id).then_some(LOCKED_NOTICE);
@@ -713,7 +713,7 @@ impl DocTab {
         ok
     }
 
-    /// Звести документ в один шар-зображення з `raster` (повний рендер).
+    /// Flatten the document into one image layer with `raster` (a full render).
     pub fn flatten(&mut self, raster: Image, name: &str) -> bool {
         let mut locked = false;
         self.doc.walk(&mut |l| locked |= l.locked);
@@ -765,7 +765,7 @@ mod tests {
         ls.iter().map(|l| l.id).collect()
     }
 
-    /// Чотири шари на корені: [a, b, c, d] (знизу вгору).
+    /// Four layers at the root: [a, b, c, d] (bottom to top).
     fn four() -> (DocTab, [LayerId; 4]) {
         let mut t = tab();
         let a = t.add_effect("atkinson");
@@ -775,7 +775,7 @@ mod tests {
         (t, [a, b, c, d])
     }
 
-    /// Один крок історії, і undo повертає документ.
+    /// One history step, and undo restores the document.
     fn one_step(t: &mut DocTab, f: impl FnOnce(&mut DocTab)) {
         let before = t.doc.layers.clone();
         let pos = t.history.position();
@@ -798,12 +798,12 @@ mod tests {
         assert_eq!((t.selected, t.targets()), (Some(c), vec![a, c]));
         t.toggle_selected(c);
         assert_eq!(t.targets(), vec![a]);
-        // Порядок рядків панелі — згори вниз.
+        // Panel row order — top to bottom.
         t.select_range(&[d, c, b, a], c);
         assert_eq!(t.targets(), vec![a, b, c]);
         t.select_only(d);
         assert_eq!(t.targets(), vec![d]);
-        // Шар у вибраній групі не дублюється в цілях.
+        // A layer in a selected group is not duplicated among the targets.
         t.select_only(b);
         t.group_targets("G");
         let g = t.selected.unwrap();
@@ -816,12 +816,12 @@ mod tests {
         let (mut t, [a, b, c, d]) = four();
         one_step(&mut t, |t| assert!(t.move_layers(&[c, a], None, 4)));
         assert_eq!(ids(&t.doc.layers), [b, d, a, c]);
-        // Те саме місце — нічого не робить.
+        // The same place — does nothing.
         assert!(!t.move_layers(&[a, c], None, 4));
         assert!(!t.move_layers(&[a], None, 2));
         assert!(t.move_layers(&[a], None, 0));
         assert_eq!(ids(&t.doc.layers), [a, b, d, c]);
-        // В групу й назад; група не переноситься всередину себе.
+        // Into a group and back; a group is not moved into itself.
         t.select_only(d);
         t.group_targets("G");
         let g = t.selected.unwrap();
@@ -839,7 +839,7 @@ mod tests {
         t.toggle_selected(d);
         one_step(&mut t, |t| t.group_targets("G"));
         let g = t.selected.unwrap();
-        // Група стає на місце верхнього; дочірні — у порядку документа.
+        // The group takes the place of the topmost; the children — in document order.
         assert_eq!(ids(&t.doc.layers), [a, c, g]);
         assert_eq!(ids(t.doc.find(g).unwrap().children().unwrap()), [b, d]);
         one_step(&mut t, |t| t.ungroup());
@@ -869,12 +869,12 @@ mod tests {
         t.remove_mask();
         t.move_selected(false);
         assert_eq!(ids(&t.doc.layers)[..2], [a, b]);
-        // Видимість і перейменування заблокованого — дозволені.
+        // Visibility and renaming of a locked one are allowed.
         assert!(t.set_visible(b, false));
         one_step(&mut t, |t| assert!(t.rename(b, " New ")));
         assert_eq!(t.doc.find(b).unwrap().name, "New");
         assert!(!t.rename(b, "New") && !t.rename(b, "  "));
-        // Шар у заблокованій групі теж заблокований.
+        // A layer in a locked group is locked too.
         t.select_only(a);
         t.group_targets("G");
         let g = t.selected.unwrap();
@@ -976,7 +976,7 @@ mod tests {
         render(&t.doc.upto(id).unwrap())
     }
 
-    /// Непрозоре джерело; ефект із прозорістю, ефект із маскою, група з ефектами, зображення.
+    /// An opaque source; an effect with transparency, an effect with a mask, a group with effects, an image.
     fn stack() -> (DocTab, [LayerId; 5]) {
         let src = Image::from_fn(48, 32, |x, y| {
             image::Rgba([(x * 5) as u8, (y * 8) as u8, ((x + y) * 3) as u8, 255])
@@ -1010,14 +1010,14 @@ mod tests {
     fn rasterize_merge_flatten_keep_the_picture() {
         let (mut t, [a, b, g, d, e]) = stack();
         let want = render(&t.doc);
-        // Шар у групі: растр — накопичене всередині групи; сусід під ним вимикається.
+        // A layer in a group: the raster is what accumulated inside the group; the neighbour below it is turned off.
         let r = raster(&t, d);
         one_step(&mut t, |t| assert!(t.rasterize(d, r)));
         assert!(matches!(t.doc.find(d).unwrap().kind, LayerKind::Image(_)));
         let c = t.doc.find(g).unwrap().children().unwrap()[0].id;
         assert!(!t.doc.find(c).unwrap().visible);
         assert_eq!(render(&t.doc), want);
-        // Зображення об'єднується з групою під ним; шари під групою вимикаються.
+        // An image merges with the group below it; the layers below the group are turned off.
         assert_eq!(t.merge_target(e), Some(g));
         let r = raster(&t, e);
         one_step(&mut t, |t| assert!(t.merge_down(e, r)));

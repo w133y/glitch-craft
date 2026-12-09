@@ -1,4 +1,4 @@
-//! Застосунок Glitch Craft: Photoshop-подібна оболонка над gc-core / gc-algos / gc-gpu.
+//! The Glitch Craft app: a Photoshop-like shell over gc-core / gc-algos / gc-gpu.
 pub mod ai;
 pub mod anim;
 pub mod canvas;
@@ -39,7 +39,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use worker::{Mode, PREVIEW_PX, RenderWorker};
 
-/// Налаштування wgpu: найпотужніший адаптер з його максимальними лімітами (великі буфери для 4K+).
+/// wgpu settings: the most powerful adapter with its maximum limits (large buffers for 4K+).
 pub fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
     let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     setup.power_preference = wgpu::PowerPreference::HighPerformance;
@@ -70,50 +70,50 @@ pub enum Tool {
     Crop,
 }
 
-/// Кадр відео в кеші: (ключ стеку ефектів, номер кадру).
+/// A video frame in the cache: (effect stack key, frame number).
 type FrameSlot = (gc_video::FxKey, u64);
 
-/// Що показано на полотні для вкладки.
+/// What is shown on the canvas for a tab.
 #[derive(Default)]
 pub struct TabRender {
-    /// Рівень 0 — повна роздільність результату, далі ½, ¼, …
+    /// Level 0 — the full result resolution, then ½, ¼, …
     pub textures: Vec<TextureHandle>,
     pub shown_generation: u64,
     pub preview: bool,
     pub elapsed: Duration,
     pub errors: Vec<(LayerId, String)>,
-    /// `false`, якщо повна роздільність не вмістилася в ліміт текстури GPU.
+    /// `false` if the full resolution did not fit the GPU texture limit.
     pub full_res_shown: bool,
-    /// Останній запит: (покоління, остаточний — не під час перетягування / відтворення).
+    /// The last request: (generation, final — not during dragging / playback).
     requested: Option<(u64, bool)>,
-    /// Результати з меншими квитками — від скасованих запитів, їх не показуємо.
+    /// Results with smaller tickets come from cancelled requests; we do not show them.
     min_ticket: u64,
-    /// Показане зображення (для піпетки).
+    /// The shown image (for the eyedropper).
     pub image: Option<Arc<Image>>,
-    /// Копія під точний розмір на екрані при масштабі < 100 % (див. `display`).
+    /// A copy at the exact on-screen size at zoom < 100 % (see `display`).
     pub display: Option<(display::Key, TextureHandle)>,
 }
 
 impl TabRender {
-    /// Показане ще не остаточне (інше покоління або зменшений preview).
+    /// What is shown is not final yet (a different generation or a reduced preview).
     pub fn pending(&self, generation: u64) -> bool {
         self.shown_generation != generation || self.preview
     }
 }
 
-/// Примірка: полотно показує документ з добавкою, документ та історія не змінюються.
+/// Try-on: the canvas shows the document with an addition; the document and history do not change.
 pub struct TryOn {
-    /// Вкладка й покоління правок (`DocTab::edits`), для яких зроблено примірку: правка
-    /// документа її скасовує, а кадри відтворення — ні.
+    /// The tab and edit generation (`DocTab::edits`) the try-on was made for: an edit
+    /// of the document cancels it, playback frames do not.
     pub uid: u64,
     pub edits: u64,
-    /// Ключ плитки (для підсвітки) і назва для смужки над полотном.
+    /// The tile key (for highlighting) and the name for the strip above the canvas.
     pub key: String,
     pub label: String,
     pub addition: state::Addition,
 }
 
-/// Розширення зображень, які можна помістити шаром.
+/// Image extensions that can be placed as a layer.
 pub const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff"];
 
 fn is_image_path(p: &std::path::Path) -> bool {
@@ -128,7 +128,7 @@ pub struct Message {
     pub at: Instant,
 }
 
-/// Усе, крім розкладки панелей (щоб `TabViewer` міг позичати це окремо від `DockState`).
+/// Everything except the panel layout (so `TabViewer` can borrow it separately from `DockState`).
 pub struct Shell {
     pub i18n: I18n,
     pub tabs: Vec<DocTab>,
@@ -138,140 +138,140 @@ pub struct Shell {
     pub use_gpu: bool,
     pub renders: HashMap<u64, TabRender>,
     pub message: Option<Message>,
-    /// Пошук і категорія ефектів у «Бібліотеці».
+    /// Effect search and category in the "Library".
     pub effects_filter: String,
     pub effects_cat: Option<gc_algos::Category>,
-    /// Шухляда «Бібліотека» над полотном і її вкладка.
+    /// The "Library" drawer above the canvas and its tab.
     pub library_open: bool,
     pub library_tab: ui::library::LibTab,
-    /// Відкрита палітра команд (Ctrl+K).
+    /// The command palette is open (Ctrl+K).
     pub command: Option<ui::command::CommandPalette>,
-    /// Пошук і категорія в галереї пресетів.
+    /// Search and category in the preset gallery.
     pub presets_filter: String,
     pub presets_cat: Option<presets::PresetCat>,
     pub space_down: bool,
     pub show_about: bool,
-    /// Вікно «Пам'ять і кеш».
+    /// The "Memory and cache" window.
     pub show_memory: bool,
-    /// Вікно «Налаштування».
+    /// The "Settings" window.
     pub show_settings: bool,
-    /// Куди зберігати налаштування програми (`None` — нікуди, як у тестах).
+    /// Where to save the app settings (`None` — nowhere, as in tests).
     pub settings_file: Option<PathBuf>,
-    /// Межі кешів (зберігаються в `memory.json`).
+    /// Cache limits (saved in `memory.json`).
     pub memory: memory::MemoryPrefs,
-    /// Куди зберігати `memory` (`None` — нікуди, як у тестах).
+    /// Where to save `memory` (`None` — nowhere, as in tests).
     pub memory_file: Option<PathBuf>,
-    /// Тека дискового кешу кадрів (`None` — без нього, як у тестах).
+    /// The disk frame cache folder (`None` — without it, as in tests).
     pub frame_disk_dir: Option<PathBuf>,
-    /// Крок туру першого запуску (`None` — тур закрито).
+    /// The first-run tour step (`None` — the tour is closed).
     pub tour: Option<usize>,
-    /// Позначка «тур пройдено» (`None` — нікуди, як у тестах).
+    /// The "tour completed" marker (`None` — nowhere, as in tests).
     pub tour_file: Option<PathBuf>,
-    /// Де на екрані цілі кроків туру (оновлюються щокадру).
+    /// Where the tour step targets are on screen (updated every frame).
     pub tour_rects: [Option<egui::Rect>; ui::tour::STEPS],
-    /// Зсув порад у рядку стану (клік — наступна).
+    /// The tip offset in the status bar (click — the next one).
     pub tip_offset: usize,
-    /// Вікно «Гарячі клавіші» (F1).
+    /// The "Keyboard shortcuts" window (F1).
     pub show_shortcuts: bool,
-    /// Недавні файли (стартовий екран).
+    /// Recent files (start screen).
     pub recent: recent::Recent,
-    /// Мініатюри недавніх файлів (фоновий потік).
+    /// Recent file thumbnails (a background thread).
     pub recent_thumbs: recent_thumbs::RecentThumbs,
-    /// Мініатюри зразків для стартового екрана (ліниво).
+    /// Sample thumbnails for the start screen (lazily).
     sample_tex: Vec<TextureHandle>,
-    /// Гістограма джерела для редактора кривих: (uid вкладки, покоління джерела).
+    /// The source histogram for the curves editor: (tab uid, source generation).
     histogram: Option<((u64, u64), Arc<ui::curves::Histogram>)>,
-    /// «Порівняти»: позиція шторки (частка ширини з оригіналом), `None` — вимкнено.
+    /// "Compare": the curtain position (the fraction of the width with the original), `None` — off.
     pub compare: Option<f32>,
-    /// Текстура оригіналу для «Порівняти»: (uid вкладки, покоління джерела).
+    /// The original texture for "Compare": (tab uid, source generation).
     source_tex: Option<((u64, u64), TextureHandle)>,
-    /// Відкрите вікно «Розмір зображення».
+    /// The "Image size" window is open.
     pub resize_dialog: Option<ui::image_menu::ResizeDialog>,
-    /// Вікна «Розмір полотна», «Поворот на кут», «Новий документ».
+    /// The "Canvas size", "Rotate by angle", "New document" windows.
     pub canvas_dialog: Option<ui::image_menu::CanvasDialog>,
     pub rotate_dialog: Option<ui::image_menu::RotateDialog>,
     pub new_dialog: Option<ui::image_menu::NewDialog>,
-    /// Скільки документів «Без назви» вже створено (для назви наступного).
+    /// How many "Untitled" documents have been created (for the next one's name).
     pub untitled: u32,
-    /// Кадрування: рамка поточної вкладки і налаштування інструмента.
+    /// Crop: the current tab's frame and the tool settings.
     pub crop: Option<ui::crop::Crop>,
     pub crop_prefs: ui::crop::CropPrefs,
-    /// Напрямні композиції й лінійки.
+    /// Composition guides and rulers.
     pub guides: ui::guides::Guides,
-    /// Вільна трансформація (Ctrl+T), що триває.
+    /// A free transform in progress (Ctrl+T).
     pub xform: Option<ui::xform::Session>,
-    /// Останнє зняте виділення (Ctrl+Shift+D повертає).
+    /// The last removed selection (Ctrl+Shift+D brings it back).
     pub last_selection: Option<(u64, selection::Selection)>,
-    /// Застосувати робочий простір (розкладку панелей) у кінці кадру.
+    /// Apply a workspace (panel layout) at the end of the frame.
     pub workspace: Option<ui::Workspace>,
     accel: Option<Arc<dyn gc_algos::Accel>>,
     worker: RenderWorker,
-    /// Чітке зменшення для показу при масштабі < 100 %.
+    /// Sharp downscaling for display at zoom < 100 %.
     display: display::DisplayWorker,
-    /// (квиток, uid вкладки, покоління, інтерактивний, кадр відео для кешу) недавніх запитів.
+    /// (ticket, tab uid, generation, interactive, video frame for the cache) of recent requests.
     tickets: VecDeque<(u64, u64, u64, bool, Option<FrameSlot>)>,
-    /// Готові кадри відео (стиснуті), спільні для показу, підготовки й експорту.
+    /// Ready video frames (compressed), shared by display, preparation and export.
     pub frame_cache: Arc<gc_video::FrameCache>,
     next_ticket: u64,
     checker: Option<TextureHandle>,
     thumbs: thumbs::ThumbWorker,
     thumb_tex: HashMap<String, TextureHandle>,
     thumb_src: HashMap<(u64, [u32; 2]), Arc<Image>>,
-    /// Кисть маски (спільна для кисті й гумки).
+    /// The mask brush (shared by the brush and the eraser).
     pub brush: mask_paint::Brush,
-    /// Розтушовування нового виділення, пікселі документа.
+    /// Feathering of a new selection, document pixels.
     pub feather: f32,
-    /// Точки виділення, яке зараз тягнуть (координати документа).
+    /// The points of the selection being dragged (document coordinates).
     pub sel_drag: Option<Vec<[f32; 2]>>,
-    /// Як поєднати виділення, що тягнуть, з наявним (Shift / Alt на початку).
+    /// How to combine the selection being dragged with the existing one (Shift / Alt at the start).
     pub sel_op: selection::SelOp,
-    /// Чарівна паличка: допуск 0–255 і лише зв'язна ділянка.
+    /// Magic wand: tolerance 0–255 and contiguous area only.
     pub wand_tolerance: f32,
     pub wand_contiguous: bool,
-    /// Паличка бере колір з результату (як видно на полотні), а не з початкового фото.
+    /// The wand takes the colour from the result (as seen on the canvas), not from the original photo.
     pub wand_result: bool,
-    /// Контур, який зараз малює «Перо», і що ним тягнуть.
+    /// The path the Pen is drawing now, and what is being dragged with it.
     pub pen: Option<ui::pen::PenDraft>,
     pub pen_drag: Option<ui::pen::PenDrag>,
-    /// Заокруглення кутів пера, 0–100 %.
+    /// Pen corner rounding, 0–100 %.
     pub pen_round: f32,
-    /// Перетягування шару-зображення інструментом «Переміщення»:
-    /// (шар, його позиція на початку, точка натискання в координатах документа).
+    /// Dragging an image layer with the Move tool:
+    /// (layer, its position at the start, the press point in document coordinates).
     pub move_drag: Option<(LayerId, [i32; 2], [f32; 2])>,
-    /// Перетягування ручки розподілу на полотні.
+    /// Dragging a blend handle on the canvas.
     pub falloff_drag: Option<ui::falloff::HandleDrag>,
-    /// Ручки рамки тексту, що тягнуть.
+    /// The text box handles being dragged.
     pub text_drag: Option<ui::text_tool::TextDrag>,
-    /// Сеанс редагування тексту на полотні (інструмент «Т»).
+    /// A text editing session on the canvas (the "T" tool).
     pub text_session: Option<ui::text_tool::TextSession>,
-    /// Відкрите вікно «Стиль шару».
+    /// The "Layer style" window is open.
     pub style_dialog: Option<ui::style::StyleDialog>,
     mask_tex: Option<((u64, LayerId, u64), TextureHandle)>,
-    /// Останні готові мініатюри шарів (uid вкладки, шар).
+    /// The last ready layer thumbnails (tab uid, layer).
     layer_thumbs: HashMap<(u64, LayerId), TextureHandle>,
-    /// Зменшене джерело для мініатюр шарів: (uid, покоління джерела, масштаб, зображення).
+    /// A reduced source for layer thumbnails: (uid, source generation, scale, image).
     layer_src: Option<(u64, u64, u64, Arc<Image>)>,
     mask_thumbs: HashMap<(u64, LayerId), (u64, TextureHandle)>,
-    /// Перейменування шару на місці (панель «Шари», F2).
+    /// Renaming a layer in place (the "Layers" panel, F2).
     pub layer_rename: Option<ui::layers::Rename>,
     repaint: Option<egui::Context>,
-    /// FFmpeg: `None` — ще не шукали; `Some(None)` — не знайдено.
+    /// FFmpeg: `None` — not searched yet; `Some(None)` — not found.
     video_tools: Option<Option<Arc<gc_video::Tools>>>,
-    /// Пробіл натиснуто без руху миші (короткий натиск — відтворення).
+    /// Space pressed without moving the mouse (a short press — playback).
     space_tap: bool,
     pub export: export::ExportState,
     pub try_on: Option<TryOn>,
-    /// Панель, яку зробити активною після кадру (напр. посилання «Постобробка →»).
+    /// The panel to make active after the frame (e.g. the "Post-processing →" link).
     pub focus_panel: Option<ui::Panel>,
-    /// Панелі, що зараз є в розкладці (для меню «Вікно»), і запит показати / сховати.
+    /// The panels currently in the layout (for the "Window" menu), and a request to show / hide.
     pub open_panels: Vec<ui::Panel>,
     pub toggle_panel: Option<ui::Panel>,
     pub palettes: palettes::Library,
     pub palette_editor: palettes::Editor,
-    /// Керування з ШІ (MCP): міст, налаштування, діалог.
+    /// AI control (MCP): bridge, settings, dialog.
     pub ai: ai::live::AiState,
-    /// Скопійовані шари (Ctrl+C / Ctrl+X) і мітка, яку отримав системний буфер:
-    /// Ctrl+V вставляє шари, лише поки в буфері ця мітка.
+    /// Copied layers (Ctrl+C / Ctrl+X) and the marker the system clipboard got:
+    /// Ctrl+V pastes layers only while this marker is in the clipboard.
     pub layer_clip: Option<(String, Vec<gc_core::Layer>)>,
 }
 
@@ -385,7 +385,7 @@ impl Shell {
         }
     }
 
-    /// Змінити мову й запам'ятати її в налаштуваннях.
+    /// Change the language and remember it in the settings.
     pub fn choose_lang(&mut self, lang: Lang) {
         self.set_lang(lang);
         settings::Settings {
@@ -398,7 +398,7 @@ impl Shell {
         self.accel.is_some()
     }
 
-    /// Застосувати межі кешів із `self.memory` (дисковий кеш відкривається за потреби).
+    /// Apply the cache limits from `self.memory` (the disk cache is opened when needed).
     pub fn apply_memory(&mut self) {
         let m = &self.memory;
         memory::set_layer_limit(if m.layer_mb == 0 { 0 } else { m.layer_bytes() });
@@ -462,7 +462,7 @@ impl Shell {
         }
     }
 
-    /// FFmpeg (шукається один раз).
+    /// FFmpeg (searched once).
     pub fn video_tools(&mut self) -> Option<Arc<gc_video::Tools>> {
         self.video_tools
             .get_or_insert_with(|| gc_video::Tools::locate().map(Arc::new))
@@ -495,7 +495,7 @@ impl Shell {
                     }
                     return;
                 }
-                // GIF без FFmpeg — як звичайне зображення (перший кадр).
+                // GIF without FFmpeg — as a regular image (the first frame).
                 None if is_gif => {}
                 None => {
                     let text = self.tr("msg-no-ffmpeg");
@@ -523,7 +523,7 @@ impl Shell {
         }
     }
 
-    /// Відкрити недавній файл; зниклий — прибрати зі списку з повідомленням.
+    /// Open a recent file; a missing one is removed from the list with a message.
     pub fn open_recent(&mut self, path: PathBuf) {
         if path.exists() {
             self.open(path);
@@ -537,7 +537,7 @@ impl Shell {
         }
     }
 
-    /// Відкрити «Бібліотеку» на вкладці: шухляду або закріплену панель.
+    /// Open the "Library" on a tab: the drawer or the docked panel.
     pub fn open_library(&mut self, tab: ui::library::LibTab) {
         self.library_tab = tab;
         if self.open_panels.contains(&ui::Panel::Library) {
@@ -547,7 +547,7 @@ impl Shell {
         }
     }
 
-    /// Новий документ зі зразка; одразу показуємо «Пресети», щоб було що приміряти.
+    /// A new document from a sample; we show "Presets" right away so there is something to try on.
     pub fn open_sample(&mut self, sample: samples::Sample) {
         let img = sample.image(1200, 800);
         let title = format!("{}.png", self.tr(sample.key()));
@@ -555,7 +555,7 @@ impl Shell {
         self.open_library(ui::library::LibTab::Presets);
     }
 
-    /// Мініатюра зразка для стартового екрана.
+    /// A sample thumbnail for the start screen.
     pub fn sample_texture(&mut self, ctx: &egui::Context, i: usize) -> Option<TextureHandle> {
         if self.sample_tex.is_empty() {
             self.sample_tex = samples::Sample::ALL
@@ -623,7 +623,7 @@ impl Shell {
         }
     }
 
-    /// Почати / змінити примірку на активній вкладці.
+    /// Start / change a try-on on the active tab.
     pub fn set_try_on(&mut self, key: &str, label: String, addition: state::Addition) {
         if self.try_on.as_ref().is_some_and(|t| t.key == key) {
             return;
@@ -632,7 +632,7 @@ impl Shell {
         let Some(t) = self.tabs.get_mut(self.active) else {
             return;
         };
-        // Нове покоління без позначки «змінено»: полотно перерендериться з примірки.
+        // A new generation without the "modified" mark: the canvas re-renders with the try-on.
         t.generation += 1;
         self.try_on = Some(TryOn {
             uid: t.uid,
@@ -643,7 +643,7 @@ impl Shell {
         });
     }
 
-    /// Додати примірюване в документ.
+    /// Add what is being tried on to the document.
     pub fn apply_try_on(&mut self) {
         let Some(tr) = self.try_on.take() else { return };
         if let Some(t) = self.tabs.iter_mut().find(|t| t.uid == tr.uid) {
@@ -660,7 +660,7 @@ impl Shell {
         }
     }
 
-    /// Документ змінився або вкладку перемкнули — примірка більше не відповідає показаному.
+    /// The document changed or the tab was switched — the try-on no longer matches what is shown.
     fn drop_stale_try_on(&mut self) {
         let stale = self.try_on.as_ref().is_some_and(|tr| {
             self.tabs
@@ -672,13 +672,13 @@ impl Shell {
         }
     }
 
-    /// Документ для рендеру активної вкладки (з примірюваним, якщо є).
-    /// Рендер документа зараз (для растеризації): власний рендерер, GPU — якщо увімкнено.
+    /// The document to render for the active tab (with the try-on, if any).
+    /// Render the document now (for rasterising): our own renderer, GPU if enabled.
     fn render_now(&self, doc: &gc_core::Document) -> Image {
         (*self.render_full(doc).image).clone()
     }
 
-    /// Повний рендер документа (з GPU, якщо ввімкнено), з помилками шарів.
+    /// A full render of the document (with GPU, if enabled), with layer errors.
     pub fn render_full(&self, doc: &gc_core::Document) -> gc_algos::Rendered {
         let mut r = gc_algos::Renderer::new(512 << 20);
         r.set_accel(self.accel_if_on());
@@ -693,7 +693,7 @@ impl Shell {
         }
     }
 
-    /// Растеризувати вибраний шар (Ctrl+Shift+R / меню).
+    /// Rasterise the selected layer (Ctrl+Shift+R / menu).
     pub fn rasterize_selected(&mut self) {
         let Some(t) = self.tab() else { return };
         let Some(id) = t.selected else { return };
@@ -710,7 +710,7 @@ impl Shell {
         });
     }
 
-    /// Об'єднати вибраний шар із нижнім (Ctrl+E).
+    /// Merge the selected layer with the one below (Ctrl+E).
     pub fn merge_down_selected(&mut self) {
         let Some(t) = self.tab() else { return };
         let Some(id) = t.selected else { return };
@@ -725,7 +725,7 @@ impl Shell {
         });
     }
 
-    /// Звести всі шари в один (Ctrl+Shift+E).
+    /// Flatten all layers into one (Ctrl+Shift+E).
     pub fn flatten_active(&mut self) {
         let Some(t) = self.tab() else { return };
         if t.doc.layers.is_empty() {
@@ -745,21 +745,21 @@ impl Shell {
             }
             _ => tab.doc.clone(),
         };
-        // Проксі-кадр відтворення: документ одразу в розмірі preview.
+        // A playback proxy frame: the document is already at preview size.
         if let Some(p) = &tab.proxy
             && p.dimensions() == preview::scaled_dims(d.width, d.height, PREVIEW_PX)
         {
             let s = preview::preview_scale(d.width, d.height, PREVIEW_PX);
             d = preview::scale_document_by(&d, s, Some(p));
         }
-        // Фото з анімацією показується на поточному кадрі (і під час примірки).
+        // An animated photo is shown at the current frame (also during a try-on).
         if tab.video.is_none() && gc_algos::anim::is_animated(&d) {
             gc_algos::anim::apply_frame(&mut d.layers, d.anim, tab.anim.frame);
         }
         d
     }
 
-    /// Колір показаного результату в точці документа (піпетка).
+    /// The colour of the shown result at a document point (eyedropper).
     pub fn color_at(&self, doc_pos: [f32; 2]) -> Option<gc_palette::Rgb> {
         let t = self.tab()?;
         let img = self.renders.get(&t.uid)?.image.as_ref()?;
@@ -774,15 +774,15 @@ impl Shell {
         Some(gc_palette::Rgb(p[0], p[1], p[2]))
     }
 
-    /// Зображення для чарівної палички активної вкладки, у розмірі документа: показаний
-    /// результат з усіма шарами (якщо `wand_result`) або початкове фото.
+    /// The image for the magic wand of the active tab, at document size: the shown
+    /// result with all layers (if `wand_result`) or the original photo.
     pub fn wand_image(&self) -> Option<Arc<Image>> {
         let t = self.tab()?;
         if !self.wand_result {
             return Some(t.doc.source.arc());
         }
         let size = (t.doc.width, t.doc.height);
-        // Показаний результат — якщо він остаточний і саме цього стану документа.
+        // The shown result — if it is final and of exactly this document state.
         if let Some(r) = self.renders.get(&t.uid)
             && !r.preview
             && r.shown_generation == t.generation
@@ -791,7 +791,7 @@ impl Shell {
         {
             return Some(img.clone());
         }
-        // Ще не дорахувався (або показано зменшений) — рахуємо зараз.
+        // Not finished yet (or a reduced one is shown) — compute it now.
         let img = self.render_now(&self.render_doc(t));
         Some(if img.dimensions() == size {
             Arc::new(img)
@@ -800,7 +800,7 @@ impl Shell {
         })
     }
 
-    /// Додати колір у відкриту власну палітру (піпетка), вимкнути піпетку.
+    /// Add a colour to the open custom palette (eyedropper), turn the eyedropper off.
     pub fn eyedrop(&mut self, doc_pos: [f32; 2]) {
         self.palette_editor.eyedropper = false;
         let (Some(c), palettes::Sel::Custom(i)) = (self.color_at(doc_pos), self.palette_editor.sel)
@@ -813,7 +813,7 @@ impl Shell {
         }
     }
 
-    /// Записати змінену власну палітру, коли кнопку миші відпущено.
+    /// Write the changed custom palette when the mouse button is released.
     fn save_palettes(&mut self, ctx: &egui::Context) {
         if !self.palette_editor.unsaved || ctx.input(|i| i.pointer.any_down()) {
             return;
@@ -827,17 +827,17 @@ impl Shell {
         }
     }
 
-    /// Вікно «Експорт відео» (лише для вкладки з відео).
-    /// Вікно експорту: для відео — відео, для фото — картинка.
+    /// The "Export video" window (only for a video tab).
+    /// The export window: for a video — video, for a photo — a picture.
     pub fn open_export(&mut self) {
         if let Some(k) = self.shown_frame() {
-            // Кадр картинки — показаний зараз.
+            // The picture frame — the one shown now.
             (self.export.frame, self.export.frame_shown) = (k, k);
             self.export.open = true;
         }
     }
 
-    /// Показаний кадр активної вкладки (відео чи анімації; фото — 0).
+    /// The shown frame of the active tab (video or animation; photo — 0).
     pub fn shown_frame(&self) -> Option<u64> {
         let t = self.tab()?;
         Some(match &t.video {
@@ -846,7 +846,7 @@ impl Shell {
         })
     }
 
-    /// Поки вікно експорту відкрите, кадр картинки йде за показаним (перемотали таймлайн).
+    /// While the export window is open, the picture frame follows the shown one (the timeline was scrubbed).
     pub fn follow_shown_frame(&mut self) {
         if let Some(k) = self.shown_frame()
             && k != self.export.frame_shown
@@ -855,7 +855,7 @@ impl Shell {
         }
     }
 
-    /// Скільки кадрів можна експортувати картинкою (1 — фото без анімації).
+    /// How many frames can be exported as a picture (1 — a photo without animation).
     pub fn still_frames(&self) -> u64 {
         self.tab().map_or(1, |t| match &t.video {
             Some(v) => v.info.frames.max(1),
@@ -864,12 +864,12 @@ impl Shell {
         })
     }
 
-    /// Документ активної вкладки на кадрі `frame` (відео — кадр файлу, анімація — фаза).
+    /// The active tab's document at frame `frame` (video — the file frame, animation — the phase).
     fn still_doc(&self, frame: u64) -> Option<gc_core::Document> {
         let t = self.tab()?;
         let mut d = t.doc.clone();
         if let Some(v) = &t.video {
-            // Показаний кадр — уже джерело (якщо не зменшена копія відтворення).
+            // The shown frame is already the source (unless it is a reduced playback copy).
             if frame != v.frame || t.proxy.is_some() {
                 let img = gc_video::reader::read_frame(&v.tools, &v.path, &v.info, frame)?;
                 if img.dimensions() != (d.width, d.height) {
@@ -883,7 +883,7 @@ impl Shell {
         Some(d)
     }
 
-    /// Діалог збереження картинки (тека — остання використана).
+    /// The picture save dialog (the folder — the last used one).
     pub fn image_export_dialog(&self) -> Option<PathBuf> {
         let t = self.tab()?;
         let ext = self.export.image.format.extension();
@@ -899,7 +899,7 @@ impl Shell {
         d.save_file()
     }
 
-    /// Зберегти повний рендер активного документа картинкою.
+    /// Save a full render of the active document as a picture.
     pub fn export_image(&mut self, out: &std::path::Path) -> bool {
         let Some(t) = self.tabs.get_mut(self.active) else {
             return false;
@@ -930,7 +930,7 @@ impl Shell {
         }
     }
 
-    /// Вибраний шар активної вкладки, якщо це ASCII.
+    /// The selected layer of the active tab, if it is ASCII.
     pub fn ascii_layer(&self) -> Option<gc_core::LayerId> {
         let t = self.tab()?;
         let id = t.selected?;
@@ -940,7 +940,7 @@ impl Shell {
         }
     }
 
-    /// «Експорт ASCII…»: символи вибраного ASCII-шару в `.txt` або кольоровий `.html`.
+    /// "Export ASCII…": the characters of the selected ASCII layer to `.txt` or coloured `.html`.
     pub fn export_ascii(&mut self) {
         let Some(id) = self.ascii_layer() else { return };
         let stem = self.tab().map_or_else(String::new, |t| {
@@ -959,7 +959,7 @@ impl Shell {
         self.write_ascii(id, &out);
     }
 
-    /// Записати ASCII шару `id` у файл (формат за розширенням: `.txt`, інакше HTML).
+    /// Write the ASCII of layer `id` to a file (format by extension: `.txt`, otherwise HTML).
     pub fn write_ascii(&mut self, id: gc_core::LayerId, out: &std::path::Path) -> bool {
         let Some(t) = self.tabs.get_mut(self.active) else {
             return false;
@@ -995,7 +995,7 @@ impl Shell {
         }
     }
 
-    /// Діалог збереження з розширенням вибраного формату.
+    /// A save dialog with the chosen format's extension.
     pub fn export_dialog(&self) -> Option<PathBuf> {
         let t = self.tab()?;
         let ext = self.export.opts.format.extension();
@@ -1008,7 +1008,7 @@ impl Shell {
             .save_file()
     }
 
-    /// Почати або зупинити підготовку кадрів обрізки активного відео в кеш.
+    /// Start or stop preparing the active video's trim frames into the cache.
     pub fn toggle_precache(&mut self) {
         let fx = self.video_fx(self.active);
         let accel = if self.use_gpu {
@@ -1031,7 +1031,7 @@ impl Shell {
         }
     }
 
-    /// Почати експорт активної вкладки-відео у файл `out`.
+    /// Start exporting the active video tab to file `out`.
     pub fn start_export(&mut self, out: PathBuf) {
         if let Some(t) = self.tabs.get_mut(self.active) {
             t.commit_edit();
@@ -1042,7 +1042,7 @@ impl Shell {
         };
         t.commit_edit();
         let Some(v) = t.video.as_ref() else { return };
-        // FFmpeg читав би файл, який сам перезаписує.
+        // FFmpeg would be reading the file it overwrites itself.
         let same = |a: &std::path::Path, b: &std::path::Path| {
             a == b
                 || std::fs::canonicalize(a)
@@ -1098,7 +1098,7 @@ impl Shell {
         self.notify(text, error);
     }
 
-    /// Текстура джерела активного документа (для «Порівняти»); кеш за поколінням джерела.
+    /// The source texture of the active document (for "Compare"); cached by source generation.
     pub fn source_texture(&mut self, ctx: &egui::Context) -> Option<TextureHandle> {
         let t = self.tabs.get(self.active)?;
         let key = (t.uid, t.source_gen);
@@ -1122,13 +1122,13 @@ impl Shell {
             .clone()
     }
 
-    /// Запросити рендер активної вкладки, якщо документ змінився.
+    /// Request a render of the active tab if the document changed.
     ///
-    /// Під час перетягування / відтворення («інтерактивно») рендер, що рахується, не
-    /// перебивається — інакше важкий стек ніколи не встигне; великі документи — preview.
-    /// Остаточний запит перебиває все, а результати скасованих запитів відкидаються, тож після
-    /// відпускання повзунка не з'являється застаріле значення. Якщо показано preview — спершу
-    /// швидкий preview фінального значення, потім повна роздільність.
+    /// During dragging / playback ("interactive") the render in progress is not
+    /// interrupted — otherwise a heavy stack would never finish; large documents — preview.
+    /// A final request interrupts everything, and results of cancelled requests are dropped, so after
+    /// releasing a slider a stale value does not appear. If a preview is shown — first
+    /// a quick preview of the final value, then the full resolution.
     fn schedule(&mut self, ctx: &egui::Context) {
         if self.show_cached_frame(ctx) {
             return;
@@ -1143,10 +1143,10 @@ impl Shell {
         let dragging = tab.edit.is_open() && ctx.input(|i| i.pointer.any_down());
         let playing = tab.video.as_ref().is_some_and(|v| v.playing()) || tab.anim.playing();
         let interactive = dragging || playing;
-        // Зменшене прев'ю — лише для відтворення відео: дизеринг залежить від роздільності,
-        // тож зменшена копія фото мала б інший візерунок, і після відпускання картинка
-        // «стрибала» б. Перетягування фото рахує повну роздільність (останнє значення).
-        // Зменшувати має сенс, лише якщо виграш відчутний (1080p рендериться повністю).
+        // A reduced preview — only for video playback: dithering depends on resolution,
+        // so a reduced copy of a photo would have a different pattern, and after release the picture
+        // would "jump". Dragging on a photo computes the full resolution (the last value).
+        // Downscaling only makes sense if the gain is noticeable (1080p is rendered fully).
         let big = playing && tab.doc.width as u64 * tab.doc.height as u64 > PREVIEW_PX * 3 / 2;
         let r = self.renders.entry(tab.uid).or_default();
         if let Some((g, fin)) = r.requested
@@ -1156,7 +1156,7 @@ impl Shell {
             return;
         }
         let in_flight_interactive = self.worker.busy() && self.tickets.back().is_some_and(|t| t.3);
-        // Повний рендер саме цього покоління вже рахується — лише зробити його остаточним.
+        // A full render of exactly this generation is already in progress — just make it final.
         if !interactive
             && !big
             && self.worker.busy()
@@ -1208,15 +1208,15 @@ impl Shell {
             return;
         };
         let preview = res.preview;
-        // Готовий кадр відео — у кеш (стискання у фоні), навіть якщо його вже не покажемо.
+        // A ready video frame goes to the cache (compressed in the background), even if we will not show it.
         if let Some((fx, k)) = cache_key
             && res.errors.is_empty()
         {
             let (c, img) = (self.frame_cache.clone(), res.image.clone());
             rayon::spawn(move || c.insert(fx, k, &img, !preview));
         }
-        // Поза перетягуванням / відтворенням показуємо лише поточне покоління: проміжне
-        // значення, що дорахувалося саме в мить відпускання, було б «стрибком назад».
+        // Outside dragging / playback we show only the current generation: an intermediate
+        // value that finished right at the moment of release would be a "jump back".
         let interactive = ctx.input(|i| i.pointer.any_down());
         let outdated = self.tabs.iter().find(|t| t.uid == uid).is_some_and(|t| {
             let live = (t.edit.is_open() && interactive)
@@ -1225,7 +1225,7 @@ impl Shell {
             generation != t.generation && !live
         });
         let r = self.renders.entry(uid).or_default();
-        // Скасований запит або старіше за показане — не показувати (див. `schedule`).
+        // A cancelled request or older than the shown one — do not show (see `schedule`).
         if outdated
             || res.ticket < r.min_ticket
             || generation < r.shown_generation
@@ -1236,7 +1236,7 @@ impl Shell {
         self.install(ctx, uid, generation, res);
     }
 
-    /// Ключ стеку ефектів відео-вкладки `i` для кешу кадрів (`None` — не відео або примірка).
+    /// The effect stack key of video tab `i` for the frame cache (`None` — not a video, or a try-on).
     pub fn video_fx(&mut self, i: usize) -> Option<gc_video::FxKey> {
         let gpu = self.use_gpu && self.accel.is_some();
         let try_on = self.try_on.as_ref().map(|t| t.uid);
@@ -1249,7 +1249,7 @@ impl Shell {
         Some(video.as_mut()?.fx_key(doc, edits, gpu))
     }
 
-    /// Поточний кадр відео вже є в кеші — показати його без рендеру.
+    /// The current video frame is already cached — show it without rendering.
     fn show_cached_frame(&mut self, ctx: &egui::Context) -> bool {
         let Some(t) = self.tabs.get(self.active) else {
             return false;
@@ -1284,13 +1284,13 @@ impl Shell {
         };
         self.install(ctx, uid, generation, res);
         let r = self.renders.entry(uid).or_default();
-        // Зменшений кадр на паузі ще дорахується повністю (див. `schedule`).
+        // A reduced frame on pause will still be finished at full size (see `schedule`).
         r.requested = Some((generation, full));
         r.min_ticket = self.next_ticket + 1;
         true
     }
 
-    /// Показати результат рендеру вкладки `uid` (текстури всіх рівнів).
+    /// Show the render result of tab `uid` (textures of all levels).
     fn install(
         &mut self,
         ctx: &egui::Context,
@@ -1300,8 +1300,8 @@ impl Shell {
     ) {
         let preview = res.preview;
         let r = self.renders.entry(uid).or_default();
-        // Рівень 0 при збільшенні — чіткі пікселі; зменшені рівні показуються при масштабі < 100 %
-        // і трохи розтягуються, тож для них — лінійна фільтрація.
+        // Level 0 when zoomed in — crisp pixels; reduced levels are shown at zoom < 100 %
+        // and are stretched a little, so they use linear filtering.
         let opts = |level: usize| TextureOptions {
             magnification: if level == 0 {
                 egui::TextureFilter::Nearest
@@ -1312,8 +1312,8 @@ impl Shell {
             wrap_mode: egui::TextureWrapMode::ClampToEdge,
             mipmap_mode: None,
         };
-        // Рівні, більші за ліміт текстури GPU, пропускаються: тоді найдетальнішим показаним
-        // стає перший рівень, що вміщується (при великому збільшенні — менш чітко).
+        // Levels larger than the GPU texture limit are skipped: then the most detailed shown
+        // level is the first one that fits (less sharp at high zoom).
         let max = ctx.input(|i| i.max_texture_side) as u32;
         let levels: Vec<&Image> = std::iter::once(res.image.as_ref())
             .chain(res.mips.iter())
@@ -1337,8 +1337,8 @@ impl Shell {
         r.errors = res.errors;
     }
 
-    /// Мініатюра за ключем; якщо її ще немає — запит у фоновий потік (повертає `None`).
-    /// `size_px` — розмір у фізичних пікселях; джерело — активний документ.
+    /// A thumbnail by key; if it is not there yet — a request to the background thread (returns `None`).
+    /// `size_px` — size in physical pixels; the source is the active document.
     pub fn thumb(
         &mut self,
         key: &str,
@@ -1381,13 +1381,13 @@ impl Shell {
         }
     }
 
-    /// Напівпрозоре червоне накладення там, де маска вибраного шару ховає ефект
-    /// (зменшене до ≤ 1024 px по більшій стороні; оновлюється при зміні документа).
+    /// A semi-transparent red overlay where the selected layer's mask hides the effect
+    /// (reduced to ≤ 1024 px on the longer side; updated when the document changes).
     pub fn mask_overlay(&mut self, ctx: &egui::Context) -> Option<TextureHandle> {
         let t = self.tabs.get(self.active)?;
         let id = t.selected?;
         let m = t.doc.find(id)?.mask.as_ref()?;
-        // Маска не залежить від кадру відтворення — ключ за правками.
+        // The mask does not depend on the playback frame — the key is by edits.
         let key = (t.uid, id, t.edits());
         if let Some((k, tex)) = &self.mask_tex
             && *k == key
@@ -1420,7 +1420,7 @@ impl Shell {
         Some(tex)
     }
 
-    /// Чи чекають мініатюри в черзі (для тестів).
+    /// Whether thumbnails are waiting in the queue (for tests).
     pub fn thumbs_busy(&self) -> bool {
         self.thumbs.busy()
     }
@@ -1429,7 +1429,7 @@ impl Shell {
         self.worker.busy()
     }
 
-    /// Дочекатися завершення рендеру (для тестів).
+    /// Wait for the render to finish (for tests).
     pub fn wait_render(&mut self, ctx: &egui::Context, timeout: Duration) {
         let t0 = Instant::now();
         self.schedule(ctx);
@@ -1488,14 +1488,14 @@ impl Shell {
         if pressed(sc(cmd, Key::S)) {
             self.save(false);
         }
-        // Як «Експортувати як…» у фоторедакторах; раніше за Ctrl+W.
+        // Like "Export as…" in photo editors; before Ctrl+W.
         if pressed(sc(cmd_shift | Modifiers::ALT, Key::W)) {
             self.open_export();
         }
         if pressed(sc(cmd, Key::W)) {
             self.close_tab(self.active);
         }
-        // Наступний / попередній документ.
+        // Next / previous document.
         if !self.tabs.is_empty() {
             let n = self.tabs.len();
             if pressed(sc(cmd_shift, Key::Tab)) {
@@ -1505,7 +1505,7 @@ impl Shell {
             }
         }
         if !typing {
-            // Вільна трансформація й кадрування перехоплюють Enter / Esc (і Ctrl+Z — скасувати).
+            // Free transform and crop intercept Enter / Esc (and Ctrl+Z — cancel).
             if self.xform.is_some() {
                 if pressed(sc(Modifiers::NONE, Key::Enter)) {
                     ui::xform::commit(self);
@@ -1532,7 +1532,7 @@ impl Shell {
             if pressed(sc(cmd, Key::Quote)) {
                 self.guides.toggle();
             }
-            // O — повернути золоту спіраль (у відео O — кінець обрізки).
+            // O — rotate the golden spiral (in video O is the trim end).
             let spiral = self.guides.overlay == ui::guides::Overlay::Spiral
                 || (self.tool == Tool::Crop && self.guides.crop == ui::guides::Overlay::Spiral);
             let video = self.tab().is_some_and(|t| t.video.is_some());
@@ -1543,7 +1543,7 @@ impl Shell {
                 self.copy_result();
             }
             self.clipboard_events(ctx);
-            // Чернетка пера перехоплює Enter / Esc / Backspace / Delete.
+            // The pen draft intercepts Enter / Esc / Backspace / Delete.
             if self.pen.is_some() {
                 if pressed(sc(Modifiers::NONE, Key::Enter)) {
                     ui::pen::finish(self);
@@ -1557,7 +1557,7 @@ impl Shell {
                 }
             }
             use ui::layers::{Act, run};
-            // Спершу довші комбінації: consume_shortcut не перевіряє зайві Shift / Alt.
+            // Longer combinations first: consume_shortcut does not check for extra Shift / Alt.
             let cmd_alt = Modifiers::COMMAND | Modifiers::ALT;
             for (m, k, a) in [
                 (cmd_alt, Key::G, Act::Clip),
@@ -1650,7 +1650,7 @@ impl Shell {
                         }
                     }
                     if i.key_pressed(Key::M) {
-                        // Повторне M перемикає прямокутник ↔ еліпс.
+                        // Pressing M again toggles rectangle ↔ ellipse.
                         tool = Some(if self.tool == Tool::RectSelect {
                             Tool::EllipseSelect
                         } else {
@@ -1688,13 +1688,13 @@ impl Shell {
             }
             self.video_keys(ctx);
         }
-        // Повернення до кадрування починається з нової рамки.
+        // Returning to crop starts with a new frame.
         if self.tool != Tool::Crop {
             self.crop = None;
         }
     }
 
-    /// Зняти виділення, запам'ятавши його для Ctrl+Shift+D.
+    /// Remove the selection, remembering it for Ctrl+Shift+D.
     pub fn deselect(&mut self) {
         let Some(t) = self.tabs.get_mut(self.active) else {
             return;
@@ -1704,7 +1704,7 @@ impl Shell {
         }
     }
 
-    /// Повернути останнє зняте виділення (якщо воно з цього документа).
+    /// Bring back the last removed selection (if it is from this document).
     pub fn reselect(&mut self) {
         let Some(t) = self.tabs.get_mut(self.active) else {
             return;
@@ -1716,7 +1716,7 @@ impl Shell {
         }
     }
 
-    /// Стрілки під час вільної трансформації рухають рамку (Shift — на 10 px).
+    /// Arrows during a free transform move the frame (Shift — by 10 px).
     fn xform_nudge(&mut self, ctx: &egui::Context) {
         use egui::Key;
         let n = if ctx.input(|i| i.modifiers.shift) {
@@ -1736,8 +1736,8 @@ impl Shell {
         }
     }
 
-    /// Клавіші фоторедакторів: шари корекції (Ctrl+L / M / U / B, Ctrl+I — інверсія,
-    /// Ctrl+Shift+U — знебарвити), Alt+[ / ] — шар нижче / вище, цифри — непрозорість шару.
+    /// Photo editor keys: adjustment layers (Ctrl+L / M / U / B, Ctrl+I — invert,
+    /// Ctrl+Shift+U — desaturate), Alt+[ / ] — layer below / above, digits — layer opacity.
     fn photo_keys(&mut self, ctx: &egui::Context) {
         use egui::{Key, KeyboardShortcut, Modifiers};
         if self.tab().is_none() {
@@ -1754,7 +1754,7 @@ impl Shell {
             });
             s.focus_panel = Some(ui::Panel::Inspector);
         };
-        // Довші комбінації спершу: consume_shortcut не перевіряє зайвий Shift.
+        // Longer combinations first: consume_shortcut does not check for an extra Shift.
         if pressed(shift, Key::I) {
             self.with_tab(|t| {
                 if let Some(s) = &mut t.selection {
@@ -1778,7 +1778,7 @@ impl Shell {
         } else if pressed(Modifiers::ALT, Key::CloseBracket) {
             self.select_neighbour(1);
         }
-        // 1 … 9 — 10 … 90 %, 0 — 100 % (без модифікаторів, поза відео й анімацією).
+        // 1 … 9 — 10 … 90 %, 0 — 100 % (without modifiers, outside video and animation).
         let playing = self
             .tab()
             .is_some_and(|t| t.video.is_some() || t.is_animated());
@@ -1815,7 +1815,7 @@ impl Shell {
         }
     }
 
-    /// Вибрати сусідній шар у порядку панелі «Шари» (`dir` > 0 — вище).
+    /// Select the neighbouring layer in "Layers" panel order (`dir` > 0 — above).
     fn select_neighbour(&mut self, dir: i32) {
         self.with_tab(|t| {
             let mut ids = Vec::new();
@@ -1834,8 +1834,8 @@ impl Shell {
         });
     }
 
-    /// Клавіші відео: короткий Space — відтворення/пауза (утримання — рука), ← → кадр
-    /// (Shift — 10 кадрів), I / O — початок / кінець обрізки, Home / End.
+    /// Video keys: a short Space — play/pause (holding — hand), ← → frame
+    /// (Shift — 10 frames), I / O — trim start / end, Home / End.
     fn video_keys(&mut self, ctx: &egui::Context) {
         use egui::Key;
         let (pressed, released, moved) = ctx.input(|i| {
@@ -1913,9 +1913,9 @@ impl Shell {
         });
     }
 
-    /// Нові кадри відео: активна вкладка показує, інші ставляться на паузу.
+    /// New video frames: the active tab shows them, the others are paused.
     fn receive_video(&mut self, ctx: &egui::Context) {
-        // Підготовка для зміненого стеку ефектів уже не потрібна; поки триває — оновлювати шкалу.
+        // Preparation for a changed effect stack is no longer needed; while it runs — update the scale.
         let fx = self.video_fx(self.active);
         if let Some(v) = self
             .tabs
@@ -1950,11 +1950,11 @@ impl Shell {
         }
     }
 
-    /// Відтворення анімації фото: наступний кадр, коли попередній уже порахований
-    /// (повільний стек пропускає кадри, а не відстає).
+    /// Photo animation playback: the next frame once the previous one has been computed
+    /// (a slow stack skips frames rather than falling behind).
     fn tick_anim(&mut self, ctx: &egui::Context) {
         let (active, busy) = (self.active, self.worker.busy());
-        // Перший рухомий ефект: показати таймлайн і одразу запустити цикл.
+        // The first moving effect: show the timeline and start the loop right away.
         if let Some(t) = self.tabs.get_mut(active)
             && !t.anim.introduced
             && t.is_animated()
@@ -1980,7 +1980,7 @@ impl Shell {
         }
     }
 
-    /// Почати експорт анімації активного фото у файл `out`.
+    /// Start exporting the active photo's animation to file `out`.
     pub fn start_anim_export(&mut self, out: PathBuf) {
         let Some(tools) = self.video_tools() else {
             let text = self.tr("msg-no-ffmpeg");
@@ -2011,7 +2011,7 @@ impl Shell {
         self.export.opts = keep;
     }
 
-    /// Новий текстовий шар (центр — `at` або середина документа).
+    /// A new text layer (centre — `at` or the middle of the document).
     pub fn add_text_layer(&mut self, at: Option<[f32; 2]>) {
         let name = self.tr("text-default");
         self.with_tab(|t| {
@@ -2026,7 +2026,7 @@ impl Shell {
         }
     }
 
-    /// Кінець кадру: закрити серію змін, коли користувач відпустив повзунок / покинув поле.
+    /// End of frame: close the series of changes when the user released the slider / left the field.
     fn finish_edits(&mut self, ctx: &egui::Context) {
         let idle = !ctx.input(|i| i.pointer.any_down()) && !ctx.egui_wants_keyboard_input();
         if idle {
@@ -2052,8 +2052,8 @@ impl Shell {
                 .filter(|p| !p.as_os_str().is_empty())
                 .collect()
         });
-        // Зображення на відкритий документ — новим шаром у нього; з Alt (або без
-        // документа) — окремою вкладкою. Проєкти й відео завжди відкриваються окремо.
+        // An image dropped on an open document goes into it as a new layer; with Alt (or without
+        // a document) — as a separate tab. Projects and videos always open separately.
         let alt = ctx.input(|i| i.modifiers.alt);
         for p in files {
             if !alt && self.tab().is_some() && is_image_path(&p) {
@@ -2064,7 +2064,7 @@ impl Shell {
         }
     }
 
-    /// Скопіювати результат (повний рендер) у буфер обміну.
+    /// Copy the result (a full render) to the clipboard.
     pub fn copy_result(&mut self) {
         let Some(t) = self.tabs.get_mut(self.active) else {
             return;
@@ -2083,8 +2083,8 @@ impl Shell {
         }
     }
 
-    /// Ctrl+C / Ctrl+X / Ctrl+V. egui-winit перетворює ці клавіші на події Copy / Cut /
-    /// Paste (не Key), тож `consume_shortcut` їх ніколи не бачить.
+    /// Ctrl+C / Ctrl+X / Ctrl+V. egui-winit turns these keys into Copy / Cut /
+    /// Paste events (not Key), so `consume_shortcut` never sees them.
     fn clipboard_events(&mut self, ctx: &egui::Context) {
         let events: Vec<_> = ctx.input(|i| {
             i.events
@@ -2111,7 +2111,7 @@ impl Shell {
         }
     }
 
-    /// Ctrl+C: вибрані шари (без вибору — результат); `cut` — ще й видалити їх.
+    /// Ctrl+C: the selected layers (without a selection — the result); `cut` — also delete them.
     pub fn copy(&mut self, ctx: &egui::Context, cut: bool) {
         let layers = self.tab().map(|t| t.copy_targets()).unwrap_or_default();
         if layers.is_empty() {
@@ -2145,7 +2145,7 @@ impl Shell {
         self.notify(text, false);
     }
 
-    /// Ctrl+V з текстом у буфері: наша мітка — скопійовані шари, інакше — зображення.
+    /// Ctrl+V with text in the clipboard: our marker — copied layers, otherwise — an image.
     pub fn paste_text(&mut self, text: &str) {
         let layers = match &self.layer_clip {
             Some((mark, layers)) if mark.as_str() == text.trim() => layers.clone(),
@@ -2161,7 +2161,7 @@ impl Shell {
         });
     }
 
-    /// Вставити зображення з буфера: шаром у відкритий документ або новим документом.
+    /// Paste an image from the clipboard: as a layer in the open document or as a new document.
     pub fn paste(&mut self) {
         match clipboard::paste_image() {
             Ok(Some((img, name))) => self.paste_image(img, name),
@@ -2176,7 +2176,7 @@ impl Shell {
         }
     }
 
-    /// Вставлене зображення: шаром у відкритий документ, без документа — новий документ.
+    /// A pasted image: as a layer in the open document, without a document — a new document.
     pub fn paste_image(&mut self, img: Image, name: Option<String>) {
         let name = name.unwrap_or_else(|| self.tr("layer-pasted"));
         if self.tab().is_some() {
@@ -2191,7 +2191,7 @@ impl Shell {
         }
     }
 
-    /// «Шар → Помістити зображення…».
+    /// "Layer → Place image…".
     pub fn place_image_dialog(&mut self) {
         if self.tab().is_none() {
             return;
@@ -2204,7 +2204,7 @@ impl Shell {
         }
     }
 
-    /// Додати зображення з файлу шаром над вибраним (по центру документа).
+    /// Add an image from a file as a layer above the selected one (centred in the document).
     pub fn place_image_path(&mut self, path: &std::path::Path) {
         match image::open(path) {
             Ok(img) => {
@@ -2227,7 +2227,7 @@ impl Shell {
         }
     }
 
-    /// Зсунути вибраний шар-зображення стрілками (інструмент «Переміщення»; Shift — по 10 px).
+    /// Move the selected image layer with the arrows (the Move tool; Shift — by 10 px).
     fn nudge_keys(&mut self, ctx: &egui::Context) {
         use egui::{Key, Modifiers};
         let movable = self.tool == Tool::Move
@@ -2258,7 +2258,7 @@ impl Shell {
         }
     }
 
-    /// Логіка кадру до малювання: файли, клавіші, результати рендеру.
+    /// Frame logic before drawing: files, keys, render results.
     pub fn update(&mut self, ctx: &egui::Context) {
         self.dropped_files(ctx);
         self.drop_stale_try_on();
@@ -2273,7 +2273,7 @@ impl Shell {
         self.update_histogram(ctx);
     }
 
-    /// Готова копія для показу — у текстуру вкладки (пікселі без згладжування: 1:1).
+    /// A ready display copy goes into the tab texture (pixels without smoothing: 1:1).
     fn receive_display(&mut self, ctx: &egui::Context) {
         let Some((key, img)) = self.display.poll() else {
             return;
@@ -2303,8 +2303,8 @@ impl Shell {
         }
     }
 
-    /// Розмір копії для показу активної вкладки у фізичних пікселях (`None` — масштаб
-    /// ≥ 100 % або показ ще не остаточний) і запит на неї.
+    /// The display copy size of the active tab in physical pixels (`None` — zoom
+    /// ≥ 100 % or the display is not final yet) and a request for it.
     pub fn want_display(&mut self, ppp: f32) -> Option<display::Key> {
         let t = self.tabs.get(self.active)?;
         let k = t.view.zoom * ppp;
@@ -2324,7 +2324,7 @@ impl Shell {
         Some(key)
     }
 
-    /// Гістограма джерела активної вкладки (перераховується, коли джерело змінилося).
+    /// The source histogram of the active tab (recomputed when the source changed).
     fn update_histogram(&mut self, ctx: &egui::Context) {
         let key = self.tab().map(|t| (t.uid, t.source_gen));
         if self.histogram.as_ref().map(|h| h.0) != key {
@@ -2336,7 +2336,7 @@ impl Shell {
         ui::curves::set_histogram(ctx, self.histogram.as_ref().map(|h| h.1.clone()));
     }
 
-    /// Логіка кадру після малювання: закриття серій змін, запит рендеру.
+    /// Frame logic after drawing: closing series of changes, the render request.
     pub fn after_ui(&mut self, ctx: &egui::Context) {
         self.finish_edits(ctx);
         if let Some(key) = self.tab_mut().and_then(|t| t.notice.take()) {
@@ -2365,7 +2365,7 @@ fn color_image(img: &Image) -> egui::ColorImage {
 pub struct GlitchApp {
     pub shell: Shell,
     pub dock: egui_dock::DockState<ui::Panel>,
-    /// Файл розкладки (лише в справжньому вікні; тести працюють з типовою).
+    /// The layout file (only in a real window; tests use the default one).
     layout_file: Option<PathBuf>,
     layout_saved: String,
     layout_checked: Instant,
@@ -2410,7 +2410,7 @@ impl GlitchApp {
         app
     }
 
-    /// Записати розкладку, якщо змінилася (не частіше ніж раз на 2 с, без перетягувань).
+    /// Write the layout if it changed (at most once every 2 s, not while dragging).
     fn save_layout(&mut self, ctx: &egui::Context, force: bool) {
         let Some(file) = &self.layout_file else {
             return;
@@ -2433,7 +2433,7 @@ impl GlitchApp {
         }
     }
 
-    /// Без вікна (тести): опційний GPU, контекст для пробудження.
+    /// Without a window (tests): an optional GPU, a context for waking.
     pub fn with_gpu(gpu: Option<Arc<gc_gpu::Gpu>>, ctx: Option<egui::Context>) -> Self {
         Self {
             shell: Shell::new(gpu, ctx),
@@ -2444,7 +2444,7 @@ impl GlitchApp {
         }
     }
 
-    /// Один кадр інтерфейсу (спільний для eframe і тестів).
+    /// One UI frame (shared by eframe and tests).
     pub fn frame(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.shell.update(&ctx);

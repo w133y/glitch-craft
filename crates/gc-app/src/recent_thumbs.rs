@@ -1,20 +1,20 @@
-//! Мініатюри недавніх файлів для стартового екрана: окремий потік читає файл (проєкт —
-//! рендерить зменшену копію з усіма шарами), UI забирає готові картинки.
+//! Recent file thumbnails for the start screen: a separate thread reads the file (a project —
+//! renders a reduced copy with all layers), the UI picks up the ready pictures.
 use gc_core::{Document, Image};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::SystemTime;
 
-/// Найбільший бік мініатюри, px.
+/// The largest thumbnail side, px.
 pub const SIZE: u32 = 320;
 
-/// Ключ: шлях і час зміни файлу (змінений файл — нова мініатюра).
+/// Key: the path and the file's modification time (a changed file — a new thumbnail).
 type Key = (PathBuf, Option<SystemTime>);
 
 pub enum Thumb {
     Ready(eframe::egui::TextureHandle),
-    /// Відео, зниклий або нечитабельний файл — показати значок.
+    /// A video, missing or unreadable file — show an icon.
     None,
 }
 
@@ -30,12 +30,12 @@ fn key(p: &Path) -> Key {
     (p.to_path_buf(), t)
 }
 
-/// Зменшити, щоб вміститися в `SIZE`×`SIZE`.
+/// Reduce to fit in `SIZE`×`SIZE`.
 fn fit(img: &Image) -> Image {
     crate::thumbs::thumb_source(img, SIZE, SIZE)
 }
 
-/// Мініатюра файлу: картинка як є, проєкт — відрендерений зі шарами, відео — немає.
+/// A file thumbnail: a picture as is, a project — rendered with its layers, a video — none.
 pub fn render(path: &Path) -> Option<Image> {
     if gc_video::is_video_path(path)
         && !path
@@ -99,7 +99,7 @@ impl RecentThumbs {
         }
     }
 
-    /// Мініатюра шляху; `None` — ще готується (запит уже в черзі).
+    /// A path thumbnail; `None` — still being prepared (the request is already queued).
     pub fn get(&mut self, ctx: &eframe::egui::Context, path: &Path) -> Option<&Thumb> {
         while let Ok(((p, t), img)) = self.done.try_recv() {
             self.pending.remove(&(p.clone(), t));

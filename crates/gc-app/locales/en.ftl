@@ -191,7 +191,7 @@ menu-language = Language
 layers-error = Layer error: { $err }
 fx-adjust = Adjustments
 
-# Описи ефектів (fxd-<id>)
+# Effect descriptions (fxd-<id>)
 fxd-color-separation = Pure quantization: each pixel becomes the nearest palette color.
 fxd-none = No dithering; only pixel scale applies.
 fxd-artifact-modulation = Uniform-weight diffusion that produces blocky artifact patterns.
@@ -266,7 +266,7 @@ fxd-thresholder = Multi-sine threshold field shifted by image content.
 fxd-topography = Contour-map lines over posterized tones, with analog noise warping.
 fxd-vortex = Spiral pattern from polar sine waves around the centre.
 fxd-wave = Horizontal sine-wave line pattern.
-# Підписи параметрів ефектів (ctl-<slug>)
+# Effect parameter labels (ctl-<slug>)
 ctl-amplitude = Amplitude
 ctl-angle = Angle
 ctl-black-angle = Black Angle
@@ -825,7 +825,7 @@ pdesc-words-from-photo = Your text fills the bright areas in the photo's colours
 preset-star-grid = Star grid
 pdesc-star-grid = Stars in the photo's colours, sized by brightness (2 layers).
 
-# Етап 4 — каркас інтерфейсу
+# Stage 4 — UI skeleton
 slider-tip = Drag the label to change (Shift for fine steps). Double-click to reset to default.
 panel-inspector = Inspector
 insp-empty = Select a layer or add an effect
@@ -926,7 +926,7 @@ ws-standard = Standard
 ws-video = Video
 ws-minimal = Minimal
 
-## ШІ (MCP)
+## AI (MCP)
 help-ai = Connect AI…
 ai-title = Connect AI
 ai-intro = An AI assistant (Claude Desktop, Claude Code or another MCP client) can work in Glitch Craft: add effects, presets and text, change layers, render previews and export. Every change it makes is one step in History.
@@ -957,7 +957,7 @@ exp-mode-anim = Animation
 exp-anim-title = Export animation
 exp-repeat = Repeat loop
 exp-anim-info = { $frames } frames at { $fps } fps — { $secs } s
-## Рух
+## Motion
 ctl-columns = Columns
 ctl-speed = Speed
 ctl-trail-length = Trail Length

@@ -1,32 +1,32 @@
-//! Тур першого запуску: п'ять карток, кожна підсвічує свою частину вікна.
-//! Пройдений тур позначається файлом `tour-done` у теці налаштувань; знову
-//! запустити — «Довідка → Тур інтерфейсом».
+//! The first-run tour: five cards, each highlighting its part of the window.
+//! A completed tour is marked by a `tour-done` file in the settings folder; to run it
+//! again — "Help → Interface tour".
 use crate::{Shell, theme};
 use eframe::egui::{self, RichText};
 
 pub const STEPS: usize = 5;
 
-/// Що підсвічує крок (індекс у `Shell::tour_rects`).
+/// What the step highlights (an index into `Shell::tour_rects`).
 pub const CANVAS: usize = 0;
 pub const LIBRARY: usize = 1;
 pub const INSPECTOR: usize = 2;
 pub const TOOLS: usize = 3;
 pub const MENU: usize = 4;
 
-/// Запам'ятати, де на екрані ціль кроку (викликають панелі під час малювання).
+/// Remember where the step target is on screen (panels call this while drawing).
 pub fn mark(s: &mut Shell, target: usize, rect: egui::Rect) {
     if s.tour.is_some() {
         s.tour_rects[target] = Some(rect);
     }
 }
 
-/// Почати тур з першого кроку.
+/// Start the tour from the first step.
 pub fn start(s: &mut Shell) {
     s.tour = Some(0);
     s.tour_rects = [None; STEPS];
 }
 
-/// Закрити тур і запам'ятати, що його показано.
+/// Close the tour and remember that it was shown.
 pub fn finish(s: &mut Shell) {
     s.tour = None;
     if let Some(f) = &s.tour_file {
@@ -64,8 +64,8 @@ pub fn window(ctx: &egui::Context, s: &mut Shell) {
         );
         ctx.request_repaint_after(std::time::Duration::from_millis(40));
     }
-    // Картка поруч із ціллю: праворуч, якщо є місце, інакше ліворуч;
-    // для великих цілей (полотно, меню) — всередині чи під нею.
+    // The card next to the target: on the right if there is room, otherwise on the left;
+    // for large targets (the canvas, the menu) — inside or under it.
     let (w, h) = (320.0, 170.0);
     let pos = match target {
         Some(r) if r.width() > screen.width() * 0.5 && r.height() < 60.0 => {

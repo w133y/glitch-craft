@@ -1,6 +1,6 @@
-//! Бенчмарк на 4K: `cargo run --release -p gc-gpu --example gpubench`.
-//! Для кожної операції — CPU, GPU з передачею даних і (для ключових ядер) чистий час ядра
-//! на резидентних буферах (20 dispatch-ів в одному submit).
+//! A 4K benchmark: `cargo run --release -p gc-gpu --example gpubench`.
+//! For each operation — CPU, GPU with data transfer and (for key kernels) the pure kernel time
+//! on resident buffers (20 dispatches in one submit).
 use gc_algos::Accel;
 use gc_core::{Adjustments, BlendMode, EpsilonGlow, Image};
 use gc_gpu::{Gpu, GpuAccel, Uniforms, groups};
@@ -48,7 +48,7 @@ fn main() {
         .map(|i| gc_algos::util::hash2(i % W, i / W, 1))
         .collect();
 
-    // Прогрів (компіляція пайплайнів).
+    // Warm-up (pipeline compilation).
     acc.pattern_dither(&img, &pal, &t);
     acc.mix(&img, &other, BlendMode::Overlay, 0.7, None);
     let adj = Adjustments {
@@ -121,7 +121,7 @@ fn main() {
         }),
     );
 
-    // Чистий час ядра на резидентних буферах.
+    // The pure kernel time on resident buffers.
     println!("\nkernel-only (resident buffers, mean of 20):");
     let g = &gpu;
     let n = W as u64 * H as u64;
@@ -186,7 +186,7 @@ fn main() {
         println!("{name:<28} {:>6.2} ms", t / 20.0);
     }
 
-    // Повний стек.
+    // The full stack.
     println!();
     let mut d = gc_core::Document::new(img.clone());
     let mut e1 = gc_core::EffectInstance::new("bayer-matrix");

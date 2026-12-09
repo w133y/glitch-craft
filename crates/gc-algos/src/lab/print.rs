@@ -1,6 +1,6 @@
-//! Хвиля 2 — друк і графіка: папір, мідна гравюра, розтікання чорнила, трафарет,
-//! японська гравюра, ризограф, тушевий розмив, гільйош, ксерокс, копірка,
-//! літографія, імпресіоністські мазки, тиснення й контури.
+//! Wave 2 — print and graphics: paper, copper engraving, ink bleed, stencil,
+//! Japanese woodblock, risograph, ink wash, guilloché, photocopy, carbon copy,
+//! lithography, impressionist strokes, embossing and outlines.
 use super::{
     Src, TAU, blur1, c3, contrast, gauss, gradient, luma, luma_of, mix3, pct, ramp, ramp_colors,
     render, smoothstep,
@@ -22,7 +22,7 @@ fn too_small(img: &Image) -> bool {
     img.width() < 2 || img.height() < 2
 }
 
-/// Папір: легкий теплий тон із волокнами.
+/// Paper: a light warm tone with fibres.
 fn paper_at(x: u32, y: u32, seed: u64, base: [f32; 3]) -> [f32; 3] {
     let f = gauss(x, y, seed ^ 0xFAB) * 0.018;
     base.map(|c| c + f)
@@ -30,7 +30,7 @@ fn paper_at(x: u32, y: u32, seed: u64, base: [f32; 3]) -> [f32; 3] {
 
 const PAPER: [f32; 3] = [0.95, 0.93, 0.88];
 
-// ---------- Текстура паперу ----------
+// ---------- Paper texture ----------
 
 pub struct PaperTexture;
 
@@ -70,7 +70,7 @@ impl Effect for PaperTexture {
             pct(p, "grain"),
         );
         let scale = side * (0.04 + 0.4 * pct(p, "crumpleScale"));
-        // Висота: «зім'ятість» — гребені складок (|n − 0.5|), кілька масштабів.
+        // Height: "crumpling" — fold ridges (|n − 0.5|), several scales.
         let height: Vec<f32> = (0..wu * hu)
             .into_par_iter()
             .map(|i| {
@@ -99,7 +99,7 @@ impl Effect for PaperTexture {
             let (nx, ny) = ((xr - xl) * k, (yd - yu) * k);
             let shade = (nx * lx + ny * ly).clamp(-1.0, 1.0);
             let _ = height[i];
-            // Волокна: тонкі видовжені смужки в кількох напрямках.
+            // Fibres: thin elongated strips in several directions.
             let (fx, fy) = (x as f32, y as f32);
             let mut fib = 0.0f32;
             for (j, a) in [0.3f32, 1.4, 2.4].iter().enumerate() {
@@ -118,7 +118,7 @@ impl Effect for PaperTexture {
     }
 }
 
-// ---------- Мідна гравюра ----------
+// ---------- Copper engraving ----------
 
 pub struct CopperEngraving;
 
@@ -153,7 +153,7 @@ impl Effect for CopperEngraving {
         let src = Src::new(img);
         let l0 = luma_of(&src);
         let l = blur1(&l0, wu, hu, side / 500.0);
-        // Форма: дуже розмита яскравість вигинає лінії, наче вони обтікають об'єм.
+        // Form: heavily blurred luminance bends the lines as if they flow around a volume.
         let form = blur1(&l0, wu, hu, side / 25.0);
         let spacing = side / (30.0 + 2.2 * p.num("density") as f32);
         let weight = pct(p, "weight");
@@ -170,7 +170,7 @@ impl Effect for CopperEngraving {
             (c3(26, 22, 30), c3(240, 234, 220))
         };
         let line = |u: f32, dark: f32| -> f32 {
-            // Ширина штриха росте з темрявою («розбухання різця»).
+            // Stroke width grows with darkness ("burin swelling").
             let s = (u / spacing).fract();
             let d = (s - 0.5).abs() * 2.0;
             let wdt = (dark * (0.6 + weight * 0.9)).min(0.98);
@@ -189,7 +189,7 @@ impl Effect for CopperEngraving {
                 let k = smoothstep(0.45, 0.75, dark) * cross;
                 cov = cov.max((1.0 - line(u2, dark * 0.9)) * k);
             }
-            // Найсвітліше — без ліній, лише крапки-«флікси».
+            // The lightest areas — no lines, only "flick" dots.
             if dark < 0.12 {
                 cov *= smoothstep(0.02, 0.12, dark);
             }
@@ -198,7 +198,7 @@ impl Effect for CopperEngraving {
     }
 }
 
-// ---------- Розтікання чорнила ----------
+// ---------- Ink bleed ----------
 
 pub struct InkBleed;
 
@@ -242,13 +242,13 @@ impl Effect for InkBleed {
         render(img, |x, y| {
             let i = y as usize * wu + x as usize;
             let (px, py) = (x as f32, y as f32);
-            // Капіляри: волокниста анізотропна шорсткість межі.
+            // Capillaries: fibrous anisotropic roughness of the border.
             let fib = value_noise(px / 18.0, py / 1.8, seed ^ 0xF1) * 0.5
                 + value_noise(px / 1.8, py / 18.0, seed ^ 0xF2) * 0.5;
             let rough = fbm(px / side * 30.0, py / side * 30.0, seed ^ 0xF3, 3);
             let t = 0.68 - spread * 0.3 + (rough - 0.5 + (fib - 0.5) * 0.6) * ragged * 0.35;
             let core = smoothstep(t, t + 0.06, ink[i]);
-            // Вологий ореол — світліший від ядра.
+            // A wet halo — lighter than the core.
             let halo = smoothstep(t - 0.18, t, ink[i]) * 0.25;
             let cov = (core.max(halo) + ink0[i] * 0.2).min(1.0);
             let base = paper_at(x, y, seed, PAPER).map(|c| c - gauss(x, y, seed ^ 0x9) * pg * 0.03);
@@ -257,7 +257,7 @@ impl Effect for InkBleed {
     }
 }
 
-// ---------- Трафарет-графіті ----------
+// ---------- Stencil graffiti ----------
 
 pub struct StencilSpray;
 
@@ -323,7 +323,7 @@ impl Effect for StencilSpray {
         let l = blur1(&luma_of(&src), wu, hu, side / 300.0);
         let layers = p.num("layers").round().clamp(1.0, 4.0) as usize;
         let thr = pct(p, "threshold");
-        // Рівень фарби: 0 — стіна, 1..=layers — шари трафарету (темніший — вищий).
+        // Paint level: 0 — wall, 1..=layers — stencil layers (darker is higher).
         let level: Vec<f32> = l
             .iter()
             .map(|&v| {
@@ -337,7 +337,7 @@ impl Effect for StencilSpray {
         let over = pct(p, "overspray");
         let drops = pct(p, "droplets");
         let seed = ctx.seed;
-        // Патьоки: у вибраних стовпцях фарба стікає вниз від нижнього краю плями.
+        // Drips: in chosen columns the paint runs down from the lower edge of a blot.
         let mut drip = vec![0.0f32; wu * hu];
         if p.flag("drips") {
             let dw = (side / 400.0).max(1.0) as usize;
@@ -368,7 +368,7 @@ impl Effect for StencilSpray {
             let i = y as usize * wu + x as usize;
             let (px, py) = (x as f32, y as f32);
             let mut c = wall_at(&wall, px, py, side, seed);
-            // Туман розпилу навколо.
+            // Spray mist around.
             let m = mist[i];
             if m > 0.01 {
                 let grainy = hash2(x, y, seed ^ 0x51) < (m / layers as f32) * over * 1.4;
@@ -381,7 +381,7 @@ impl Effect for StencilSpray {
                 c = ink_of(lv);
                 c = c.map(|v| v * (0.94 + 0.06 * hash2(x, y, seed ^ 0x77)));
             }
-            // Краплі біля країв плям.
+            // Droplets near the blot edges.
             if drops > 0.0 && level[i] == 0.0 && m > 0.05 {
                 let cell = (side / 250.0).max(1.5);
                 let (cx, cy) = ((px / cell) as u32, (py / cell) as u32);
@@ -394,7 +394,7 @@ impl Effect for StencilSpray {
     }
 }
 
-// ---------- Японська гравюра ----------
+// ---------- Japanese woodblock ----------
 
 pub struct Woodblock;
 
@@ -458,7 +458,7 @@ impl Effect for Woodblock {
         let seed = ctx.seed;
         render(img, |x, y| {
             let i = y as usize * wu + x as usize;
-            // Плашки: спрощений колір → найближчий пігмент.
+            // Flat colours: simplified colour → the nearest pigment.
             let c = rgb[i].map(|v| ((v * n).round() / n).clamp(0.0, 1.0));
             let mut best = pal[0];
             let mut bd = f32::MAX;
@@ -472,10 +472,10 @@ impl Effect for Woodblock {
                 }
             }
             let (px, py) = (x as f32, y as f32);
-            // Боказі: плавне потемніння згори, як небо в гравюрі.
+            // Bokashi: a smooth darkening from the top, like the sky in a print.
             let top = (1.0 - py / hf).powi(2) * grad * 0.35;
             let mut o = best.map(|v| v * (1.0 - top));
-            // Деревина: волокна вздовж дошки.
+            // Wood: grain along the board.
             let g = value_noise(px / side * 3.0, py / side * 60.0, seed ^ 0x70D) - 0.5;
             o = o.map(|v| v * (1.0 + g * grain * 0.12));
             let (gx, gy) = edges[i];
@@ -486,7 +486,7 @@ impl Effect for Woodblock {
     }
 }
 
-// ---------- Ризограф ----------
+// ---------- Risograph ----------
 
 pub struct Riso;
 
@@ -533,7 +533,7 @@ impl Effect for Riso {
         };
         let src = Src::new(img);
         let buf = src.rgb_buf();
-        // Щільність кожної фарби: яку частину світла вона мала б поглинути.
+        // The density of each ink: how much light it would have to absorb.
         let absorb = |ink: [f32; 3], c: [f32; 3]| -> f32 {
             let need: f32 = (0..3).map(|k| (1.0 - c[k]) * (1.0 - ink[k])).sum();
             let can: f32 = (0..3)
@@ -564,7 +564,7 @@ impl Effect for Riso {
         let grain = pct(p, "grain");
         let cell = 1.0 + pct(p, "dotSize") * side / 200.0;
         let screen = |x: f32, y: f32, ang: f32, sd: u64| -> f32 {
-            // Півтоновий растр + зерно соєвої фарби.
+            // A halftone screen + soy ink grain.
             let (c, s) = (ang.cos(), ang.sin());
             let (u, v) = ((x * c + y * s) / cell, (-x * s + y * c) / cell);
             let d = ((u.fract() - 0.5).powi(2) + (v.fract() - 0.5).powi(2)).sqrt() * 1.41;
@@ -591,7 +591,7 @@ impl Effect for Riso {
     }
 }
 
-// ---------- Тушевий розмив ----------
+// ---------- Ink wash ----------
 
 pub struct InkWash;
 
@@ -633,12 +633,12 @@ impl Effect for InkWash {
         render(img, |x, y| {
             let i = y as usize * wu + x as usize;
             let (px, py) = (x as f32, y as f32);
-            // Розмив: три тони розведеної туші з м'якими межами.
+            // Wash: three tones of diluted ink with soft borders.
             let t = contrast(soft[i], k);
             let tone = smoothstep(0.62, 0.48, t) * 0.35 + smoothstep(0.4, 0.25, t) * 0.4;
             let bloom = (fbm(px / side * 8.0, py / side * 8.0, seed ^ 0xA1, 3) - 0.5) * water * 0.2;
             let mut ink = (tone + bloom).clamp(0.0, 1.0) * wash;
-            // Контур — різниця гаусіанів; сухий пензель рве лінію вздовж мазка.
+            // The outline is a difference of Gaussians; a dry brush breaks the line along the stroke.
             let dog = (wide[i] - fine[i]).max(0.0) * 14.0;
             let (gx, gy) = grad[i];
             let ang = gy.atan2(gx) + std::f32::consts::FRAC_PI_2;
@@ -656,7 +656,7 @@ impl Effect for InkWash {
     }
 }
 
-// ---------- Гільйош ----------
+// ---------- Guilloché ----------
 
 pub struct Guilloche;
 
@@ -735,7 +735,7 @@ impl Effect for Guilloche {
     }
 }
 
-// ---------- Ксерокс із поплавленим тонером ----------
+// ---------- Photocopy with fused toner ----------
 
 pub struct XeroxMelt;
 
@@ -768,14 +768,14 @@ impl Effect for XeroxMelt {
         let src = Src::new(img);
         let thr = 0.35 + pct(p, "threshold") * 0.3;
         let gens = p.num("generations").round().clamp(1.0, 6.0) as usize;
-        // Кожне покоління: розмиття → жорсткий поріг (деталі губляться).
+        // Each generation: blur → hard threshold (detail gets lost).
         let mut d: Vec<f32> = luma_of(&src).into_iter().map(|l| 1.0 - l).collect();
         for _ in 0..gens {
             d = blur1(&d, wu, hu, side / 700.0 + 0.6);
             d.iter_mut()
                 .for_each(|v| *v = smoothstep(1.0 - thr - 0.08, 1.0 - thr + 0.08, *v));
         }
-        // Тонер стікає вниз: «пам'ять» темряви, що згасає з відстанню.
+        // Toner runs down: a "memory" of darkness that fades with distance.
         let melt = pct(p, "melt");
         let decay = (-1.0 / (1.0 + melt * side / 25.0)).exp();
         let mut run = d.clone();
@@ -803,7 +803,7 @@ impl Effect for XeroxMelt {
     }
 }
 
-// ---------- Копірка ----------
+// ---------- Carbon copy ----------
 
 pub struct CarbonCopy;
 
@@ -857,7 +857,7 @@ impl Effect for CarbonCopy {
         render(img, |x, y| {
             let (px, py) = (x as f32, y as f32);
             let dark = (1.0 - at(px, py)).powf(1.4);
-            // Восковий пігмент лягає нерівно: волокна паперу й плями тиску.
+            // The wax pigment lies unevenly: paper fibres and pressure blots.
             let fib = value_noise(px / 14.0, py / 1.5, seed ^ 0xCA) * 0.6
                 + value_noise(px / 1.5, py / 14.0, seed ^ 0xCB) * 0.4;
             let press = fbm(px / side * 6.0, py / side * 6.0, seed ^ 0xCC, 3);
@@ -870,7 +870,7 @@ impl Effect for CarbonCopy {
     }
 }
 
-// ---------- Літографський камінь ----------
+// ---------- Lithographic stone ----------
 
 pub struct Lithograph;
 
@@ -915,7 +915,7 @@ impl Effect for Lithograph {
             let i = y as usize * wu + x as usize;
             let (px, py) = (x as f32, y as f32);
             let dark = 1.0 - contrast(l[i], k);
-            // Зерно каменю: скупчені «зубчики» + дрібний шум.
+            // Stone grain: clustered "teeth" + fine noise.
             let tooth =
                 value_noise(px / gs, py / gs, seed ^ 0x11) * 0.65 + hash2(x, y, seed ^ 0x12) * 0.35;
             let stroke = value_noise(px / (gs * 6.0), py / (gs * 1.5), seed ^ 0x13);
@@ -926,7 +926,7 @@ impl Effect for Lithograph {
     }
 }
 
-// ---------- Імпресіоністські мазки ----------
+// ---------- Impressionist strokes ----------
 
 pub struct Impressionist;
 
@@ -966,7 +966,7 @@ impl Effect for Impressionist {
         let follow = pct(p, "follow");
         let seed = ctx.seed;
         let mut out = base.clone();
-        // Мазки по сітці з кроком ~r у випадковому порядку (детермінованому).
+        // Strokes on a grid with step ~r in a random (deterministic) order.
         let step = (r * 0.9).max(1.0);
         let (gw, gh) = (
             (w as f32 / step).ceil() as u32,
@@ -1011,7 +1011,7 @@ impl Effect for Impressionist {
                     let rt = rr * (0.55 + 0.45 * (std::f32::consts::PI * t).sin());
                     let a = (rt - d + 0.5).clamp(0.0, 1.0);
                     if a > 0.0 {
-                        // Щетина: смужки вздовж мазка.
+                        // Bristles: strips along the stroke.
                         let bristle = 0.9 + 0.1 * hash2((d * 3.0) as u32, cxi ^ cyi, seed ^ 8);
                         let o = &mut out[yy * wu + xx];
                         *o = mix3(*o, col.map(|v| v * bristle), a * 0.9);
@@ -1023,7 +1023,7 @@ impl Effect for Impressionist {
     }
 }
 
-// ---------- Тиснення ----------
+// ---------- Embossing ----------
 
 pub struct Emboss;
 
@@ -1068,7 +1068,7 @@ impl Effect for Emboss {
             let s = -(gx * lx + gy * ly) * depth * sign;
             match mode {
                 "metal" => {
-                    // Полірований метал: смуги відбиття за нахилом.
+                    // Polished metal: reflection bands by slope.
                     let v = (0.5 + s).clamp(0.0, 1.0);
                     let band = 0.5 + 0.5 * (v * 9.0).sin();
                     let m = 0.25 + 0.55 * v + 0.2 * band;
@@ -1087,7 +1087,7 @@ impl Effect for Emboss {
     }
 }
 
-// ---------- Контури ----------
+// ---------- Outlines ----------
 
 pub struct EdgeLines;
 
@@ -1135,7 +1135,7 @@ impl Effect for EdgeLines {
             .into_iter()
             .map(|(gx, gy)| (gx * gx + gy * gy).sqrt())
             .collect();
-        // Товщина: розмити силу контуру й узяти поріг — лінія ширшає рівномірно.
+        // Thickness: blur the outline strength and threshold it — the line widens evenly.
         let thick = pct(p, "thickness") * side / 250.0;
         let m = blur1(&mag, wu, hu, thick);
         let mut sorted: Vec<f32> = m.iter().step_by(5).copied().collect();

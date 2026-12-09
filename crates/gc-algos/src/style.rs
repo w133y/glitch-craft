@@ -1,9 +1,9 @@
-//! Стиль шару: проходи складників поверх накопиченого зображення.
+//! Layer style: component passes over the accumulated image.
 //!
-//! Форма шару — площина альфи 0..1 на весь кадр. Зовнішні складники (тінь, зовнішнє світіння)
-//! малюються під вмістом (`outer`), решта — над ним (`inner`). Відстані до краю — точне
-//! евклідове перетворення відстаней (Фельценшвальб — Хаттенлохер) за порогом альфи 0.5,
-//! розмиття — три проходи прямокутного фільтра (≈ гаус).
+//! The layer shape is a 0..1 alpha plane over the whole frame. Outer components (shadow, outer glow)
+//! are drawn under the content (`outer`), the rest over it (`inner`). Distances to the edge — an exact
+//! Euclidean distance transform (Felzenszwalb — Huttenlocher) at alpha threshold 0.5,
+//! blur — three box filter passes (≈ Gaussian).
 use crate::blend::blend_px;
 use gc_core::style::{GlowSource, LayerStyle, StrokePosition};
 use gc_core::{BlendMode, Fill, Image, Mask};
@@ -14,7 +14,7 @@ type C3 = [f32; 3];
 
 const BIG: f32 = 1e12;
 
-/// Площина значень на весь кадр.
+/// A plane of values over the whole frame.
 #[derive(Clone)]
 pub struct Plane {
     pub w: usize,
@@ -31,7 +31,7 @@ impl Plane {
         }
     }
 
-    /// Форма з маски (`None` — увесь кадр).
+    /// The shape from a mask (`None` — the whole frame).
     pub fn from_mask(m: Option<&Mask>, w: u32, h: u32) -> Self {
         let (w, h) = (w as usize, h as usize);
         match m {
@@ -73,7 +73,7 @@ impl Plane {
         }
     }
 
-    /// Зсув на ціле число пікселів (поза кадром — 0).
+    /// A shift by a whole number of pixels (outside the frame — 0).
     fn shifted(&self, dx: f32, dy: f32) -> Self {
         let (dx, dy) = (dx.round() as i64, dy.round() as i64);
         let w = self.w;
@@ -102,7 +102,7 @@ impl Plane {
         self.v.par_chunks_mut(w).for_each(f);
     }
 
-    /// Розмиття «розміром» `size` px (три проходи прямокутника; край — нулі).
+    /// A blur of "size" `size` px (three box passes; the edge is zeros).
     pub fn blurred(&self, size: f32) -> Self {
         let r = (size / 3.0).round() as usize;
         if r == 0 {
@@ -134,8 +134,8 @@ fn box_row(row: &mut [f32], r: usize) {
     }
 }
 
-/// 1D квадрат відстані до нижньої огинаючої парабол (Фельценшвальб — Хаттенлохер).
-/// Обчислення в f64: «нескінченність» (`BIG`) не поглинає q².
+/// 1D squared distance to the lower envelope of parabolas (Felzenszwalb — Huttenlocher).
+/// Computed in f64: "infinity" (`BIG`) does not swallow q².
 fn edt_1d(f: &[f32], out: &mut [f32]) {
     let n = f.len();
     let fd = |i: usize| f[i] as f64;
@@ -172,7 +172,7 @@ fn edt_1d(f: &[f32], out: &mut [f32]) {
     }
 }
 
-/// Евклідова відстань кожного пікселя до найближчого пікселя з `feature = true`.
+/// The Euclidean distance from each pixel to the nearest pixel with `feature = true`.
 pub fn edt(feature: &[bool], w: usize, h: usize) -> Plane {
     let mut p = Plane {
         w,
@@ -189,8 +189,8 @@ pub fn edt(feature: &[bool], w: usize, h: usize) -> Plane {
     p.map(f32::sqrt)
 }
 
-/// Відстані форми: до форми ззовні й до краю зсередини (за порогом 0.5), між центрами
-/// пікселів; сама межа лежить на пів пікселя ближче, тому покриття смуги ширини `r` —
+/// Shape distances: to the shape from outside and to the edge from inside (at threshold 0.5), between pixel
+/// centres; the border itself lies half a pixel closer, so the coverage of a band of width `r` is —
 /// `r + 1 − d`.
 struct Dist {
     out: Plane,
@@ -201,7 +201,7 @@ impl Dist {
     fn new(a: &Plane) -> Self {
         let inside: Vec<bool> = a.v.iter().map(|&x| x >= 0.5).collect();
         let outside: Vec<bool> = inside.iter().map(|&x| !x).collect();
-        // За межею кадру — «зовні»: форма на весь кадр має край по краю кадру.
+        // Outside the frame is "outside": a full-frame shape has its edge at the frame edge.
         let (w, h) = (a.w, a.h);
         let mut inn = edt(&outside, w, h);
         inn.v.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
@@ -216,7 +216,7 @@ impl Dist {
         }
     }
 
-    /// Покриття «форма, розширена на `r` px» (зі згладженим краєм).
+    /// Coverage of "the shape grown by `r` px" (with an anti-aliased edge).
     fn dilate(&self, a: &Plane, r: f32) -> Plane {
         if r < 0.5 {
             return a.clone();
@@ -224,7 +224,7 @@ impl Dist {
         self.out.zip(a, |d, a| (r + 1.0 - d).clamp(0.0, 1.0).max(a))
     }
 
-    /// Покриття «форма, звужена на `r` px».
+    /// Coverage of "the shape shrunk by `r` px".
     fn erode(&self, a: &Plane, r: f32) -> Plane {
         if r < 0.5 {
             return a.clone();
@@ -233,7 +233,7 @@ impl Dist {
     }
 }
 
-/// Зсув тіні за кутом світла (90° — світло згори, тінь донизу).
+/// The shadow offset by the light angle (90° — light from above, shadow downwards).
 fn offset(angle: f32, distance: f32) -> (f32, f32) {
     let (s, c) = angle.to_radians().sin_cos();
     (-c * distance, s * distance)
@@ -263,7 +263,7 @@ fn gradient(stops: &[(f32, Rgb)], t: f32) -> C3 {
     rgb(s.last().expect("non-empty").1)
 }
 
-/// Колір заливки складника в параметрі `t` 0..1 (для суцільної — завжди той самий).
+/// The component fill colour at parameter `t` 0..1 (always the same for a solid one).
 fn fill_at(f: &Fill, t: f32) -> C3 {
     match f {
         Fill::Solid { color } => rgb(*color),
@@ -271,7 +271,7 @@ fn fill_at(f: &Fill, t: f32) -> C3 {
     }
 }
 
-/// Межі форми (x0, y0, x1, y1); порожня — увесь кадр.
+/// Shape bounds (x0, y0, x1, y1); empty — the whole frame.
 fn bbox(a: &Plane) -> (f32, f32, f32, f32) {
     let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
     for y in 0..a.h {
@@ -290,7 +290,7 @@ fn bbox(a: &Plane) -> (f32, f32, f32, f32) {
     (x0 as f32, y0 as f32, x1 as f32 + 1.0, y1 as f32 + 1.0)
 }
 
-/// Параметр лінійного / радіального градієнта в межах рамки.
+/// The linear / radial gradient parameter within the bounding box.
 fn grad_t(b: (f32, f32, f32, f32), x: f32, y: f32, angle: f32, radial: bool, scale: f32) -> f32 {
     let (cx, cy) = ((b.0 + b.2) / 2.0, (b.1 + b.3) / 2.0);
     let (hw, hh) = (((b.2 - b.0) / 2.0).max(1.0), ((b.3 - b.1) / 2.0).max(1.0));
@@ -298,14 +298,14 @@ fn grad_t(b: (f32, f32, f32, f32), x: f32, y: f32, angle: f32, radial: bool, sca
     if radial {
         (u / hw).hypot(v / hh)
     } else {
-        // 90° — знизу догори (як у Photoshop).
+        // 90° — from bottom to top (as in Photoshop).
         let (s, c) = angle.to_radians().sin_cos();
         let ext = (hw * c).abs() + (hh * s).abs();
         (u * c - v * s) / (2.0 * ext.max(1.0)) + 0.5
     }
 }
 
-/// Намалювати колір `color(x, y)` з альфою `alpha · opacity` режимом `mode` (source-over).
+/// Paint colour `color(x, y)` with alpha `alpha · opacity` in mode `mode` (source-over).
 fn paint(
     acc: &mut Image,
     alpha: &Plane,
@@ -335,7 +335,7 @@ fn paint(
     });
 }
 
-/// Псевдовипадкове число 0..1 для пікселя (шум тіні, смуги глітчу).
+/// A pseudo-random number 0..1 for a pixel (shadow noise, glitch bands).
 fn hash01(a: u64, b: u64) -> f32 {
     let mut x = a.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ b.wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
     x ^= x >> 31;
@@ -344,12 +344,12 @@ fn hash01(a: u64, b: u64) -> f32 {
     (x >> 40) as f32 / (1u64 << 24) as f32
 }
 
-/// Розмах + розмір: тверде розширення на `size·spread`, далі розмиття на решту.
+/// Spread + size: a hard grow by `size·spread`, then a blur for the rest.
 fn soft_outer(d: &Dist, a: &Plane, spread: f32, size: f32) -> Plane {
     d.dilate(a, size * spread).blurred(size * (1.0 - spread))
 }
 
-/// Складники під вмістом: тінь і зовнішнє світіння. `opacity` — загальна непрозорість шару.
+/// Components under the content: shadow and outer glow. `opacity` — the layer's overall opacity.
 pub fn outer(acc: &mut Image, a: &Plane, st: &LayerStyle, opacity: f32) {
     let sh = &st.shadow;
     let og = &st.outer_glow;
@@ -382,8 +382,8 @@ pub fn outer(acc: &mut Image, a: &Plane, st: &LayerStyle, opacity: f32) {
     }
 }
 
-/// Складники над вмістом (знизу вгору): накладання градієнта, кольору, внутрішнє світіння,
-/// внутрішня тінь, обведення, тиснення, глітч-зсув.
+/// Components over the content (bottom to top): gradient overlay, colour overlay, inner glow,
+/// inner shadow, stroke, emboss, glitch shift.
 pub fn inner(acc: &mut Image, a: &Plane, st: &LayerStyle, opacity: f32) {
     let parts = [
         st.gradient_overlay.enabled,
@@ -553,7 +553,7 @@ pub fn inner(acc: &mut Image, a: &Plane, st: &LayerStyle, opacity: f32) {
     }
     let gl = &st.glitch;
     if gl.enabled && gl.distance > 0.0 {
-        // Зсув смуги для кожного рядка (смуги — випадкові межі з зерна).
+        // The band offset for each row (bands — random bounds from the seed).
         let h = a.h;
         let row_off: Vec<f32> = (0..h)
             .map(|y| {
@@ -631,10 +631,10 @@ mod tests {
         st.shadow.distance = 8.0;
         st.shadow.size = 2.0;
         outer(&mut img, &a, &st, 1.0);
-        // Світло зліва згори → тінь праворуч знизу, зліва згори — нічого.
+        // Light from the top left → shadow to the bottom right, nothing at the top left.
         assert!(img.get_pixel(45, 45)[0] < 100);
         assert_eq!(img.get_pixel(19, 19)[0], 128);
-        // Під формою тінь вибита (knock-out).
+        // Under the shape the shadow is knocked out.
         assert_eq!(img.get_pixel(32, 32)[0], 128);
     }
 
@@ -672,7 +672,7 @@ mod tests {
         assert!(img.get_pixel(32 + 15, 32)[0] > 140);
         let mut st = LayerStyle::default();
         st.bevel.enabled = true;
-        st.bevel.angle = 180.0; // світло зліва
+        st.bevel.angle = 180.0; // light from the left
         let mut img = gray(64, 64);
         inner(&mut img, &a, &st, 1.0);
         let left = img.get_pixel(32 - 10, 32)[0];

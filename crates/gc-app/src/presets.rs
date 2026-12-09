@@ -1,5 +1,5 @@
-//! Вбудовані пресети: готові стеки шарів. Назви й описи — у перекладах (`preset-<key>`,
-//! `pdesc-<key>`). Усі палітри — власні з gc-palette.
+//! Built-in presets: ready-made layer stacks. Names and descriptions are in the translations (`preset-<key>`,
+//! `pdesc-<key>`). All palettes are our own from gc-palette.
 use crate::state::default_params;
 use crate::ui::falloff::LensTool;
 use gc_core::{
@@ -8,7 +8,7 @@ use gc_core::{
 };
 use gc_palette::Rgb;
 
-/// Категорія галереї пресетів.
+/// A preset gallery category.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PresetCat {
     Photo,
@@ -27,7 +27,7 @@ impl PresetCat {
         PresetCat::Ascii,
     ];
 
-    /// Ключ перекладу назви.
+    /// The name translation key.
     pub fn key(self) -> &'static str {
         match self {
             PresetCat::Photo => "pcat-photo",
@@ -66,14 +66,14 @@ fn blended(mut l: Layer, blend: BlendMode, opacity: f32) -> Layer {
     l
 }
 
-/// Шар корекції.
+/// An adjustment layer.
 fn adj(name: &str, f: impl FnOnce(&mut Adjustments)) -> Layer {
     let mut a = Adjustments::default();
     f(&mut a);
     Layer::new(0, name, LayerKind::Adjustment(a))
 }
 
-/// Шар-лінза (корекція з розподілом); `f` уточнює корекцію й розподіл.
+/// A lens layer (an adjustment with a blend); `f` refines the adjustment and blend.
 fn lens(tool: LensTool, name: &str, f: impl FnOnce(&mut Adjustments, &mut Falloff)) -> Layer {
     let (mut a, mut fo) = tool.layer();
     f(&mut a, &mut fo);
@@ -86,7 +86,7 @@ fn curve(pts: &[[f32; 2]]) -> Curve {
     Curve(pts.to_vec())
 }
 
-/// Теплий (`k > 0`) або холодний (`k < 0`) зсув кривими R і B.
+/// A warm (`k > 0`) or cool (`k < 0`) shift with the R and B curves.
 fn warm_curves(k: f32) -> Curves {
     Curves {
         r: curve(&[[0.0, 0.0], [0.5, 0.5 + k], [1.0, 1.0]]),
@@ -242,7 +242,7 @@ pub const BUILTIN: &[BuiltinPreset] = &[
             })]
         },
     },
-    // ---------- Фото й соцмережі ----------
+    // ---------- Photo and social media ----------
     BuiltinPreset {
         key: "film-fade",
         cat: PresetCat::Photo,
@@ -342,7 +342,7 @@ pub const BUILTIN: &[BuiltinPreset] = &[
             ]
         },
     },
-    // ---------- Відео ----------
+    // ---------- Video ----------
     BuiltinPreset {
         key: "crt-monitor",
         cat: PresetCat::Video,
@@ -450,7 +450,7 @@ pub const BUILTIN: &[BuiltinPreset] = &[
             ]
         },
     },
-    // ---------- Друк ----------
+    // ---------- Print ----------
     BuiltinPreset {
         key: "zine-copy",
         cat: PresetCat::Print,
@@ -535,7 +535,7 @@ pub const BUILTIN: &[BuiltinPreset] = &[
             ]
         },
     },
-    // ---------- Шпалери й абстракції ----------
+    // ---------- Wallpapers and abstractions ----------
     BuiltinPreset {
         key: "neon-contours",
         cat: PresetCat::Abstract,

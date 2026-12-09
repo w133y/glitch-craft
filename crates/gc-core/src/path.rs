@@ -1,5 +1,5 @@
-//! Контур пера: вузли Безьє, ламана з заокругленими кутами, покриття багатокутника
-//! й шар-контур (заливка та обведення).
+//! The pen path: Bézier nodes, a polyline with rounded corners, polygon coverage
+//! and the path layer (fill and stroke).
 use gc_palette::Rgb;
 use serde::{Deserialize, Serialize};
 
@@ -7,7 +7,7 @@ pub type Pt = [f32; 2];
 
 const SUB: usize = 4;
 
-/// Вузол пера: точка й дві ручки Безьє (зсуви від точки; нулі — кутовий вузол).
+/// A pen node: a point and two Bézier handles (offsets from the point; zeros — a corner node).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PenNode {
     pub p: Pt,
@@ -24,7 +24,7 @@ impl PenNode {
         }
     }
 
-    /// Гладкий вузол: вихідна ручка `h`, вхідна — дзеркальна.
+    /// A smooth node: the outgoing handle `h`, the incoming one mirrored.
     pub fn smooth(p: Pt, h: Pt) -> Self {
         Self {
             p,
@@ -46,7 +46,7 @@ fn dist(a: Pt, b: Pt) -> f32 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
 }
 
-/// Точка на відрізку `a`→`b` за `d` пікселів від `a`.
+/// A point on segment `a`→`b` at `d` pixels from `a`.
 fn toward(a: Pt, b: Pt, d: f32) -> Pt {
     let l = dist(a, b).max(1e-6);
     [a[0] + (b[0] - a[0]) * d / l, a[1] + (b[1] - a[1]) * d / l]
@@ -65,16 +65,16 @@ fn cubic(out: &mut Vec<Pt>, p0: Pt, c1: Pt, c2: Pt, p3: Pt) {
     }
 }
 
-/// Ламана контуру пера. Кутові вузли з `round` > 0 зрізаються дугою (квадратична
-/// крива через кут) на частку `round` половини коротшого сусіднього відрізка.
-/// Незамкнений контур (чернетка) кінцевих вузлів не заокруглює.
+/// The pen path polyline. Corner nodes with `round` > 0 are cut with an arc (a quadratic
+/// curve through the corner) at a `round` fraction of half the shorter neighbouring segment.
+/// An open path (a draft) does not round its end nodes.
 pub fn pen_polyline(nodes: &[PenNode], round: f32, closed: bool) -> Vec<Pt> {
     let n = nodes.len();
     if n == 0 {
         return Vec::new();
     }
     let round = round.clamp(0.0, 1.0);
-    // Для кожного вузла: точка входу, точка виходу й дуга між ними.
+    // For each node: the entry point, the exit point and the arc between them.
     let ends: Vec<(Pt, Pt, Vec<Pt>)> = (0..n)
         .map(|i| {
             let q = nodes[i];
@@ -124,14 +124,14 @@ pub fn pen_polyline(nodes: &[PenNode], round: f32, closed: bool) -> Vec<Pt> {
             );
         }
     }
-    // У замкненому контурі остання точка збігається з першою.
+    // In a closed path the last point coincides with the first.
     if closed && out.len() > 1 && dist(out[0], out[out.len() - 1]) < 1e-4 {
         out.pop();
     }
     out
 }
 
-/// Покриття багатокутника (even-odd) з антиаліасингом: 4 підрядки, точні горизонтальні відрізки.
+/// Polygon coverage (even-odd) with anti-aliasing: 4 sub-rows, exact horizontal spans.
 pub fn coverage(poly: &[Pt], w: u32, h: u32) -> Vec<f32> {
     let (w_us, h_us) = (w as usize, h as usize);
     let mut cov = vec![0f32; w_us * h_us];
@@ -181,17 +181,17 @@ pub fn coverage(poly: &[Pt], w: u32, h: u32) -> Vec<f32> {
     cov
 }
 
-/// Шар-контур: вузли пера з заливкою та / або обведенням.
+/// A path layer: pen nodes with a fill and / or a stroke.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PathLayer {
     pub nodes: Vec<PenNode>,
     pub closed: bool,
-    /// Заокруглення кутів 0–1.
+    /// Corner rounding 0–1.
     pub round: f32,
     pub fill: Option<Rgb>,
     pub stroke: Option<Rgb>,
-    /// Товщина обведення, пікселі документа.
+    /// Stroke width, document pixels.
     pub width: f32,
 }
 
@@ -213,7 +213,7 @@ impl PathLayer {
         pen_polyline(&self.nodes, self.round, self.closed)
     }
 
-    /// Затиснути значення з файлу: скінченні координати, товщина й заокруглення в межах.
+    /// Clamp values from a file: finite coordinates, width and rounding within bounds.
     pub fn sanitize(&mut self) {
         let fin = |v: [f32; 2]| v.iter().all(|c| c.is_finite() && c.abs() < 1e7);
         self.nodes
@@ -231,14 +231,14 @@ impl PathLayer {
         };
     }
 
-    /// Зсунути весь контур.
+    /// Move the whole path.
     pub fn translate(&mut self, dx: f32, dy: f32) {
         for n in &mut self.nodes {
             n.p = [n.p[0] + dx, n.p[1] + dy];
         }
     }
 
-    /// Масштабувати координати й товщину (зменшене прев'ю).
+    /// Scale the coordinates and width (a reduced preview).
     pub fn scale(&mut self, s: f32) {
         for n in &mut self.nodes {
             n.p = [n.p[0] * s, n.p[1] * s];
@@ -249,7 +249,7 @@ impl PathLayer {
     }
 }
 
-/// Покриття обведення ламаної товщиною `width` у прямокутнику `(x0, y0, w, h)` документа.
+/// The coverage of a polyline stroke of width `width` in the document rectangle `(x0, y0, w, h)`.
 pub fn stroke_coverage(
     line: &[Pt],
     closed: bool,

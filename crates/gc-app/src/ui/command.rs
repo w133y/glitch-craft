@@ -1,6 +1,6 @@
-//! Палітра команд (Ctrl+K): пошук по діях меню, ефектах, пресетах, лінзах, інструментах і
-//! панелях. Нечіткий збіг (підпослідовність, бонус за початок слова й поспіль), ↑ / ↓ —
-//! вибір, Enter — виконати, Esc — закрити. Ефекти й пресети — примірка, як у Бібліотеці.
+//! The command palette (Ctrl+K): search over menu actions, effects, presets, lenses, tools and
+//! panels. Fuzzy matching (a subsequence, a bonus for word starts and runs), ↑ / ↓ —
+//! select, Enter — run, Esc — close. Effects and presets — a try-on, as in the Library.
 use super::falloff::LensTool;
 use super::layers::Act;
 use super::library::{LibTab, fx_key, preset_key};
@@ -10,10 +10,10 @@ use crate::{Shell, Tool, theme};
 use eframe::egui::{self, Key, Modifiers, RichText, vec2};
 use gc_core::transform::Transform;
 
-/// Скільки результатів показувати.
+/// How many results to show.
 const MAX: usize = 12;
 
-/// Стан відкритої палітри.
+/// The open palette state.
 #[derive(Default)]
 pub struct CommandPalette {
     pub query: String,
@@ -51,13 +51,13 @@ enum Cmd {
 
 struct Entry {
     label: String,
-    /// Праворуч: гаряча клавіша або тип (ефект, пресет…).
+    /// On the right: the shortcut or the type (effect, preset…).
     hint: String,
     cmd: Cmd,
 }
 
-/// Нечіткий збіг `query` у `text`: `None` — не всі символи знайдено по порядку; більше —
-/// краще (початок слова, символи поспіль, підрядок цілком).
+/// A fuzzy match of `query` in `text`: `None` — not all characters were found in order; higher is
+/// better (word start, consecutive characters, a whole substring).
 pub fn fuzzy(query: &str, text: &str) -> Option<i32> {
     let q: Vec<char> = query
         .to_lowercase()
@@ -285,7 +285,7 @@ fn run(s: &mut Shell, cmd: Cmd, label: String) {
     }
 }
 
-/// Вікно палітри (якщо відкрита).
+/// The palette window (if open).
 pub fn window(ctx: &egui::Context, s: &mut Shell) {
     let Some(mut st) = s.command.take() else {
         return;
@@ -296,15 +296,15 @@ pub fn window(ctx: &egui::Context, s: &mut Shell) {
         .enumerate()
         .filter_map(|(i, e)| fuzzy(&st.query, &e.label).map(|sc| (sc, i)))
         .collect();
-    // Стабільне сортування: за рівних — порядок списку (дії меню раніше за ефекти).
+    // A stable sort: for equal scores — the list order (menu actions before effects).
     ranked.sort_by_key(|a| std::cmp::Reverse(a.0));
-    // Розкидані збіги, набагато гірші за найкращий, — лише шум.
+    // Scattered matches, much worse than the best one, are just noise.
     if let Some(&(best, _)) = ranked.first() {
         let floor = (best / 3).max(st.query.chars().count() as i32 * 2);
         ranked.retain(|&(sc, _)| sc >= floor);
     }
     ranked.truncate(MAX);
-    // Клавіші — до поля вводу, щоб воно їх не з'їло.
+    // Keys go to the input field before it eats them.
     let (down, up, enter, esc) = ctx.input_mut(|i| {
         (
             i.consume_key(Modifiers::NONE, Key::ArrowDown),

@@ -1,4 +1,4 @@
-//! Розкладка вікна: меню, options bar, тулбар, вкладки документів + полотно, dock-панелі, статус.
+//! The window layout: menu, options bar, toolbar, document tabs + canvas, dock panels, status.
 mod ai;
 mod chrome;
 pub mod command;
@@ -33,25 +33,25 @@ use egui_dock::{DockArea, DockState, NodeIndex, Style, TabViewer};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Panel {
-    /// Вкладки документів і полотно (не закривається).
+    /// Document tabs and the canvas (cannot be closed).
     Canvas,
     Timeline,
-    /// Усе про вибраний шар (колишні «Властивості» й «Постобробка»).
+    /// Everything about the selected layer (formerly "Properties" and "Post-processing").
     Inspector,
     Layers,
     History,
-    /// Закріплена «Бібліотека» (зазвичай — шухляда над полотном).
+    /// The docked "Library" (usually a drawer above the canvas).
     Library,
 }
 
-/// Зробити панель активною вкладкою (якщо вона є в розкладці).
+/// Make a panel the active tab (if it is in the layout).
 pub fn focus_panel(dock: &mut DockState<Panel>, p: Panel) {
     if let Some(path) = dock.find_tab(&p) {
         let _ = dock.set_active_tab(path);
     }
 }
 
-/// Панелі, які можна закрити й знову відкрити з меню «Вікно» (усі, крім полотна).
+/// Panels that can be closed and reopened from the "Window" menu (all except the canvas).
 pub const WINDOW_PANELS: [Panel; 5] = [
     Panel::Inspector,
     Panel::Layers,
@@ -60,7 +60,7 @@ pub const WINDOW_PANELS: [Panel; 5] = [
     Panel::Timeline,
 ];
 
-/// Ключ перекладу назви панелі.
+/// The panel name translation key.
 pub fn panel_key(p: Panel) -> &'static str {
     match p {
         Panel::Canvas => "panel-canvas",
@@ -72,14 +72,14 @@ pub fn panel_key(p: Panel) -> &'static str {
     }
 }
 
-/// Готові розкладки панелей («Вікно ⏵ Робочий простір»).
+/// Ready panel layouts ("Window ⏵ Workspace").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Workspace {
-    /// Полотно ліворуч; праворуч Інспектор, під ним Шари / Історія.
+    /// The canvas on the left; on the right the Inspector, with Layers / History under it.
     Standard,
-    /// Як стандартний, плюс таймлайн на всю ширину внизу.
+    /// Like the standard one, plus a full-width timeline at the bottom.
     Video,
-    /// Полотно й Інспектор.
+    /// The canvas and the Inspector.
     Minimal,
 }
 
@@ -108,7 +108,7 @@ impl Workspace {
         if self != Workspace::Minimal {
             s.split_below(right, 0.6, vec![Panel::Layers, Panel::History]);
         }
-        // Смужка з єдиною вкладкою «Полотно» не потрібна.
+        // A strip with the single "Canvas" tab is not needed.
         s[canvas].set_tab_bar_hidden(true);
         d
     }
@@ -118,10 +118,10 @@ pub fn default_dock() -> DockState<Panel> {
     Workspace::Standard.dock()
 }
 
-/// Розкладка з JSON; `None`, якщо зіпсована або без полотна.
+/// A layout from JSON; `None` if it is corrupt or has no canvas.
 pub fn layout_from_json(json: &str) -> Option<DockState<Panel>> {
-    // Прямокутники ще не показаних вузлів — NaN, у JSON вони стають `null`; egui_dock
-    // однаково перераховує їх у першому кадрі, тож підставляємо 0.
+    // The rectangles of nodes not shown yet are NaN, and in JSON they become `null`; egui_dock
+    // recomputes them in the first frame anyway, so we put 0.
     fn fix(v: &mut serde_json::Value) {
         match v {
             serde_json::Value::Object(m) => {
@@ -148,8 +148,8 @@ pub fn layout_to_json(d: &DockState<Panel>) -> String {
     serde_json::to_string(d).expect("layout serializes")
 }
 
-/// Додати панель, якщо її немає: таймлайн — під полотном, решта — до правих панелей
-/// (або новою колонкою праворуч від полотна).
+/// Add a panel if it is missing: the timeline goes under the canvas, the rest to the right panels
+/// (or as a new column to the right of the canvas).
 pub fn ensure_panel(dock: &mut DockState<Panel>, p: Panel) {
     if dock.find_tab(&p).is_some() {
         return;
@@ -187,7 +187,7 @@ pub fn ensure_panel(dock: &mut DockState<Panel>, p: Panel) {
     focus_panel(dock, p);
 }
 
-/// Прибрати панель (полотно не прибирається).
+/// Remove a panel (the canvas is not removed).
 pub fn close_panel(dock: &mut DockState<Panel>, p: Panel) {
     if p != Panel::Canvas
         && let Some(path) = dock.find_tab(&p)
@@ -229,7 +229,7 @@ impl TabViewer for Viewer<'_> {
         }
     }
 
-    /// Панелі закриваються з меню «Вікно» — хрестики на вкладках лише заважали.
+    /// Panels are closed from the "Window" menu — the crosses on the tabs only got in the way.
     fn is_closeable(&self, _tab: &Panel) -> bool {
         false
     }
@@ -239,7 +239,7 @@ impl TabViewer for Viewer<'_> {
     }
 
     fn scroll_bars(&self, tab: &Panel) -> [bool; 2] {
-        // Шари й Ефекти прокручуються самі (щоб кнопки/пошук лишалися на місці).
+        // Layers and Effects scroll by themselves (so the buttons/search stay in place).
         match tab {
             Panel::Inspector | Panel::History => [false, true],
             Panel::Library | Panel::Layers | Panel::Canvas | Panel::Timeline => [false, false],

@@ -11,21 +11,21 @@ pub enum Category {
     Glitch,
     Special,
     Halftone,
-    /// Символи й свої форми (ASCII, «Своя форма»).
+    /// Symbols and custom shapes (ASCII, Custom Shape).
     Text,
-    /// Анімовані ефекти: змінюються з фазою циклу анімації.
+    /// Animated effects: change with the animation cycle phase.
     Motion,
-    /// «Лабораторія»: фото й плівка.
+    /// Lab: photo and film.
     Film,
-    /// Генератори: малюють власне зображення (гілки, візерунки…).
+    /// Generators: draw their own picture (branches, patterns…).
     Generate,
-    /// «Лабораторія»: друк і графіка.
+    /// Lab: print and graphics.
     Print,
-    /// «Лабораторія»: скло, вода, вогонь.
+    /// Lab: glass, water, fire.
     Glass,
-    /// «Лабораторія»: наука й матеріали.
+    /// Lab: science and materials.
     Matter,
-    /// «Лабораторія»: ріст і реакція-дифузія.
+    /// Lab: growth and reaction-diffusion.
     Growth,
 }
 
@@ -62,7 +62,7 @@ pub struct EffectMeta {
 }
 
 impl Category {
-    /// Категорії «Лабораторії» (власні ефекти поза специфікацією етапу 1).
+    /// Lab categories (own effects outside the stage 1 spec).
     pub fn is_lab(self) -> bool {
         matches!(
             self,
@@ -76,7 +76,7 @@ impl Category {
     }
 }
 
-/// Ефекти поза «Рухом», що теж змінюються з фазою (дощ, вогонь, генератори…).
+/// Effects outside Motion that also change with the phase (rain, fire, generators…).
 const MOVING: &[&str] = &[
     "tree-branches",
     "soap-bubble",
@@ -97,7 +97,7 @@ const MOVING: &[&str] = &[
 ];
 
 impl EffectMeta {
-    /// Чи змінюється ефект із фазою анімації (документ з ним — анімований).
+    /// Whether the effect changes with the animation phase (a document with it is animated).
     pub fn animated(&self) -> bool {
         self.category == Category::Motion || MOVING.contains(&self.id)
     }
@@ -106,14 +106,14 @@ impl EffectMeta {
 pub struct EffectCtx<'a> {
     pub palette: &'a Palette,
     pub seed: u64,
-    /// Фаза циклу анімації 0…1 (0 — статичний кадр).
+    /// Animation cycle phase 0…1 (0 — a still frame).
     pub phase: f32,
-    /// GPU-прискорювач (якщо є); ефекти використовують його через спільні рушії.
+    /// GPU accelerator (if any); effects use it through the shared engines.
     pub accel: Option<&'a dyn crate::Accel>,
 }
 
 pub trait Effect: Send + Sync {
     fn meta(&self) -> &EffectMeta;
-    /// `p` уже пройшов `sanitize`. Вихід — того ж розміру, альфа скопійована з входу.
+    /// `p` has already passed `sanitize`. The output has the same size, alpha copied from the input.
     fn apply(&self, img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image;
 }

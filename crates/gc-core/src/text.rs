@@ -1,9 +1,9 @@
-//! Текстовий шар: що написано, яким шрифтом, як залито, як розкладено й деформовано.
-//! Набір і растр — у `gc_algos::typeset`.
+//! A text layer: what is written, in which font, how it is filled, laid out and warped.
+//! Shaping and raster — in `gc_algos::typeset`.
 use gc_palette::Rgb;
 use serde::{Deserialize, Serialize};
 
-/// Шрифт за назвою родини; порожня назва — вбудований.
+/// The font by family name; an empty name — the built-in one.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FontRef {
@@ -19,7 +19,7 @@ pub enum TextAlign {
     Left,
     Center,
     Right,
-    /// За шириною (останній рядок абзацу — ліворуч).
+    /// Justified (the last line of a paragraph — left).
     Justify,
 }
 
@@ -32,14 +32,14 @@ impl TextAlign {
     ];
 }
 
-/// Заливка літер.
+/// The letter fill.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum Fill {
     Solid {
         color: Rgb,
     },
-    /// Стопи (позиція 0–1, колір); кут у градусах; радіальний — від центру рамки.
+    /// Stops (position 0–1, colour); the angle in degrees; radial — from the box centre.
     Gradient {
         stops: Vec<(f32, Rgb)>,
         angle: f32,
@@ -56,7 +56,7 @@ impl Default for Fill {
 }
 
 impl Fill {
-    /// Типовий градієнт для перемикача «Градієнт».
+    /// The default gradient for the "Gradient" switch.
     pub fn gradient() -> Self {
         Fill::Gradient {
             stops: vec![(0.0, Rgb(255, 64, 160)), (1.0, Rgb(64, 200, 255))],
@@ -66,23 +66,23 @@ impl Fill {
     }
 }
 
-/// Деформація рядків.
+/// Line warp.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum Warp {
     #[default]
     None,
-    /// Дуга: −1…1 (частка пів кола; від'ємне — вниз).
+    /// Arc: −1…1 (a fraction of a half circle; negative — downwards).
     Arc { bend: f32 },
-    /// По колу радіуса `radius` (px документа), початок — кут у градусах.
+    /// Around a circle of radius `radius` (document px), the start is an angle in degrees.
     Circle { radius: f32, start: f32 },
-    /// Хвиля: амплітуда й довжина в px, фаза в градусах.
+    /// Wave: amplitude and length in px, phase in degrees.
     Wave {
         amplitude: f32,
         length: f32,
         phase: f32,
     },
-    /// Перспектива: −1…1 (додатне — верх вужчий).
+    /// Perspective: −1…1 (positive — the top is narrower).
     Perspective { amount: f32 },
 }
 
@@ -99,7 +99,7 @@ impl Warp {
         }
     }
 
-    /// Типові параметри деформації за назвою типу.
+    /// Default warp parameters by type name.
     pub fn of_kind(kind: &str, size: f32) -> Self {
         match kind {
             "arc" => Warp::Arc { bend: 0.4 },
@@ -123,20 +123,20 @@ impl Warp {
 pub struct TextLayer {
     pub text: String,
     pub font: FontRef,
-    /// Кегль у пікселях документа.
+    /// Font size in document pixels.
     pub size: f32,
     pub fill: Fill,
     pub align: TextAlign,
-    /// Додатковий інтервал між літерами, частка кегля.
+    /// Extra spacing between letters, a fraction of the font size.
     pub letter_spacing: f32,
-    /// Міжрядковий інтервал, множник кегля.
+    /// Line spacing, a font size multiplier.
     pub line_height: f32,
-    /// Ширина рамки для переносу слів (px документа); `None` — без переносу.
+    /// The box width for word wrap (document px); `None` — no wrap.
     pub box_width: Option<f32>,
-    /// Центр блоку тексту в px документа (поворот — навколо нього).
+    /// The text block centre in document px (rotation is around it).
     pub x: f32,
     pub y: f32,
-    /// Поворот навколо центру рамки, градуси.
+    /// Rotation around the box centre, degrees.
     pub rotation: f32,
     pub warp: Warp,
 }
@@ -161,7 +161,7 @@ impl Default for TextLayer {
 }
 
 impl TextLayer {
-    /// Обмежити значення допустимими межами (з файлів і MCP).
+    /// Clamp values to the allowed bounds (from files and MCP).
     pub fn sanitize(&mut self) {
         let fin = |v: f32, d: f32| if v.is_finite() { v } else { d };
         self.text.truncate(
@@ -235,7 +235,7 @@ mod tests {
         let json = serde_json::to_string(&t).unwrap();
         let back: TextLayer = serde_json::from_str(&json).unwrap();
         assert_eq!(back, t);
-        // Порожній об'єкт — типові значення.
+        // An empty object — the default values.
         let d: TextLayer = serde_json::from_str("{}").unwrap();
         assert_eq!(d, TextLayer::default());
         t.size = f32::NAN;

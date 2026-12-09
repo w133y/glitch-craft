@@ -1,4 +1,4 @@
-//! Режими накладання за W3C Compositing and Blending Level 1 і змішування шарів.
+//! Blend modes per W3C Compositing and Blending Level 1, and layer mixing.
 use gc_core::{BlendMode, Image, Mask};
 use rayon::prelude::*;
 
@@ -99,7 +99,7 @@ fn separable(mode: BlendMode, cb: f32, cs: f32) -> f32 {
     }
 }
 
-/// `B(Cb, Cs)`: результат режиму накладання для основи `cb` і шару `cs` (канали 0..1).
+/// `B(Cb, Cs)`: the blend mode result for backdrop `cb` and layer `cs` (channels 0..1).
 pub fn blend_px(mode: BlendMode, cb: C3, cs: C3) -> C3 {
     use BlendMode::*;
     match mode {
@@ -128,8 +128,8 @@ fn mask_k(mask: Option<&Mask>, x: u32, y: u32) -> f32 {
     mask.map_or(1.0, |m| m.get(x, y) as f32 / 255.0)
 }
 
-/// Змішування шару «на місці» (Effect / Adjustment / Group):
-/// колір `mix(Cb, B(Cb, Cs), k)`, альфа `mix(αb, αs, k)`, де `k = opacity · mask`.
+/// Mixing a layer "in place" (Effect / Adjustment / Group):
+/// colour `mix(Cb, B(Cb, Cs), k)`, alpha `mix(αb, αs, k)`, where `k = opacity · mask`.
 pub fn mix_layer(
     acc: &Image,
     out: &Image,
@@ -162,8 +162,8 @@ pub fn mix_layer(
     res
 }
 
-/// W3C source-over з режимом накладання для растрового шару `top`, розміщеного в (x0, y0).
-/// `αs = opacity · mask · top.a`; частини поза документом ігноруються.
+/// W3C source-over with a blend mode for the raster layer `top` placed at (x0, y0).
+/// `αs = opacity · mask · top.a`; parts outside the document are ignored.
 pub fn source_over(
     acc: &Image,
     top: &Image,
@@ -258,19 +258,19 @@ mod tests {
     fn non_separable_modes() {
         let red = [1.0, 0.0, 0.0];
         let gray = g(0.5);
-        // Luminosity: яскравість шару, відтінок основи.
+        // Luminosity: the layer's luminance, the backdrop's hue.
         let l = blend_px(Luminosity, red, gray);
         assert!((lum(l) - 0.5).abs() < 1e-4);
         assert!(l[0] > l[1] && (l[1] - l[2]).abs() < 1e-4);
-        // Color: колір шару, яскравість основи.
+        // Color: the layer's colour, the backdrop's luminance.
         let c = blend_px(Color, gray, red);
         assert!((lum(c) - 0.5).abs() < 1e-4 && c[0] > c[1]);
-        // Сірий шар у режимі Saturation знебарвлює основу.
+        // A grey layer in Saturation mode desaturates the backdrop.
         close(
             blend_px(Saturation, [0.8, 0.4, 0.2], gray),
             g(lum([0.8, 0.4, 0.2])),
         );
-        // Hue: сірий шар не має відтінку → основа знебарвлюється.
+        // Hue: a grey layer has no hue → the backdrop is desaturated.
         close(
             blend_px(Hue, [0.8, 0.4, 0.2], gray),
             g(lum([0.8, 0.4, 0.2])),
@@ -312,11 +312,11 @@ mod tests {
         let r = source_over(&acc, &top, 2, 1, Normal, 1.0, None);
         assert_eq!(r.get_pixel(2, 1).0, [255, 0, 0, 255]);
         assert_eq!(r.get_pixel(0, 0).0, [0, 0, 0, 255]);
-        // Прозорий шар нічого не змінює; поза межами — ігнорується.
+        // A transparent layer changes nothing; outside the bounds it is ignored.
         let clear = Image::from_pixel(1, 1, Rgba([255, 0, 0, 0]));
         assert_eq!(source_over(&acc, &clear, 0, 0, Normal, 1.0, None), acc);
         assert_eq!(source_over(&acc, &top, -5, 9, Normal, 1.0, None), acc);
-        // На прозору основу шар лягає як є.
+        // On a transparent backdrop the layer lands as is.
         let r = source_over(&solid([0, 0, 0, 0]), &top, 0, 0, Multiply, 1.0, None);
         assert_eq!(r.get_pixel(0, 0).0, [255, 0, 0, 255]);
     }

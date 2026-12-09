@@ -1,22 +1,22 @@
-//! Бібліотека векторних фігур для клітинкових ефектів: відстань до межі фігури,
-//! вписаної в квадрат [-1, 1]² (y — вгору; від'ємне — всередині).
+//! A library of vector shapes for the cell effects: distance to the border of a shape
+//! inscribed in the [-1, 1]² square (y — up; negative — inside).
 use std::f32::consts::{FRAC_1_SQRT_2, PI, SQRT_2};
 
-/// Усі фігури в порядку показу у виборі (`symbol` — символ шрифту, малюється окремо).
+/// All shapes in the order shown in the picker (`symbol` — a font symbol, drawn separately).
 pub const SHAPES: &[&str] = &[
     "circle", "ring", "square", "rounded", "diamond", "triangle", "hexagon", "star", "sparkle",
     "heart", "plus", "cross", "moon", "drop", "flower", "arrow", "bat", "pumpkin", "ghost",
     "skull", "cat", "smiley", "symbol",
 ];
 
-/// Те саме з варіантом «немає» — для другої й третьої фігури суміші.
+/// The same with a "none" option — for the second and third shapes of a mix.
 pub const SHAPES_OR_NONE: &[&str] = &[
     "none", "circle", "ring", "square", "rounded", "diamond", "triangle", "hexagon", "star",
     "sparkle", "heart", "plus", "cross", "moon", "drop", "flower", "arrow", "bat", "pumpkin",
     "ghost", "skull", "cat", "smiley", "symbol",
 ];
 
-/// Готові набори для суміші фігур.
+/// Ready-made sets for the shape mix.
 pub fn shape_set(set: &str) -> Option<&'static [&'static str]> {
     Some(match set {
         "halloween" => &["pumpkin", "bat", "ghost", "skull"],
@@ -38,7 +38,7 @@ fn bx(x: f32, y: f32, hx: f32, hy: f32) -> f32 {
     len(qx.max(0.0), qy.max(0.0)) + qx.max(qy).min(0.0)
 }
 
-/// Наближена відстань до еліпса (досить для згладжування краю).
+/// An approximate distance to an ellipse (enough for edge smoothing).
 fn ell(x: f32, y: f32, rx: f32, ry: f32) -> f32 {
     (len(x / rx, y / ry) - 1.0) * rx.min(ry)
 }
@@ -48,7 +48,7 @@ fn rot(x: f32, y: f32, a: f32) -> (f32, f32) {
     (c * x - s * y, s * x + c * y)
 }
 
-/// Рівносторонній трикутник вершиною вгору, «радіус» r, центр у (0, 0).
+/// An equilateral triangle pointing up, "radius" r, centred at (0, 0).
 fn tri(x: f32, y: f32, r: f32) -> f32 {
     let k = 3f32.sqrt();
     let (mut px, mut py) = (x.abs() - r, y + r / k);
@@ -100,7 +100,7 @@ fn hexagon(x: f32, y: f32, r: f32) -> f32 {
     len(px, py) * py.signum()
 }
 
-/// Відстань до фігури `name` у точці (x, y).
+/// The distance to shape `name` at point (x, y).
 pub fn shape_sd(name: &str, x: f32, y: f32) -> f32 {
     let (ax, ay) = (x.abs(), y.abs());
     match name {
@@ -182,7 +182,7 @@ pub fn shape_sd(name: &str, x: f32, y: f32) -> f32 {
     }
 }
 
-/// Іконка фігури `px`×`px` (покриття 0…1 по рядках) — для вибору фігури в інтерфейсі.
+/// A `px`×`px` shape icon (coverage 0…1 by rows) — for the shape picker in the UI.
 pub fn shape_icon(name: &str, px: u32) -> Vec<f32> {
     let s = px as f32;
     let aa = 2.4 / s;
@@ -192,7 +192,7 @@ pub fn shape_icon(name: &str, px: u32) -> Vec<f32> {
             let u = ((x + 0.5) / s * 2.0 - 1.0) / 0.86;
             let v = (1.0 - (y + 0.5) / s * 2.0) / 0.86;
             let d = if name == "symbol" {
-                // «A» з двох рисок і перекладини — позначка «символ шрифту».
+                // An "A" of two strokes and a crossbar — the "font symbol" mark.
                 let leg = |sx: f32| {
                     let (a, b) = rot(u - sx * 0.3, v, -sx * 0.33);
                     bx(a, b, 0.11, 0.95)
@@ -220,7 +220,7 @@ mod tests {
             let filled = icon.iter().filter(|&&c| c > 0.5).count();
             assert!(filled > 48 * 48 / 12, "{s}: too small ({filled})");
             assert!(filled < 48 * 48 * 95 / 100, "{s}: fills everything");
-            // Кути клітинки порожні (крім квадрата).
+            // The cell corners are empty (except for the square).
             if s != "square" {
                 assert!(icon[0] < 0.5 && icon[48 * 48 - 1] < 0.5, "{s}: corner");
             }

@@ -1,11 +1,11 @@
-//! Рухомі деформації й світло: камера, дощ на склі, марево, рідке скло, переливи.
+//! Moving warps and light: camera, rain on glass, heat haze, liquid glass, iridescence.
 use super::{Field, Src, TAU, luma, mix3, pfbm, render, rgb, rnd, smoothstep};
 use crate::effect::{Category, Effect, EffectCtx, EffectMeta, Features};
 use crate::util::{fbm, gaussian_rgb};
 use gc_core::params::{dial, dropdown, slider};
 use gc_core::{Image, ParamMap};
 
-// ---------- Рух камери ----------
+// ---------- Camera move ----------
 
 pub struct CameraMove;
 
@@ -41,7 +41,7 @@ impl Effect for CameraMove {
         let k = crate::motion::speed_of(p);
         let th = TAU * ctx.phase * k;
         let wave = 0.5 - 0.5 * th.cos();
-        // (масштаб, поворот, зсув x, зсув y) — зсув у частках кадру.
+        // (scale, rotation, x offset, y offset) — the offset in frame fractions.
         let (s, rot, tx, ty) = match p.text("mode") {
             "drift" => (
                 1.0 + a * 0.14,
@@ -79,7 +79,7 @@ impl Effect for CameraMove {
     }
 }
 
-// ---------- Дощ на склі ----------
+// ---------- Rain on glass ----------
 
 pub struct RainOnGlass;
 
@@ -99,7 +99,7 @@ static GLASS_META: EffectMeta = EffectMeta {
     ],
 };
 
-/// Лінза краплі в точці: (нормаль x, нормаль y, маска 0…1, відстань 0…1).
+/// A drop lens at a point: (normal x, normal y, mask 0…1, distance 0…1).
 fn lens(dx: f32, dy: f32, r: f32) -> Option<(f32, f32, f32, f32)> {
     let (nx, ny) = (dx / r, dy / (r * 1.15));
     let d = (nx * nx + ny * ny).sqrt();
@@ -136,7 +136,7 @@ impl Effect for RainOnGlass {
         };
         let per_col = 1 + (rain * 2.5) as u32;
         let span = hf + 3.0 * g;
-        // Бігучі краплі кожної колонки: (x, y, радіус).
+        // The running drops of each column: (x, y, radius).
         let drops: Vec<Vec<(f32, f32, f32)>> = (0..cols)
             .map(|c| {
                 (0..per_col)
@@ -168,7 +168,7 @@ impl Effect for RainOnGlass {
                 if let Some((nx, ny, m, d)) = lens(px - dx, py - dy, r) {
                     best = Some((nx, ny, m, d, r));
                 }
-                // Слід над краплею: чистіша смуга з дрібними крапельками.
+                // A trail above a drop: a cleaner band with tiny droplets.
                 let above = dy - py;
                 if above > 0.0 && above < g * 4.0 && (px - dx).abs() < r * 0.45 {
                     trail = trail.max(1.0 - above / (g * 4.0));
@@ -201,7 +201,7 @@ impl Effect for RainOnGlass {
             );
             match best {
                 Some((nx, ny, m, d, r)) => {
-                    // Лінза перевертає й збільшує те, що за склом.
+                    // The lens flips and magnifies what is behind the glass.
                     let inside = rgb(src.sample(px - nx * r * k, py - ny * r * k));
                     let spec = smoothstep(0.55, 0.95, -(nx * 0.55 + ny * 0.65)) * 0.45;
                     let rim = smoothstep(0.7, 1.0, d) * 0.3;
@@ -217,7 +217,7 @@ impl Effect for RainOnGlass {
     }
 }
 
-// ---------- Марево ----------
+// ---------- Heat haze ----------
 
 pub struct HeatHaze;
 
@@ -285,7 +285,7 @@ impl Effect for HeatHaze {
     }
 }
 
-// ---------- Рідке скло ----------
+// ---------- Liquid glass ----------
 
 pub struct LiquidGlass;
 
@@ -321,7 +321,7 @@ impl Effect for LiquidGlass {
         let th = TAU * ctx.phase * crate::motion::speed_of(p);
         let (o1, o2) = ((th.cos(), th.sin()), ((th + 2.1).cos(), (th + 2.1).sin()));
         let seed = ctx.seed;
-        // Подвійна деформація простору шуму; рух — по колу в просторі шуму, тож цикл замкнений.
+        // A double warp of noise space; the motion is a circle in noise space, so the cycle closes.
         let field = Field::<3>::new(w, h, (cell / 10.0).max(2.0), |x, y| {
             let (px, py) = (x / cell, y / cell);
             let q = (
@@ -375,7 +375,7 @@ impl Effect for LiquidGlass {
     }
 }
 
-// ---------- Переливи ----------
+// ---------- Iridescence ----------
 
 pub struct IridescentSheen;
 

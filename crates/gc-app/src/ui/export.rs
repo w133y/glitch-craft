@@ -1,4 +1,4 @@
-//! Вікно «Експорт відео».
+//! The "Export video" window.
 use crate::Shell;
 use crate::theme;
 use eframe::egui::{self, RichText};
@@ -140,13 +140,13 @@ pub fn window(ctx: &egui::Context, s: &mut Shell) {
         s.start_export(out);
     }
     if !open {
-        // Закриття вікна під час експорту — скасування.
+        // Closing the window during export cancels it.
         s.export.cancel();
         s.export.open = false;
     }
 }
 
-/// Перемикач «Картинка / Анімація» для анімованого фото.
+/// The "Picture / Animation" switch for an animated photo.
 fn mode_switch(ui: &mut egui::Ui, s: &mut Shell) {
     let video = s.tab().is_some_and(|t| t.video.is_some());
     if !video && !s.tab().is_some_and(|t| t.is_animated()) {
@@ -167,7 +167,7 @@ fn mode_switch(ui: &mut egui::Ui, s: &mut Shell) {
     ui.separator();
 }
 
-/// Вікно «Експорт анімації» (фото з шарами «Руху»).
+/// The "Export animation" window (a photo with "Motion" layers).
 fn anim_window(ctx: &egui::Context, s: &mut Shell) {
     let Some((w, h, a)) = s.tab().map(|t| (t.doc.width, t.doc.height, t.doc.anim)) else {
         return;
@@ -266,7 +266,7 @@ fn anim_window(ctx: &egui::Context, s: &mut Shell) {
     }
 }
 
-/// Вікно «Експорт зображення».
+/// The "Export image" window.
 fn image_window(ctx: &egui::Context, s: &mut Shell) {
     use crate::image_export::{ImageFormat, scaled_size};
     let Some((w, h)) = s.tab().map(|t| (t.doc.width, t.doc.height)) else {
@@ -300,7 +300,7 @@ fn image_window(ctx: &egui::Context, s: &mut Shell) {
                         ui.add(egui::Slider::new(&mut o.quality, 1..=100));
                         ui.end_row();
                     }
-                    // Розмір у пікселях: ширина й висота пов'язані пропорцією документа.
+                    // Size in pixels: width and height are linked by the document's aspect ratio.
                     ui.label(s.i18n.tr("exp-size"));
                     ui.horizontal(|ui| {
                         let (mut sw, mut sh) = scaled_size(w, h, o.scale);

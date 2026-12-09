@@ -1,9 +1,9 @@
-//! Панель «Історія»: кроки, клік — перейти до стану.
+//! The "History" panel: steps, click — go to that state.
 use crate::state::history_key;
 use crate::{Shell, theme};
 use eframe::egui::{self, RichText};
 
-/// Перекладена назва кроку; кроки ШІ — з префіксом «ШІ: ».
+/// The translated step name; AI steps get the "AI: " prefix.
 pub fn label(s: &Shell, l: &str) -> String {
     let (prefix, l) = match l.strip_prefix("AI: ") {
         Some(rest) => (format!("{}: ", s.tr("hist-ai")), rest),

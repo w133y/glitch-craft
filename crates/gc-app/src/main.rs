@@ -1,12 +1,12 @@
 #![windows_subsystem = "windows"]
-//! Glitch Craft — запуск.
+//! Glitch Craft — startup.
 use eframe::egui;
 
-/// Швидший розподільник пам'яті (~12 % на рендері); звільнене повертає системі за ~0,1 с.
+/// A faster memory allocator (~12 % on rendering); freed memory goes back to the system in ~0.1 s.
 #[global_allocator]
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-/// Без консолі паніка тихо закривала б вікно: пишемо журнал і показуємо повідомлення.
+/// Without a console a panic would silently close the window: we write a log and show a message.
 fn install_crash_handler() {
     std::panic::set_hook(Box::new(|info| {
         let bt = std::backtrace::Backtrace::force_capture();
@@ -35,11 +35,11 @@ fn install_crash_handler() {
     }));
 }
 
-/// Збірка під x86-64-v3 (AVX2) на старішому процесорі впала б на першій такій інструкції:
-/// пояснюємо й виходимо.
+/// A build for x86-64-v3 (AVX2) on an older CPU would crash on the first such instruction:
+/// we explain and exit.
 #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
 fn check_cpu() {
-    // Не is_x86_feature_detected!: у такій збірці він стає константою `true`.
+    // Not is_x86_feature_detected!: in such a build it becomes the constant `true`.
     #[allow(unused_unsafe)]
     let (b, c) = unsafe {
         let l7 = std::arch::x86_64::__cpuid_count(7, 0);

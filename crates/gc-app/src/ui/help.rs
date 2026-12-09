@@ -1,8 +1,8 @@
-//! Вікно «Гарячі клавіші» (F1, «Довідка ⏵ Гарячі клавіші»).
+//! The "Keyboard shortcuts" window (F1, "Help ⏵ Keyboard shortcuts").
 use crate::{Shell, theme};
 use eframe::egui::{self, RichText};
 
-/// Клавіші: буквально (Ctrl+S) чи ключ перекладу (слова: «Пробіл», «Стрілки»).
+/// Keys: literal (Ctrl+S) or a translation key (words: "Space", "Arrows").
 #[derive(Clone, Copy)]
 enum Keys {
     Lit(&'static str),
@@ -109,7 +109,7 @@ const RIGHT: &[Group] = &[
     ),
 ];
 
-/// Одна сітка на колонку — клавіші й описи всіх груп вирівняні.
+/// One grid per column — the keys and descriptions of all groups are aligned.
 fn column(ui: &mut egui::Ui, s: &Shell, id: &str, groups: &[Group]) {
     egui::Grid::new(("keys", id))
         .num_columns(2)
@@ -117,7 +117,7 @@ fn column(ui: &mut egui::Ui, s: &Shell, id: &str, groups: &[Group]) {
         .show(ui, |ui| {
             for (i, (title, rows)) in groups.iter().enumerate() {
                 if i > 0 {
-                    // Порожній рядок між групами (add_space у сітці не працює).
+                    // An empty row between groups (add_space does not work in a grid).
                     ui.label("");
                     ui.end_row();
                 }
@@ -153,7 +153,7 @@ pub fn window(ctx: &egui::Context, s: &mut Shell) {
     s.show_shortcuts = open;
 }
 
-/// Усі ключі перекладу вікна (для тесту повноти перекладів).
+/// All translation keys of the window (for the translation completeness test).
 #[cfg(test)]
 fn translation_keys() -> Vec<&'static str> {
     let mut v = vec!["help-shortcuts"];

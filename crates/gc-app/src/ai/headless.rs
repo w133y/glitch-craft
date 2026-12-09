@@ -1,4 +1,4 @@
-//! Фоновий режим: документи в пам'яті, рендер на CPU, без вікна.
+//! Headless mode: documents in memory, CPU rendering, no window.
 use super::engine::{Host, VideoJob};
 use crate::i18n::{I18n, Lang};
 use crate::state::DocTab;
@@ -17,7 +17,7 @@ pub struct HeadlessHost {
 }
 
 impl HeadlessHost {
-    /// `palette_dir` — тека власних палітр користувача (`None` — лише вбудовані).
+    /// `palette_dir` — the user's custom palette folder (`None` — built-in only).
     pub fn new(palette_dir: Option<std::path::PathBuf>) -> Self {
         let lib = crate::palettes::Library::load(palette_dir);
         Self {

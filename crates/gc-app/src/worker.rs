@@ -1,6 +1,6 @@
-//! Фоновий рендер: окремий потік з власними `Renderer` для preview і повної роздільності.
-//! Новий запит скасовує попередній (між шарами), черга стискається до останнього запиту.
-//! `PreviewThenFull` спершу швидко показує зменшений результат, потім — повну роздільність.
+//! Background rendering: a separate thread with its own `Renderer`s for preview and full resolution.
+//! A new request cancels the previous one (between layers), the queue collapses to the last request.
+//! `PreviewThenFull` first quickly shows a reduced result, then the full resolution.
 use crate::preview::{preview_scale, scale_document, scale_image};
 use gc_algos::{Accel, Renderer};
 use gc_core::{Document, Image, LayerId};
@@ -11,12 +11,12 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-/// Бюджет пікселів preview.
+/// The preview pixel budget.
 pub const PREVIEW_PX: u64 = 2_000_000;
 
 pub const MIP_MIN_SIDE: u32 = 64;
 
-/// Зменшення вдвічі усередненням 2×2 (непарний край — з повторенням останнього пікселя).
+/// Halving by 2×2 averaging (an odd edge — by repeating the last pixel).
 pub fn half(img: &Image) -> Image {
     let (w, h) = img.dimensions();
     let (nw, nh) = (w.div_ceil(2).max(1), h.div_ceil(2).max(1));
@@ -38,7 +38,7 @@ pub fn half(img: &Image) -> Image {
     Image::from_raw(nw, nh, out).expect("size")
 }
 
-/// Рівні ½, ¼, … поки більша сторона не стане ≤ `min_side`.
+/// Levels ½, ¼, … until the longer side is ≤ `min_side`.
 pub fn mip_chain(img: &Image, min_side: u32) -> Vec<Image> {
     let mut out: Vec<Image> = Vec::new();
     loop {
@@ -51,22 +51,22 @@ pub fn mip_chain(img: &Image, min_side: u32) -> Vec<Image> {
     }
 }
 
-/// Що рахувати.
+/// What to compute.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Preview,
     Full,
-    /// Спершу preview (надсилається одразу), потім повна роздільність.
+    /// A preview first (sent right away), then the full resolution.
     PreviewThenFull,
 }
 
 pub struct RenderResult {
-    /// Квиток запиту.
+    /// The request ticket.
     pub ticket: u64,
-    /// Останній результат запиту (для `PreviewThenFull` — повний).
+    /// The last result of a request (for `PreviewThenFull` — the full one).
     pub last: bool,
     pub image: Arc<Image>,
-    /// Зменшені копії (½, ¼, …) для показу при масштабі < 100 % без муару.
+    /// Reduced copies (½, ¼, …) for display at zoom < 100 % without moiré.
     pub mips: Vec<Image>,
     pub errors: Vec<(LayerId, String)>,
     pub elapsed: Duration,
@@ -77,7 +77,7 @@ struct Job {
     doc: Arc<Document>,
     ticket: u64,
     mode: Mode,
-    /// Кадр відтворення відео: проміжні результати попередніх кадрів забуваються.
+    /// A video playback frame: intermediate results of previous frames are forgotten.
     transient: bool,
     cancel: Arc<AtomicBool>,
 }
@@ -86,7 +86,7 @@ pub struct RenderWorker {
     tx: Option<Sender<Job>>,
     rx: Receiver<RenderResult>,
     cancel: Arc<AtomicBool>,
-    /// Квиток запиту, остаточного результату якого ще чекаємо.
+    /// The ticket of the request whose final result we are still waiting for.
     latest: Option<u64>,
     thread: Option<JoinHandle<()>>,
 }
@@ -94,10 +94,10 @@ pub struct RenderWorker {
 struct Thread {
     full: Renderer,
     preview: Renderer,
-    /// Поточна межа кешу шарів (байти).
+    /// The current layer cache limit (bytes).
     limit: usize,
     accel: Option<Arc<dyn Accel>>,
-    /// Зменшене джерело: (хеш оригіналу, зображення).
+    /// The reduced source: (hash of the original, image).
     scaled_source: Option<(blake3::Hash, Image)>,
 }
 
@@ -149,7 +149,7 @@ impl Thread {
             self.full.forget_before(since.0);
             self.preview.forget_before(since.1);
         }
-        // Межа могла змінитися в налаштуваннях.
+        // The limit may have changed in the settings.
         let limit = crate::memory::layer_cache_bytes();
         if limit != self.limit {
             self.limit = limit;
@@ -160,7 +160,7 @@ impl Thread {
         let rendered = match out {
             Ok(r) => r?,
             Err(p) => {
-                // Стан кешу після паніки ненадійний — починаємо з чистого.
+                // The cache state after a panic is unreliable — start from a clean one.
                 *self = Self::new(self.accel.clone());
                 let msg = p
                     .downcast_ref::<&str>()
@@ -187,7 +187,7 @@ impl Thread {
 }
 
 impl RenderWorker {
-    /// `repaint` — контекст egui, який будити після кожного результату.
+    /// `repaint` — the egui context to wake after each result.
     pub fn new(accel: Option<Arc<dyn Accel>>, repaint: Option<eframe::egui::Context>) -> Self {
         let (tx, jobs) = channel::<Job>();
         let (done, rx) = channel();
@@ -196,7 +196,7 @@ impl RenderWorker {
             .spawn(move || {
                 let mut t = Thread::new(accel);
                 while let Ok(mut job) = jobs.recv() {
-                    // Лише найсвіжіший запит.
+                    // Only the freshest request.
                     while let Ok(next) = jobs.try_recv() {
                         job = next;
                     }
@@ -231,13 +231,13 @@ impl RenderWorker {
         }
     }
 
-    /// Новий запит з квитком `ticket` (квитки зростають); попередній скасовується.
+    /// A new request with ticket `ticket` (tickets increase); the previous one is cancelled.
     pub fn request(&mut self, doc: Arc<Document>, ticket: u64, mode: Mode) {
         self.request_with(doc, ticket, mode, false);
     }
 
-    /// Як [`RenderWorker::request`]; `transient` — кадр відтворення відео (кеш шарів не
-    /// накопичує попередні кадри).
+    /// Like [`RenderWorker::request`]; `transient` — a video playback frame (the layer cache does not
+    /// accumulate previous frames).
     pub fn request_with(&mut self, doc: Arc<Document>, ticket: u64, mode: Mode, transient: bool) {
         self.cancel.store(true, Ordering::Relaxed);
         self.cancel = Arc::new(AtomicBool::new(false));
@@ -253,7 +253,7 @@ impl RenderWorker {
         }
     }
 
-    /// Найсвіжіший готовий результат (старіші в черзі відкидаються).
+    /// The freshest ready result (older ones in the queue are dropped).
     pub fn poll(&mut self) -> Option<RenderResult> {
         let mut last = None;
         while let Ok(r) = self.rx.try_recv() {
@@ -265,7 +265,7 @@ impl RenderWorker {
         last
     }
 
-    /// Чи очікується ще результат останнього запиту.
+    /// Whether a result of the last request is still expected.
     pub fn busy(&self) -> bool {
         self.latest.is_some()
     }
@@ -315,7 +315,7 @@ mod tests {
 
     #[test]
     fn mips_average_and_shrink() {
-        // Шахівниця 1 px → рівень ½ сірий.
+        // A 1 px checkerboard → level ½ is grey.
         let img = Image::from_fn(9, 5, |x, y| {
             let v = if (x + y) % 2 == 0 { 0 } else { 255 };
             image::Rgba([v, v, v, 255])
@@ -373,8 +373,8 @@ mod tests {
         let mut got = Vec::new();
         let t0 = Instant::now();
         while w.busy() || got.is_empty() {
-            // Читати по одному: poll віддає найсвіжіший, тож тут обидва етапи приходять окремо
-            // лише якщо читати часто — перевіряємо порядок і остаточний результат.
+            // Read one at a time: poll returns the freshest, so here both stages come separately
+            // only if read often — we check the order and the final result.
             if let Some(r) = w.poll() {
                 got.push((r.ticket, r.preview, r.last, r.image.width()));
             }

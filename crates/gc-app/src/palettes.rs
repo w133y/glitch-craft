@@ -1,11 +1,11 @@
-//! Бібліотека власних палітр: JSON-файли в `%APPDATA%\GlitchCraft\palettes`.
-//! Вбудовані палітри — лише для читання (`gc_palette::builtin`).
+//! The custom palette library: JSON files in `%APPDATA%\GlitchCraft\palettes`.
+//! Built-in palettes are read-only (`gc_palette::builtin`).
 use gc_palette::{Palette, Rgb};
 use std::path::{Path, PathBuf};
 
 pub const CUSTOM_CATEGORY: &str = "custom";
 
-/// Тека налаштувань програми (`%APPDATA%\GlitchCraft`; `GLITCH_CRAFT_CONFIG` — для тестів).
+/// The app settings folder (`%APPDATA%\GlitchCraft`; `GLITCH_CRAFT_CONFIG` — for tests).
 pub fn config_dir() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("GLITCH_CRAFT_CONFIG") {
         return Some(PathBuf::from(d));
@@ -16,7 +16,7 @@ pub fn config_dir() -> Option<PathBuf> {
 }
 
 pub struct Custom {
-    /// Ім'я файлу в теці бібліотеки (стабільне при перейменуванні палітри).
+    /// The file name in the library folder (stable when the palette is renamed).
     pub file: String,
     pub palette: Palette,
 }
@@ -26,7 +26,7 @@ pub struct Library {
     pub custom: Vec<Custom>,
 }
 
-/// Ім'я файлу з назви: латиниця/цифри, решта — `_`.
+/// A file name from the name: Latin letters/digits, the rest — `_`.
 fn slug(name: &str) -> String {
     let s: String = name
         .chars()
@@ -43,7 +43,7 @@ fn slug(name: &str) -> String {
 }
 
 impl Library {
-    /// Порожня бібліотека без диска (тести, немає теки налаштувань).
+    /// An empty library without a disk (tests, no settings folder).
     pub fn in_memory() -> Self {
         Self {
             dir: None,
@@ -51,7 +51,7 @@ impl Library {
         }
     }
 
-    /// Завантажити `*.json` з теки (зіпсовані файли пропускаються).
+    /// Load `*.json` from the folder (corrupt files are skipped).
     pub fn load(dir: Option<PathBuf>) -> Self {
         let mut custom = Vec::new();
         if let Some(d) = &dir
@@ -80,7 +80,7 @@ impl Library {
         config_dir().map(|d| d.join("palettes"))
     }
 
-    /// Назва, якої ще немає серед власних і вбудованих («Назва 2», «Назва 3», …).
+    /// A name not yet used among custom and built-in ones ("Name 2", "Name 3", …).
     pub fn unique_name(&self, base: &str) -> String {
         let taken = |n: &str| {
             self.custom.iter().any(|c| c.palette.name == n)
@@ -95,7 +95,7 @@ impl Library {
             .expect("infinite")
     }
 
-    /// Додати копію палітри (унікальна назва), зберегти; повертає індекс.
+    /// Add a copy of a palette (a unique name), save; returns the index.
     pub fn add(&mut self, p: &Palette) -> Result<usize, String> {
         let mut palette = p.clone();
         palette.name = self.unique_name(&p.name);
@@ -145,7 +145,7 @@ impl Library {
         }
     }
 
-    /// Імпорт `.gpl`, `.hex` / `.txt` або `.json`.
+    /// Import `.gpl`, `.hex` / `.txt` or `.json`.
     pub fn import(&mut self, path: &Path) -> Result<usize, String> {
         let txt = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
         let stem = path
@@ -165,7 +165,7 @@ impl Library {
     }
 }
 
-/// Експорт у формат за розширенням (`.gpl`, `.json`, інакше — hex-текст).
+/// Export to the format by extension (`.gpl`, `.json`, otherwise hex text).
 pub fn export(p: &Palette, path: &Path) -> Result<(), String> {
     let ext = path
         .extension()
@@ -179,7 +179,7 @@ pub fn export(p: &Palette, path: &Path) -> Result<(), String> {
     std::fs::write(path, txt).map_err(|e| e.to_string())
 }
 
-/// До `n` головних кольорів зображення.
+/// Up to `n` dominant colours of an image.
 pub fn from_image(img: &gc_core::Image, n: usize) -> Vec<Rgb> {
     let px: Vec<Rgb> = img
         .pixels()
@@ -210,7 +210,7 @@ mod tests {
         assert_eq!(lib.custom[a].palette.name, "Моя тепла");
         assert_eq!(lib.custom[b].palette.name, "Моя тепла 2");
         assert_ne!(lib.custom[a].file, lib.custom[b].file);
-        // Назва вбудованої палітри теж зайнята.
+        // A built-in palette's name is taken too.
         let c = lib
             .add(&Palette::new("1-Bit", "", vec![Rgb(0, 0, 0)]))
             .unwrap();
@@ -228,7 +228,7 @@ mod tests {
         assert_eq!(r.palette.category, CUSTOM_CATEGORY);
         lib.delete(b).unwrap();
         assert_eq!(Library::load(Some(dir.clone())).custom.len(), 2);
-        // Зіпсований файл не ламає завантаження.
+        // A corrupt file does not break loading.
         std::fs::write(dir.join("broken.json"), "{oops").unwrap();
         assert_eq!(Library::load(Some(dir.clone())).custom.len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
@@ -262,22 +262,22 @@ mod tests {
     }
 }
 
-/// Яка палітра відкрита в редакторі.
+/// Which palette is open in the editor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sel {
     Builtin(usize),
     Custom(usize),
 }
 
-/// Стан вікна «Палітри».
+/// The "Palettes" window state.
 pub struct Editor {
     pub open: bool,
     pub sel: Sel,
-    /// Скільки кольорів брати з зображення.
+    /// How many colours to take from an image.
     pub extract_n: usize,
-    /// Наступний клік по полотну бере колір.
+    /// The next click on the canvas picks a colour.
     pub eyedropper: bool,
-    /// Власну палітру змінено, але ще не записано (запис — коли кнопку миші відпущено).
+    /// A custom palette was changed but not written yet (written when the mouse button is released).
     pub unsaved: bool,
 }
 
@@ -294,7 +294,7 @@ impl Default for Editor {
 }
 
 impl Editor {
-    /// Відкрити з палітрою `name` (власна має перевагу над вбудованою з тією ж назвою).
+    /// Open with palette `name` (a custom one takes precedence over a built-in one with the same name).
     pub fn open_with(&mut self, lib: &Library, name: &str) {
         self.open = true;
         if let Some(i) = lib.custom.iter().position(|c| c.palette.name == name) {

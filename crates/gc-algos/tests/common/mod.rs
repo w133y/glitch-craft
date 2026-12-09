@@ -4,13 +4,13 @@ use gc_core::Image;
 use gc_palette::find_builtin;
 use image::Rgba;
 
-/// Детермінована фікстура: горизонтальний градієнт яскравості × вертикальний відтінок,
-/// коло, змінна альфа в кутку.
+/// A deterministic fixture: a horizontal brightness gradient × a vertical hue,
+/// a circle, varying alpha in a corner.
 pub fn fixture(w: u32, h: u32) -> Image {
     Image::from_fn(w, h, |x, y| {
         let t = x as f32 / (w - 1) as f32;
         let u = y as f32 / (h - 1) as f32;
-        // HSV: відтінок по вертикалі, яскравість по горизонталі, насиченість 0.75.
+        // HSV: hue vertically, value horizontally, saturation 0.75.
         let ch = |n: f32| {
             let k = (n + u * 6.0) % 6.0;
             t - t * 0.75 * k.min(4.0 - k).clamp(0.0, 1.0)

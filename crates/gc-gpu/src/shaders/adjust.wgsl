@@ -1,6 +1,6 @@
-// Корекції (паритет з gc_algos::adjust). Один модуль — кілька ядер, вибір через p.op:
-// 0 unpack (src → a), 1 denoise (a → b), 2 box по рядках, 3 box по стовпцях (a → b),
-// 4 sharpen (a, b → a), 5 point + pack (a, src.alpha → out), 6 point прямо з src → out.
+// Adjustments (parity with gc_algos::adjust). One module — several kernels, chosen via p.op:
+// 0 unpack (src → a), 1 denoise (a → b), 2 box over rows, 3 box over columns (a → b),
+// 4 sharpen (a, b → a), 5 point + pack (a, src.alpha → out), 6 point straight from src → out.
 struct P {
     w: u32, h: u32, op: u32, r: u32,
     amount: f32, bright: f32, contrast: f32, gamma: f32,
@@ -16,7 +16,7 @@ struct P {
 @group(0) @binding(2) var<storage, read_write> a: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read_write> b: array<vec4<f32>>;
 @group(0) @binding(4) var<storage, read_write> out: array<u32>;
-// Криві: три таблиці по 256 (R, G, B), між елементами — лінійно (як gc_core::curves::lut).
+// Curves: three tables of 256 (R, G, B), linear between entries (like gc_core::curves::lut).
 @group(0) @binding(5) var<storage, read> curves: array<f32>;
 
 fn curve(ch: u32, v: f32) -> f32 {

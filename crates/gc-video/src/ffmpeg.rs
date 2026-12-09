@@ -1,4 +1,4 @@
-//! Пошук `ffmpeg` / `ffprobe` і опис відеофайлу.
+//! Finding `ffmpeg` / `ffprobe` and describing a video file.
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -19,7 +19,7 @@ fn exe_name(base: &str) -> String {
     }
 }
 
-/// Команда без вікна консолі (GUI-застосунок інакше блимав би чорними вікнами).
+/// A command without a console window (a GUI app would otherwise flash black windows).
 pub fn quiet(program: &Path) -> Command {
     #[allow(unused_mut)]
     let mut c = Command::new(program);
@@ -44,7 +44,7 @@ impl Tools {
         })
     }
 
-    /// Порядок: `GC_FFMPEG` (тека або шлях до ffmpeg), тека програми (і `ffmpeg/bin` у ній), PATH.
+    /// Order: `GC_FFMPEG` (a folder or a path to ffmpeg), the app folder (and `ffmpeg/bin` in it), PATH.
     pub fn locate() -> Option<Self> {
         let mut dirs: Vec<PathBuf> = Vec::new();
         if let Some(v) = std::env::var_os("GC_FFMPEG") {
@@ -69,7 +69,7 @@ impl Tools {
         dirs.iter().find_map(|d| Self::in_dir(d))
     }
 
-    /// Назви доступних кодерів (`ffmpeg -encoders`), кешуються.
+    /// The names of available encoders (`ffmpeg -encoders`), cached.
     pub fn encoders(&self) -> &HashSet<String> {
         self.encoders.get_or_init(|| {
             let out = quiet(&self.ffmpeg)
@@ -97,12 +97,12 @@ impl Tools {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct VideoInfo {
-    /// Розмір кадру після автоповороту.
+    /// The frame size after auto-rotation.
     pub width: u32,
     pub height: u32,
     pub fps_num: u32,
     pub fps_den: u32,
-    /// Кількість кадрів (з контейнера або тривалість × fps).
+    /// The frame count (from the container or duration × fps).
     pub frames: u64,
     pub duration: f64,
     pub has_audio: bool,
@@ -158,7 +158,7 @@ pub fn probe(tools: &Tools, path: &Path) -> Result<VideoInfo, String> {
         v["width"].as_u64().ok_or("no width")? as u32,
         v["height"].as_u64().ok_or("no height")? as u32,
     );
-    // FFmpeg автоматично повертає кадри — розмір теж.
+    // FFmpeg rotates frames automatically — the size too.
     let rotation = v["side_data_list"]
         .as_array()
         .and_then(|l| l.iter().find_map(|d| num(&d["rotation"])))

@@ -1,4 +1,4 @@
-//! Special: м'які світлі «орби» поверх зображення + один із чотирьох способів дизерингу.
+//! Special: soft light "orbs" over the image + one of four dithering methods.
 use crate::diffusion::{FS_TAPS, Fixed, diffuse};
 use crate::line::{LineOpts, contrast_k, line_diffuse};
 use crate::ordered::{bayer, threshold};
@@ -13,9 +13,9 @@ pub struct Orb {
     pub r: f32,
 }
 
-/// Розміщення орбів: рівномірно по осі X з «хвилею» по Y; `random` (0..1) змішує з
-/// хеш-позиціями; `offset` (−1..1) зсуває всі орби вздовж осі (з загортанням).
-/// Параметри розкладки орбів (значення вже нормалізовані).
+/// Orb placement: evenly along X with a "wave" in Y; `random` (0..1) mixes with
+/// hashed positions; `offset` (−1..1) shifts all orbs along the axis (with wrapping).
+/// Orb layout parameters (values already normalised).
 #[derive(Clone, Copy, Debug)]
 pub struct OrbLayout {
     pub count: u32,
@@ -57,7 +57,7 @@ pub fn place_orbs(w: u32, h: u32, l: OrbLayout, seed: u64) -> Vec<Orb> {
         .collect()
 }
 
-/// Освітлює зображення до білого: `c + (1 − c)·intensity·Σ exp(−d²/r²)` (сума обмежена 1).
+/// Lightens the image towards white: `c + (1 − c)·intensity·Σ exp(−d²/r²)` (the sum is capped at 1).
 pub fn apply_orbs(img: &Image, orbs: &[Orb], intensity: f32) -> Image {
     let mut out = img.clone();
     for (x, y, p) in out.enumerate_pixels_mut() {

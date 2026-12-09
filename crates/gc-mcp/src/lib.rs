@@ -1,5 +1,5 @@
-//! MCP-сервер Glitch Craft (stdio). Інструменти виконуються в запущеній програмі (живий
-//! режим, через місток) або, якщо її немає, на документах у пам'яті (фоновий режим).
+//! The Glitch Craft MCP server (stdio). Tools run in the running app (live
+//! mode, through the bridge) or, if there is none, on in-memory documents (headless mode).
 use base64::Engine as _;
 use gc_app::ai::bridge::Client;
 use gc_app::ai::{HeadlessHost, Reply};
@@ -19,7 +19,7 @@ Workflow: open_image (absolute path) -> list_presets / list_effects -> add_prese
 get_document shows the layer tree with ids. Every change is one undoable step (undo). \
 If the Glitch Craft app is running with AI control allowed, tools act on its open documents live (\"mode\": \"live\"); otherwise on documents kept in this server's memory (\"mode\": \"headless\").";
 
-/// Де виконуються виклики: спершу запущена програма, інакше пам'ять сервера.
+/// Where calls run: the running app first, otherwise the server's memory.
 pub struct Backend {
     dir: Option<PathBuf>,
     live: Option<Client>,
@@ -27,7 +27,7 @@ pub struct Backend {
 }
 
 impl Backend {
-    /// `dir` — тека налаштувань програми (файл моста, власні палітри).
+    /// `dir` — the app settings folder (the bridge file, custom palettes).
     pub fn new(dir: Option<PathBuf>) -> Self {
         Self {
             dir,
@@ -48,7 +48,7 @@ impl Backend {
             let Some(c) = &mut self.live else { break };
             match c.call(tool, args) {
                 Ok(r) => return r,
-                // Програму закрили / перезапустили — спробувати ще раз, потім фоновий режим.
+                // The app was closed / restarted — try again, then headless mode.
                 Err(_) => self.live = None,
             }
         }
@@ -71,7 +71,7 @@ pub struct GlitchServer {
 }
 
 impl GlitchServer {
-    /// Окремий потік тримає документи й з'єднання; асинхронна частина лише пересилає запити.
+    /// A separate thread holds the documents and the connection; the async part only forwards requests.
     pub fn new(dir: Option<PathBuf>) -> Self {
         let (jobs, rx) = mpsc::channel::<Job>();
         std::thread::Builder::new()

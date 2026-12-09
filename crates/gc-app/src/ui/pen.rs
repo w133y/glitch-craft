@@ -1,42 +1,42 @@
-//! Інструмент «Перо»: контур із кутових і гладких вузлів (Безьє) → виділення.
-//! Клік — кутовий вузол, перетягування — гладкий (тягнемо ручку).
-//! Замкнення — клік у перший вузол або Enter; Backspace прибирає останній вузол, Esc скасовує.
-//! Без чернетки готовий контур (виділення або вибраний шар-контур) редагується: вузли й ручки
-//! тягнуться (Alt — ручки незалежно), з Ctrl тягнеться весь контур.
+//! The "Pen" tool: a path of corner and smooth nodes (Bézier) → a selection.
+//! Click — a corner node, drag — a smooth one (we drag the handle).
+//! Closing — a click on the first node or Enter; Backspace removes the last node, Esc cancels.
+//! Without a draft a finished path (the selection or the selected path layer) is edited: nodes and handles
+//! are dragged (Alt — handles independently), with Ctrl the whole path is dragged.
 use crate::selection::{PenNode, Selection, Shape, pen_polyline};
 use crate::{Shell, theme};
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, pos2, vec2};
 use gc_core::{LayerId, LayerKind};
 
-/// Контур, який зараз малюють (координати документа).
+/// The path being drawn now (document coordinates).
 #[derive(Clone, Debug, Default)]
 pub struct PenDraft {
     pub nodes: Vec<PenNode>,
 }
 
-/// Готовий контур, який редагує перо.
+/// The finished path the pen is editing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PenTarget {
-    /// Контур-виділення.
+    /// The selection path.
     Selection,
-    /// Шар-контур.
+    /// A path layer.
     Layer(LayerId),
 }
 
-/// Що тягнуть пером.
+/// What is being dragged with the pen.
 #[derive(Clone, Copy, Debug)]
 pub enum PenDrag {
-    /// Ручку щойно поставленого вузла чернетки.
+    /// The handle of the draft node just placed.
     Handle(usize),
-    /// Вузол готового контуру.
+    /// A node of the finished path.
     Node(PenTarget, usize),
-    /// Ручку вузла готового контуру (`true` — вихідну).
+    /// A node handle of the finished path (`true` — the outgoing one).
     NodeHandle(PenTarget, usize, bool),
-    /// Увесь контур (з Ctrl); остання точка курсора.
+    /// The whole path (with Ctrl); the last cursor point.
     Whole(PenTarget, [f32; 2]),
 }
 
-/// Радіус захоплення вузла, пікселі екрана.
+/// The node grab radius, screen pixels.
 const GRAB: f32 = 8.0;
 
 fn to_doc(p: Pos2, r: Rect, zoom: f32) -> [f32; 2] {
@@ -51,7 +51,7 @@ fn near(a: [f32; 2], b: [f32; 2], zoom: f32) -> bool {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt() * zoom <= GRAB
 }
 
-/// Готовий контур для редагування: вибраний шар-контур, інакше контур-виділення.
+/// The finished path to edit: the selected path layer, otherwise the selection path.
 pub fn target(s: &Shell) -> Option<(PenTarget, Vec<PenNode>)> {
     let t = s.tab()?;
     if let Some(id) = t.selected
@@ -65,7 +65,7 @@ pub fn target(s: &Shell) -> Option<(PenTarget, Vec<PenNode>)> {
     }
 }
 
-/// Змінити вузли цілі (шар — через крок історії «Edit path»).
+/// Change the target's nodes (a layer — through an "Edit path" history step).
 fn modify(s: &mut Shell, tg: PenTarget, f: impl FnOnce(&mut Vec<PenNode>)) {
     s.with_tab(|t| match tg {
         PenTarget::Selection => {
@@ -83,13 +83,13 @@ fn modify(s: &mut Shell, tg: PenTarget, f: impl FnOnce(&mut Vec<PenNode>)) {
     });
 }
 
-/// Кінець ручки вузла в документі.
+/// The end of a node's handle in the document.
 fn handle_end(n: &PenNode, out: bool) -> [f32; 2] {
     let h = if out { n.h_out } else { n.h_in };
     [n.p[0] + h[0], n.p[1] + h[1]]
 }
 
-/// Шар-контур із чернетки (незамкнений) або з контуру-виділення (замкнений).
+/// A path layer from the draft (open) or from the selection path (closed).
 pub fn to_layer(s: &mut Shell) -> bool {
     let round = s.pen_round / 100.0;
     let path = if let Some(d) = s.pen.take().filter(|d| d.nodes.len() >= 2) {
@@ -128,7 +128,7 @@ pub fn to_layer(s: &mut Shell) -> bool {
     true
 }
 
-/// Ламана контуру для напрямної орнаменту (чернетка, шар-контур або виділення) і чи замкнена.
+/// The path polyline for the ornament guide (a draft, a path layer or a selection) and whether it is closed.
 pub fn guide_line(s: &Shell) -> Option<(Vec<[f32; 2]>, bool)> {
     let round = s.pen_round / 100.0;
     if let Some(d) = s.pen.as_ref().filter(|d| d.nodes.len() >= 2) {
@@ -146,8 +146,8 @@ pub fn guide_line(s: &Shell) -> Option<(Vec<[f32; 2]>, bool)> {
     }
 }
 
-/// Орнамент уздовж контуру: вибраний шар орнаменту отримує напрямну «Контур», інакше —
-/// новий шар орнаменту.
+/// An ornament along a path: the selected ornament layer gets the "Path" guide, otherwise
+/// a new ornament layer.
 pub fn to_ornament_guide(s: &mut Shell) -> bool {
     let Some((line, closed)) = guide_line(s) else {
         return false;
@@ -173,7 +173,7 @@ pub fn to_ornament_guide(s: &mut Shell) -> bool {
             e.params
                 .0
                 .insert("guidePath".into(), gc_core::ParamValue::Text(path));
-            // Орнамент іде саме вздовж намальованого, без дзеркала.
+            // The ornament goes exactly along what was drawn, without a mirror.
             e.params
                 .0
                 .insert("symmetry".into(), gc_core::ParamValue::Text("none".into()));
@@ -184,12 +184,12 @@ pub fn to_ornament_guide(s: &mut Shell) -> bool {
     true
 }
 
-/// Чи можна замкнути чернетку кліком у перший вузол.
+/// Whether the draft can be closed by clicking the first node.
 fn closable(d: &PenDraft) -> bool {
     d.nodes.len() >= 3 || (d.nodes.len() == 2 && d.nodes.iter().any(|n| !n.is_corner()))
 }
 
-/// Замкнути чернетку у виділення (Enter або клік у перший вузол).
+/// Close the draft into a selection (Enter or a click on the first node).
 pub fn finish(s: &mut Shell) {
     s.pen_drag = None;
     let Some(d) = s.pen.take() else {
@@ -208,7 +208,7 @@ pub fn finish(s: &mut Shell) {
     s.notify(msg, false);
 }
 
-/// Прибрати останній вузол чернетки (Backspace / Delete).
+/// Remove the last draft node (Backspace / Delete).
 pub fn undo_node(s: &mut Shell) {
     s.pen_drag = None;
     if let Some(d) = &mut s.pen {
@@ -219,7 +219,7 @@ pub fn undo_node(s: &mut Shell) {
     }
 }
 
-/// Нове заокруглення (0–100 %) — і для контуру, вже виділеного пером.
+/// A new rounding (0–100 %) — also for a path already selected with the pen.
 pub fn set_round(s: &mut Shell, v: f32) {
     if v == s.pen_round {
         return;
@@ -236,7 +236,7 @@ pub fn set_round(s: &mut Shell, v: f32) {
     });
 }
 
-/// Обробка пера на полотні.
+/// Pen handling on the canvas.
 pub fn tool(ui: &egui::Ui, s: &mut Shell, resp: &egui::Response, r: Rect, zoom: f32) {
     let started = resp.drag_started_by(egui::PointerButton::Primary);
     if (started || resp.clicked())
@@ -254,7 +254,7 @@ pub fn tool(ui: &egui::Ui, s: &mut Shell, resp: &egui::Response, r: Rect, zoom: 
                 if ui.input(|i| i.modifiers.command) {
                     return Some(PenDrag::Whole(tg, q));
                 }
-                // Ручки гладких вузлів мають перевагу (вони поверх вузлів).
+                // Smooth node handles take precedence (they are above the nodes).
                 let handle = n.iter().enumerate().find_map(|(i, v)| {
                     (!v.is_corner())
                         .then(|| {
@@ -295,7 +295,7 @@ pub fn tool(ui: &egui::Ui, s: &mut Shell, resp: &egui::Response, r: Rect, zoom: 
             PenDrag::Handle(i) => {
                 if let Some(n) = s.pen.as_mut().and_then(|d| d.nodes.get_mut(i)) {
                     let h = [q[0] - n.p[0], q[1] - n.p[1]];
-                    // Короткий ривок мишею — усе ще кутовий вузол.
+                    // A short jerk of the mouse is still a corner node.
                     *n = if (h[0] * h[0] + h[1] * h[1]).sqrt() * zoom < 3.0 {
                         PenNode::corner(n.p)
                     } else {
@@ -366,7 +366,7 @@ fn node_box(painter: &egui::Painter, c: Pos2, filled: bool, hot: bool) {
     );
 }
 
-/// Чернетка, ручки й вузли поверх полотна (лише з активним пером).
+/// The draft, handles and nodes over the canvas (only with the pen active).
 pub fn overlay(s: &Shell, painter: &egui::Painter, r: Rect, zoom: f32, pointer: Option<Pos2>) {
     let scr = |p: [f32; 2]| to_screen(p, r, zoom);
     let cur = pointer.map(|p| to_doc(p, r, zoom));
@@ -380,11 +380,11 @@ pub fn overlay(s: &Shell, painter: &egui::Painter, r: Rect, zoom: f32, pointer: 
             Stroke::new(3.0, Color32::BLACK),
         ));
         painter.add(egui::Shape::line(line, Stroke::new(1.5, theme::ACCENT)));
-        // Гумова лінія до курсора.
+        // The rubber line to the cursor.
         if let (Some(last), Some(c), None) = (d.nodes.last(), cur, s.pen_drag) {
             painter.line_segment([scr(last.p), scr(c)], Stroke::new(1.0, theme::TEXT_DIM));
         }
-        // Ручки останнього вузла.
+        // The last node's handles.
         if let Some(n) = d.nodes.last().filter(|n| !n.is_corner()) {
             for h in [n.h_in, n.h_out] {
                 let e = scr([n.p[0] + h[0], n.p[1] + h[1]]);
@@ -398,12 +398,12 @@ pub fn overlay(s: &Shell, painter: &egui::Painter, r: Rect, zoom: f32, pointer: 
             node_box(painter, scr(n.p), i == 0, i == 0 && hot_first);
         }
         if hot_first && let Some(p) = pointer {
-            // Значок замкнення біля курсора.
+            // The close icon next to the cursor.
             painter.circle_stroke(p + vec2(10.0, 10.0), 4.0, Stroke::new(1.5, theme::ACCENT));
         }
     } else if let Some((tg, nodes)) = target(s) {
         if let PenTarget::Layer(_) = tg {
-            // Контур шару тонкою лінією (видно й без обведення).
+            // The layer path as a thin line (visible even without a stroke).
             let p = s
                 .tab()
                 .and_then(|t| match t.doc.find(t.selected?).map(|l| &l.kind) {

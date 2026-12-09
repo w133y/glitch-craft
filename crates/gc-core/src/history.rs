@@ -1,4 +1,4 @@
-//! Undo/redo: команди з `apply`/`revert` та історія з лімітом і переходом на будь-який крок.
+//! Undo/redo: commands with `apply`/`revert` and a history with a limit and a jump to any step.
 use crate::doc::{DocError, Document, Layer, LayerId, Mask};
 
 pub trait Command: Send {
@@ -7,7 +7,7 @@ pub trait Command: Send {
     fn label(&self) -> String;
 }
 
-/// Вставити шар у групу `parent` (`None` — корінь) на позицію `index`.
+/// Insert a layer into group `parent` (`None` — the root) at position `index`.
 pub struct AddLayer {
     parent: Option<LayerId>,
     index: usize,
@@ -65,7 +65,7 @@ impl Command for RemoveLayer {
     }
 }
 
-/// Перемістити шар у `parent` на `index` (індекс — після вилучення шару зі старого місця).
+/// Move a layer into `parent` at `index` (the index is after removing the layer from its old place).
 pub struct MoveLayer {
     id: LayerId,
     parent: Option<LayerId>,
@@ -84,8 +84,8 @@ impl MoveLayer {
     }
 }
 
-/// Вилучити шар і вставити в нове місце; якщо ціль недосяжна (напр. група всередині
-/// самої себе) — шар повертається на старе місце, а виклик повертає помилку.
+/// Remove a layer and insert it at the new place; if the target is unreachable (e.g. a group inside
+/// itself) — the layer goes back to its old place, and the call returns an error.
 fn relocate(
     doc: &mut Document,
     id: LayerId,
@@ -119,7 +119,7 @@ impl Command for MoveLayer {
     }
 }
 
-/// Змінити тривалість / частоту кадрів анімації. Обмін — симетричний.
+/// Change the animation duration / frame rate. The swap is symmetric.
 pub struct SetAnimation(pub crate::Animation);
 
 impl Command for SetAnimation {
@@ -135,7 +135,7 @@ impl Command for SetAnimation {
     }
 }
 
-/// Замінити шар тим, що має той самий id (властивості, параметри, маска, назва). Обмін — симетричний.
+/// Replace a layer with one that has the same id (properties, parameters, mask, name). The swap is symmetric.
 pub struct ReplaceLayer {
     layer: Layer,
     label: String,
@@ -170,11 +170,11 @@ impl Command for ReplaceLayer {
 pub enum Flag {
     Visible,
     Locked,
-    /// Обтравочна маска (шар обрізається альфою нижчого).
+    /// A clipping mask (the layer is cut by the alpha of the lower one).
     Clip,
 }
 
-/// Встановити прапорець кільком шарам (без зачіпання вкладених). Обмін — симетричний.
+/// Set a flag on several layers (without touching nested ones). The swap is symmetric.
 pub struct SetFlag {
     pub flag: Flag,
     pub items: Vec<(LayerId, bool)>,
@@ -214,7 +214,7 @@ pub struct Tile {
     pub data: Vec<u8>,
 }
 
-/// Зміна маски тайлами 64×64. Тайли зберігають «інший» стан; apply і revert — обмін.
+/// A mask change in 64×64 tiles. The tiles hold the "other" state; apply and revert swap.
 pub struct MaskPatch {
     pub id: LayerId,
     pub tiles: Vec<Tile>,
@@ -226,8 +226,8 @@ fn tile_rect(m: &Mask, tx: u32, ty: u32) -> (u32, u32, u32, u32) {
 }
 
 impl MaskPatch {
-    /// Для мазка, уже нанесеного на документ: тайли, що відрізняються, з вмістом `before`.
-    /// Записується через `History::record`; undo поверне `before`.
+    /// For a stroke already applied to the document: the tiles that differ, with the `before` content.
+    /// Recorded through `History::record`; undo restores `before`.
     pub fn diff(id: LayerId, before: &Mask, after: &Mask) -> Self {
         assert_eq!((before.width, before.height), (after.width, after.height));
         let mut tiles = Vec::new();
@@ -272,7 +272,7 @@ impl Command for MaskPatch {
     }
 }
 
-/// Кілька команд як один крок історії.
+/// Several commands as one history step.
 pub struct Batch {
     pub label: String,
     pub cmds: Vec<Box<dyn Command>>,
@@ -320,7 +320,7 @@ impl History {
         self.limit
     }
 
-    /// Злити кроки після позиції `n` в один крок з міткою `label` (нічого, якщо нових немає).
+    /// Merge the steps after position `n` into one step labelled `label` (nothing if there are no new ones).
     pub fn squash_since(&mut self, n: usize, label: &str) {
         if self.done.len() <= n {
             return;
@@ -344,14 +344,14 @@ impl History {
         }
     }
 
-    /// Застосувати команду й записати її.
+    /// Apply a command and record it.
     pub fn push(&mut self, mut cmd: Box<dyn Command>, doc: &mut Document) -> Result<(), DocError> {
         cmd.apply(doc)?;
         self.record(cmd);
         Ok(())
     }
 
-    /// Записати вже застосовану команду (напр. мазок маски).
+    /// Record an already applied command (e.g. a mask stroke).
     pub fn record(&mut self, cmd: Box<dyn Command>) {
         self.done.push(cmd);
         self.undone.clear();
@@ -390,12 +390,12 @@ impl History {
         Ok(true)
     }
 
-    /// Кількість застосованих кроків.
+    /// The number of applied steps.
     pub fn position(&self) -> usize {
         self.done.len()
     }
 
-    /// Назви всіх кроків: застосовані, потім скасовані (для панелі History).
+    /// The names of all steps: applied, then undone (for the History panel).
     pub fn labels(&self) -> Vec<String> {
         self.done
             .iter()
@@ -404,7 +404,7 @@ impl History {
             .collect()
     }
 
-    /// Перейти до стану після `n` кроків.
+    /// Go to the state after `n` steps.
     pub fn jump(&mut self, n: usize, doc: &mut Document) -> Result<(), DocError> {
         while self.done.len() > n {
             self.undo(doc)?;
@@ -439,7 +439,7 @@ mod tests {
         d
     }
 
-    /// apply → revert = початковий стан; повторний apply = стан після apply.
+    /// apply → revert = the initial state; apply again = the state after apply.
     fn check(mut cmd: Box<dyn Command>, mut d: Document) {
         let before = d.clone();
         cmd.apply(&mut d).unwrap();

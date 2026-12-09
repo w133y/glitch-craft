@@ -1,4 +1,4 @@
-//! Спільні елементи панелей: ключі перекладів, рядки «назва — контрол».
+//! Shared panel elements: translation keys, "name — control" rows.
 use crate::i18n::I18n;
 use eframe::egui;
 use gc_algos::Category;
@@ -45,7 +45,7 @@ pub fn category_key(c: Category) -> &'static str {
     }
 }
 
-/// Ключ перекладу підпису контролу: "Error Reduction" → "ctl-error-reduction".
+/// The translation key of a control label: "Error Reduction" → "ctl-error-reduction".
 pub fn ctl_key(label: &str) -> String {
     let mut s = String::from("ctl-");
     let mut dash = false;
@@ -63,21 +63,21 @@ pub fn ctl_key(label: &str) -> String {
     s
 }
 
-/// Перекладений підпис контролу (або оригінал, якщо ключа немає).
+/// The translated control label (or the original if there is no key).
 pub fn ctl_label(t: &I18n, label: &str) -> String {
     let k = ctl_key(label);
     let v = t.tr(&k);
     if v == k { label.to_string() } else { v }
 }
 
-/// Перекладена опція списку: "blocks" → `val-blocks` (або сама опція, якщо ключа немає).
+/// A translated list option: "blocks" → `val-blocks` (or the option itself if there is no key).
 pub fn opt_label(t: &I18n, o: &str) -> String {
     let k = format!("val-{o}");
     let v = t.tr(&k);
     if v == k { o.to_string() } else { v }
 }
 
-/// Перекладений опис ефекту.
+/// The translated effect description.
 pub fn fx_description(t: &I18n, m: &gc_algos::EffectMeta) -> String {
     let k = format!("fxd-{}", m.id);
     let v = t.tr(&k);
@@ -107,7 +107,7 @@ pub fn blend_combo(
         .width(ui.available_width())
         .show_ui(ui, |ui| {
             for (i, b) in BlendMode::ALL.into_iter().enumerate() {
-                // Групи: звичайний · змішування · різниця · компонентні.
+                // Groups: normal · blending · difference · component.
                 if matches!(i, 1 | 10 | 12) {
                     ui.separator();
                 }
@@ -116,7 +116,7 @@ pub fn blend_combo(
         });
 }
 
-/// Сітка «назва — контрол» з повзунками на всю ширину.
+/// A "name — control" grid with full-width sliders.
 pub fn grid(
     ui: &mut egui::Ui,
     id: impl std::hash::Hash + std::fmt::Debug,
@@ -133,7 +133,7 @@ fn slider_width(ui: &mut egui::Ui) {
     ui.spacing_mut().slider_width = (ui.available_width() - 64.0).max(60.0);
 }
 
-/// Повзунок без типового значення (скидання недоступне).
+/// A slider without a default value (reset is unavailable).
 pub fn slider(
     ui: &mut egui::Ui,
     label: &str,
@@ -148,8 +148,8 @@ pub fn slider(
     }
 }
 
-/// Повзунок із типовим значенням: подвійний клік по ньому або підпису — скинути,
-/// перетягування підпису — змінити (Shift — точно).
+/// A slider with a default value: double-clicking it or its label resets it,
+/// dragging the label changes it (Shift — fine).
 pub fn slider_d(
     ui: &mut egui::Ui,
     label: &str,
@@ -188,7 +188,7 @@ pub fn slider_f64_d(
     slider_core(ui, label, v, range, step, suffix, Some(default));
 }
 
-/// Рядок сітки «підпис — повзунок». Повертає, чи змінилося значення.
+/// A "label — slider" grid row. Returns whether the value changed.
 fn slider_core(
     ui: &mut egui::Ui,
     label: &str,
@@ -223,7 +223,7 @@ fn slider_core(
         if lab.dragged() {
             let fine = ui.input(|i| i.modifiers.shift);
             let k = (hi - lo) / if fine { 2000.0 } else { 200.0 };
-            // Накопичуємо дробову частину, щоб повільний рух теж змінював значення.
+            // Accumulate the fractional part so slow movement changes the value too.
             let id = lab.id.with("scrub");
             let acc: f64 = ui.data(|m| m.get_temp(id)).unwrap_or(x);
             let next = (acc + lab.drag_delta().x as f64 * k).clamp(lo, hi);
@@ -248,9 +248,9 @@ fn slider_core(
         x = d;
     }
     ui.end_row();
-    // Пишемо назад лише справжню зміну: Slider зі step_by перераховує значення як
-    // min + n·step і без взаємодії (1.7 → 1.7000000000000002) та ще й звітує changed(),
-    // а це зайвий крок історії.
+    // Write back only a real change: a Slider with step_by recomputes the value as
+    // min + n·step even without interaction (1.7 → 1.7000000000000002) and reports changed() too,
+    // which is an extra history step.
     if (x - *v).abs() > 1e-6 * v.abs().max(1.0) {
         *v = x;
         true
@@ -259,11 +259,11 @@ fn slider_core(
     }
 }
 
-/// Ключ тимчасових даних egui з перекладеною підказкою для підписів повзунків
-/// («Перетягніть — змінити, подвійний клік — скинути»); ставить `ui::show` щокадру.
+/// The egui temp data key with the translated tooltip for slider labels
+/// ("Drag to change, double-click to reset"); `ui::show` sets it every frame.
 pub const SLIDER_TIP: &str = "slider-tip";
 
-/// Значок ℹ з поясненням при наведенні (замість дрібного тексту під полем).
+/// An ℹ icon with an explanation on hover (instead of small text under the field).
 pub fn info(ui: &mut egui::Ui, text: &str) -> egui::Response {
     ui.add(
         egui::Label::new(egui::RichText::new("ℹ").color(crate::theme::TEXT_DIM))
@@ -272,8 +272,8 @@ pub fn info(ui: &mut egui::Ui, text: &str) -> egui::Response {
     .on_hover_text(text)
 }
 
-/// Розділ Інспектора: заголовок (з ℹ і «⟲ скинути», якщо задано), стан розгортання
-/// пам'ятається за `id`. Повертає `true`, якщо натиснули «⟲».
+/// An Inspector section: the heading (with ℹ and "⟲ reset" if given), the expanded state
+/// is remembered by `id`. Returns `true` if "⟲" was pressed.
 pub fn section(
     ui: &mut egui::Ui,
     id: impl std::hash::Hash + std::fmt::Debug,
@@ -286,7 +286,7 @@ pub fn section(
     section_with(ui, id, title, default_open, tip, reset_tip, |_| {}, body)
 }
 
-/// Як [`section`], але з додатковими кнопками в заголовку (праворуч, лівіше від «⟲»).
+/// Like [`section`], but with extra buttons in the heading (on the right, left of "⟲").
 #[allow(clippy::too_many_arguments)]
 pub fn section_with(
     ui: &mut egui::Ui,
@@ -307,7 +307,7 @@ pub fn section_with(
         default_open,
     )
     .show_header(ui, |ui| {
-        // Клік по назві теж розгортає / згортає розділ.
+        // A click on the name also expands / collapses the section.
         title_clicked = ui
             .add(egui::Label::new(egui::RichText::new(title).strong()).sense(egui::Sense::click()))
             .clicked();
@@ -346,7 +346,7 @@ pub fn color(ui: &mut egui::Ui, label: &str, c: &mut Rgb) {
     ui.end_row();
 }
 
-/// Контроли корекцій (шар корекції, Pre-adjust, Post-adjust).
+/// Adjustment controls (adjustment layer, Pre-adjust, Post-adjust).
 pub fn adjustments(ui: &mut egui::Ui, id: &str, t: &I18n, a: &mut Adjustments) {
     grid(ui, id, |ui| {
         check(ui, &t.tr("adj-enabled"), &mut a.enabled);
@@ -354,7 +354,7 @@ pub fn adjustments(ui: &mut egui::Ui, id: &str, t: &I18n, a: &mut Adjustments) {
     ui.add_enabled_ui(a.enabled, |ui| adjustment_values(ui, id, t, a));
 }
 
-/// Повзунки корекції без перемикача «Увімкнено».
+/// Adjustment sliders without the "Enabled" switch.
 pub fn adjustment_values(ui: &mut egui::Ui, id: &str, t: &I18n, a: &mut Adjustments) {
     let d = Adjustments::default();
     {
@@ -462,7 +462,7 @@ pub fn adjustment_values(ui: &mut egui::Ui, id: &str, t: &I18n, a: &mut Adjustme
         .show(ui, |ui| super::curves::editor(ui, id, t, &mut a.curves));
 }
 
-/// Смужка кольорів палітри.
+/// The palette colour strip.
 pub fn swatches(ui: &mut egui::Ui, colors: &[Rgb]) {
     let w = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 12.0), egui::Sense::hover());
@@ -508,7 +508,7 @@ mod tests {
             for c in m.controls {
                 let k = ctl_key(c.label);
                 assert_ne!(t.tr(&k), k, "missing {k}");
-                // Опції нових ефектів перекладені (старі показуються як є).
+                // The options of new effects are translated (old ones are shown as is).
                 if let (gc_algos::Category::Text, gc_core::Control::Dropdown { options, .. }) =
                     (m.category, &c.control)
                 {

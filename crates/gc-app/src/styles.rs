@@ -1,10 +1,10 @@
-//! Вбудовані стилі шару (Бібліотека ⏵ Стилі). Відстані — для тексту кеглем ~96 px.
+//! Built-in layer styles (Library ⏵ Styles). Distances — for text at ~96 px size.
 use gc_core::style::{GlowSource, LayerStyle, StrokePosition};
 use gc_core::{BlendMode, Fill};
 use gc_palette::Rgb;
 
 pub struct BuiltinStyle {
-    /// Ключ перекладів `lstyle-<key>` і `lsdesc-<key>`.
+    /// The translation key `lstyle-<key>` and `lsdesc-<key>`.
     pub key: &'static str,
     pub make: fn() -> LayerStyle,
 }

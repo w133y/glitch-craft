@@ -1,5 +1,5 @@
-//! Розділи Інспектора для текстового шару: «Текст» (вміст, шрифт, розмір, інтервали, заливка,
-//! положення) і «Деформація». Редагують копію `TextLayer`; запис — у `inspector::show`.
+//! Inspector sections for a text layer: "Text" (content, font, size, spacing, fill,
+//! position) and "Warp". They edit a copy of `TextLayer`; the write is in `inspector::show`.
 use super::widgets::{self, grid, section};
 use crate::i18n::I18n;
 use crate::theme;
@@ -8,7 +8,7 @@ use gc_core::{Fill, LayerId, TextAlign, TextLayer, Warp};
 use gc_palette::Rgb;
 use std::sync::OnceLock;
 
-/// Системні шрифти (список читається один раз).
+/// System fonts (the list is read once).
 pub fn families() -> &'static [String] {
     static F: OnceLock<Vec<String>> = OnceLock::new();
     F.get_or_init(gc_algos::typeset::families)
@@ -23,7 +23,7 @@ pub fn align_key(a: TextAlign) -> &'static str {
     }
 }
 
-/// Вибір шрифту: кнопка з назвою, спливний список із пошуком. Повертає, чи змінено.
+/// Font choice: a button with the name, a popup list with search. Returns whether it changed.
 pub fn font_picker(
     ui: &mut egui::Ui,
     t: &I18n,
@@ -85,7 +85,7 @@ pub fn font_picker(
     changed
 }
 
-/// Перемикач «Ж» / «К».
+/// The "B" / "I" toggle.
 pub fn style_toggles(ui: &mut egui::Ui, t: &I18n, bold: &mut bool, italic: &mut bool) {
     if ui
         .selectable_label(*bold, RichText::new(t.tr("text-bold")).strong())
@@ -103,7 +103,7 @@ pub fn style_toggles(ui: &mut egui::Ui, t: &I18n, bold: &mut bool, italic: &mut 
     }
 }
 
-/// Кнопки вирівнювання.
+/// Alignment buttons.
 pub fn align_buttons(ui: &mut egui::Ui, t: &I18n, a: &mut TextAlign) {
     for v in TextAlign::ALL {
         if ui.selectable_label(*a == v, t.tr(align_key(v))).clicked() {
@@ -112,7 +112,7 @@ pub fn align_buttons(ui: &mut egui::Ui, t: &I18n, a: &mut TextAlign) {
     }
 }
 
-/// Розділи «Текст» і «Деформація».
+/// The "Text" and "Warp" sections.
 pub fn sections(ui: &mut egui::Ui, t: &I18n, id: LayerId, tx: &mut TextLayer, doc: [u32; 2]) {
     section(
         ui,
@@ -231,8 +231,8 @@ pub fn sections(ui: &mut egui::Ui, t: &I18n, id: LayerId, tx: &mut TextLayer, do
     }
 }
 
-/// Нова деформація; для кола радіус підбирається так, щоб текст ліг приблизно на третину кола
-/// (короткі слова — на пологу дугу).
+/// A new warp; for a circle the radius is picked so the text lies on about a third of the circle
+/// (short words — on a gentle arc).
 pub fn warp_of_kind(tx: &TextLayer, kind: &str) -> Warp {
     match Warp::of_kind(kind, tx.size) {
         Warp::Circle { start, .. } => {
@@ -298,7 +298,7 @@ fn color_button(ui: &mut egui::Ui, c: &mut Rgb) -> bool {
     changed
 }
 
-/// Заливка: колір або градієнт (стопи, кут, радіальний).
+/// Fill: a colour or a gradient (stops, angle, radial).
 pub(super) fn fill_ui(
     ui: &mut egui::Ui,
     t: &I18n,
@@ -338,7 +338,7 @@ pub(super) fn fill_ui(
     else {
         return;
     };
-    // Смужка-прев'ю градієнта.
+    // The gradient preview strip.
     let (r, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 10.0), egui::Sense::hover());
     let mut sorted = stops.clone();
@@ -387,7 +387,7 @@ pub(super) fn fill_ui(
     }
 }
 
-/// Колір градієнта в точці (стопи відсортовані).
+/// The gradient colour at a point (the stops are sorted).
 fn sample(stops: &[(f32, Rgb)], x: f32) -> Rgb {
     let Some(first) = stops.first() else {
         return Rgb(255, 255, 255);

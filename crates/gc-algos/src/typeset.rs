@@ -1,7 +1,7 @@
-//! Набір і растр текстового шару: шрифти (системні через `fontdb`, запасний — вбудований
-//! Ubuntu), розкладка рядків (кернінг, інтервали, перенос слів, вирівнювання), покриття
-//! гліфів у «площині тексту» і вихідні пікселі зворотним відображенням: синтетичний курсив,
-//! деформація (дуга, коло, хвиля, перспектива), поворот; заливка кольором або градієнтом.
+//! Text layer shaping and raster: fonts (system ones via `fontdb`, the fallback is the built-in
+//! Ubuntu), line layout (kerning, spacing, word wrap, alignment), glyph coverage
+//! in the "text plane" and output pixels by inverse mapping: synthetic italic,
+//! warp (arc, circle, wave, perspective), rotation; fill with a colour or a gradient.
 use ab_glyph::{Font, FontArc, GlyphId, PxScale, ScaleFont};
 use gc_core::Image;
 use gc_core::text::{Fill, FontRef, TextAlign, TextLayer, Warp};
@@ -11,12 +11,12 @@ use std::collections::HashMap;
 use std::f32::consts::PI;
 use std::sync::{Mutex, OnceLock};
 
-/// Найбільша площина тексту в пікселях (більші рендеряться з меншою роздільністю).
+/// The largest text plane in pixels (larger ones are rendered at a lower resolution).
 const MAX_PLANE: f32 = 48_000_000.0;
-/// Нахил синтетичного курсиву.
+/// The slant of the synthetic italic.
 const ITALIC: f32 = 0.21;
 
-// ---------- Шрифти ----------
+// ---------- Fonts ----------
 
 fn db() -> &'static fontdb::Database {
     static DB: OnceLock<fontdb::Database> = OnceLock::new();
@@ -27,7 +27,7 @@ fn db() -> &'static fontdb::Database {
     })
 }
 
-/// Родини системних шрифтів, за абеткою.
+/// System font families, alphabetically.
 pub fn families() -> Vec<String> {
     let mut v: Vec<String> = db()
         .faces()
@@ -42,14 +42,14 @@ fn builtin() -> &'static FontArc {
     &crate::text::builtin_extra()[0]
 }
 
-/// Шрифт і що домальовувати синтетично (якщо в родині немає жирного / курсиву).
+/// The font and what to synthesise (if the family has no bold / italic).
 struct Face {
     font: FontArc,
     bold: bool,
     italic: bool,
 }
 
-/// Встановлений у системі шрифт за назвою родини (звичайне накреслення); `None` — немає.
+/// A font installed in the system by family name (regular face); `None` — not found.
 pub fn system_font(family: &str) -> Option<FontArc> {
     if family.is_empty() {
         return None;
@@ -61,7 +61,7 @@ pub fn system_font(family: &str) -> Option<FontArc> {
     load_face(db().query(&q)?)
 }
 
-/// Шрифт системи за id (кеш).
+/// A system font by id (cached).
 fn load_face(id: fontdb::ID) -> Option<FontArc> {
     type Cache = HashMap<fontdb::ID, Option<FontArc>>;
     static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
@@ -121,35 +121,35 @@ fn resolve(f: &FontRef) -> Face {
     }
 }
 
-/// Шрифт для символу: вибраний → Ubuntu → Noto Emoji; `None` — гліфа немає ніде.
+/// The font for a symbol: selected → Ubuntu → Noto Emoji; `None` — the glyph is nowhere.
 fn font_for(main: &FontArc, ch: char) -> Option<&FontArc> {
     [main, builtin(), crate::text::builtin_emoji()]
         .into_iter()
         .find(|f| f.glyph_id(ch).0 != 0)
 }
 
-/// Масштаб, за якого em шрифту = `size` пікселів.
+/// The scale at which the font em = `size` pixels.
 fn em_scale(font: &FontArc, size: f32) -> PxScale {
     let upm = font.units_per_em().unwrap_or(1000.0);
     PxScale::from(size * font.height_unscaled() / upm)
 }
 
-// ---------- Розкладка ----------
+// ---------- Layout ----------
 
 struct Glyph {
     font: FontArc,
     id: GlyphId,
-    /// Перо: x від лівого краю блоку, y — базова лінія.
+    /// The pen: x from the left edge of the block, y — the baseline.
     x: f32,
     y: f32,
 }
 
-/// Розкладений блок тексту.
+/// A laid-out text block.
 struct Block {
     glyphs: Vec<Glyph>,
     w: f32,
     h: f32,
-    /// Скільки пікселів площини на піксель документа (менше 1 — для дуже великих).
+    /// How many plane pixels per document pixel (below 1 — for very large ones).
     scale: f32,
     bold: bool,
     italic: bool,
@@ -168,7 +168,7 @@ fn layout(t: &TextLayer, scale: f32) -> Block {
     let line_h = size * t.line_height;
     let spacing = t.letter_spacing * size;
     let bold_extra = if face.bold { size * 0.04 } else { 0.0 };
-    // Гліф, кернінг після `prev` (лише в межах основного шрифту) і ширина символу.
+    // A glyph, kerning after `prev` (only within the main font) and the character width.
     let advance = |prev: Option<char>, ch: char| -> (FontArc, GlyphId, f32, f32) {
         let f = font_for(&main, ch).unwrap_or(&main);
         let sf = f.as_scaled(em_scale(f, size));
@@ -191,7 +191,7 @@ fn layout(t: &TextLayer, scale: f32) -> Block {
         }
         w
     };
-    // Рядки: (символи, чи останній в абзаці).
+    // Lines: (characters, whether it is the last in the paragraph).
     let mut lines: Vec<(Vec<char>, bool)> = Vec::new();
     let max_w = t.box_width.map(|b| b * scale);
     for para in t.text.split('\n') {
@@ -224,7 +224,7 @@ fn layout(t: &TextLayer, scale: f32) -> Block {
         }
         lines.push((cur, true));
     }
-    // Ширини рядків і блоку.
+    // Line and block widths.
     let widths: Vec<f32> = lines.iter().map(|(l, _)| width_of(l) - spacing).collect();
     let w = max_w.unwrap_or_else(|| widths.iter().copied().fold(0.0, f32::max));
     let n = lines.len().max(1) as f32;
@@ -259,12 +259,12 @@ fn layout(t: &TextLayer, scale: f32) -> Block {
     }
 }
 
-/// Покриття гліфів у площині `pw × ph` (з полем `pad` довкола блоку).
+/// Glyph coverage in the `pw × ph` plane (with a `pad` margin around the block).
 fn coverage(b: &Block, size: f32, pad: f32) -> (Vec<f32>, usize, usize) {
     let pw = (b.w + 2.0 * pad).ceil() as usize;
     let ph = (b.h + 2.0 * pad).ceil() as usize;
     let mut cov = vec![0.0f32; pw * ph];
-    // Синтетичний жирний — кілька проходів зі зсувом.
+    // Synthetic bold — several passes with an offset.
     let offsets: Vec<f32> = if b.bold {
         let r = (size * 0.04).max(0.5);
         (0..=4).map(|i| r * i as f32 / 4.0).collect()
@@ -293,10 +293,10 @@ fn coverage(b: &Block, size: f32, pad: f32) -> (Vec<f32>, usize, usize) {
     (cov, pw, ph)
 }
 
-// ---------- Геометрія ----------
+// ---------- Geometry ----------
 
-/// Відображення між площиною тексту (центр блоку — 0, 0) і локальними координатами шару
-/// (центр — (x, y) документа, до повороту).
+/// The mapping between the text plane (block centre — 0, 0) and the layer's local coordinates
+/// (centre — the document's (x, y), before rotation).
 struct Geo {
     w: f32,
     h: f32,
@@ -305,7 +305,7 @@ struct Geo {
 }
 
 impl Geo {
-    /// Площина → локальні.
+    /// Plane → local.
     fn forward(&self, u: f32, v: f32) -> (f32, f32) {
         let u = if self.italic { u - ITALIC * v } else { u };
         match self.warp {
@@ -334,7 +334,7 @@ impl Geo {
                 }
             }
             Warp::Circle { radius, start } => {
-                // Середина рядка — під кутом `start` (0 — згори), далі за годинниковою.
+                // The middle of the line is at angle `start` (0 — at the top), then clockwise.
                 let th = start.to_radians() + u / radius;
                 let r = radius - v;
                 (r * th.sin(), -r * th.cos())
@@ -342,7 +342,7 @@ impl Geo {
         }
     }
 
-    /// Локальні → площина (`None` — поза текстом).
+    /// Local → plane (`None` — outside the text).
     fn inverse(&self, x: f32, y: f32) -> Option<(f32, f32)> {
         let (u, v) = match self.warp {
             Warp::None => (x, y),
@@ -384,7 +384,7 @@ impl Geo {
         Some((u, v))
     }
 
-    /// Масштаб ширини рядка на висоті `v` для перспективи.
+    /// The line width scale at height `v` for perspective.
     fn persp(&self, v: f32, amount: f32) -> f32 {
         let vn = (v / self.h + 0.5).clamp(0.0, 1.0);
         if amount >= 0.0 {
@@ -401,14 +401,14 @@ fn rotate(x: f32, y: f32, deg: f32) -> (f32, f32) {
     (x * c - y * s, x * s + y * c)
 }
 
-/// Розмір блоку тексту (px документа) без деформації й повороту.
+/// The text block size (document px) without warp and rotation.
 pub fn block_size(t: &TextLayer) -> (f32, f32) {
     let b = layout(t, 1.0);
     (b.w, b.h)
 }
 
-/// Рамка тексту в px документа: межі деформованого блоку до повороту, повернуті навколо
-/// центру (чотири кути за годинниковою стрілкою від лівого верхнього).
+/// The text box in document px: the bounds of the warped block before rotation, rotated around
+/// the centre (four corners clockwise from the top left).
 pub fn corners(t: &TextLayer) -> [[f32; 2]; 4] {
     let b = layout(t, 1.0);
     let geo = Geo {
@@ -436,9 +436,9 @@ pub fn corners(t: &TextLayer) -> [[f32; 2]; 4] {
     })
 }
 
-// ---------- Растр ----------
+// ---------- Raster ----------
 
-/// Растр тексту: RGBA (пряма альфа) і лівий верхній кут у документі.
+/// The text raster: RGBA (straight alpha) and the top left corner in the document.
 pub struct Raster {
     pub image: Image,
     pub x: i32,
@@ -469,20 +469,20 @@ fn gradient(stops: &[(f32, Rgb)], t: f32) -> [f32; 3] {
     lerp(last, last, 0.0)
 }
 
-/// Розтеризувати текст для документа `doc_w × doc_h` (поза кадром не малюється).
-/// `None` — порожній текст або нічого не видно.
+/// Rasterise the text for a `doc_w × doc_h` document (nothing is drawn outside the frame).
+/// `None` — empty text or nothing is visible.
 pub fn rasterize(t: &TextLayer, doc_w: u32, doc_h: u32) -> Option<Raster> {
     if t.text.trim().is_empty() {
         return None;
     }
-    // Дуже великі блоки — з меншою роздільністю площини.
+    // Very large blocks — at a lower plane resolution.
     let b1 = layout(t, 1.0);
     let scale = (MAX_PLANE / (b1.w * b1.h).max(1.0)).sqrt().min(1.0);
     let b = if scale < 1.0 { layout(t, scale) } else { b1 };
     let size = t.size * b.scale;
     let pad = (size * 0.5).ceil();
     let (cov, pw, ph) = coverage(&b, size, pad);
-    // Геометрія — у px документа.
+    // Geometry — in document px.
     let (bw, bh) = (b.w / b.scale, b.h / b.scale);
     let geo = Geo {
         w: bw,
@@ -490,7 +490,7 @@ pub fn rasterize(t: &TextLayer, doc_w: u32, doc_h: u32) -> Option<Raster> {
         italic: b.italic,
         warp: t.warp,
     };
-    // Межі результату: прямий прохід сіткою точок площини.
+    // Result bounds: a forward pass over a grid of plane points.
     let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
     let m = pad / b.scale;
     let (n, k) = (64, 16);
@@ -515,7 +515,7 @@ pub fn rasterize(t: &TextLayer, doc_w: u32, doc_h: u32) -> Option<Raster> {
     }
     let (ow, oh) = ((gx1 - gx0) as u32, (gy1 - gy0) as u32);
     let sample = |u: f32, v: f32| -> f32 {
-        // Площина: (0, 0) — лівий верхній кут поля.
+        // Plane: (0, 0) — the top left corner of the margin.
         let px = (u + bw / 2.0) * b.scale + pad - 0.5;
         let py = (v + bh / 2.0) * b.scale + pad - 0.5;
         if px < -1.0 || py < -1.0 || px > pw as f32 || py > ph as f32 {
@@ -609,11 +609,11 @@ mod tests {
         let b = rasterize(&t, 400, 200).unwrap();
         assert_eq!(a.image, b.image);
         assert!(alpha_sum(&a) > 0);
-        // Прозорі кути, межі — у документі.
+        // Transparent corners, bounds — in the document.
         assert_eq!(a.image.get_pixel(0, 0).0[3], 0);
         assert!(a.x >= 0 && a.y >= 0);
         assert!(a.x as u32 + a.image.width() <= 400);
-        // Більший кегль — більша рамка.
+        // A larger font size — a larger box.
         let mut big = t.clone();
         big.size = 72.0;
         let (w1, h1) = block_size(&t);
@@ -628,7 +628,7 @@ mod tests {
         t.align = TextAlign::Center;
         let (w, h) = block_size(&t);
         let r = rasterize(&t, 400, 200).unwrap();
-        // Центр мас по x — біля центру блоку.
+        // The x centre of mass is near the block centre.
         let (mut sx, mut s) = (0.0, 0.0);
         for (x, _, p) in r.image.enumerate_pixels() {
             let a = p.0[3] as f64;
@@ -679,7 +679,7 @@ mod tests {
                 .iter()
                 .any(|p| (p.0[0] as i32 - first[0] as i32).abs() > 60)
         );
-        // Поворот на 90° міняє ширину й висоту рамки місцями (приблизно).
+        // A 90° rotation swaps the box width and height (approximately).
         let mut rot = t.clone();
         rot.rotation = 90.0;
         let rr = rasterize(&rot, 400, 400).unwrap();

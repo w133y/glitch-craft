@@ -1,4 +1,4 @@
-//! Виконання інструментів ШІ над вкладками: спільне для живого (у програмі) і фонового режимів.
+//! Running AI tools over tabs: shared by the live (in-app) and headless modes.
 use crate::i18n::I18n;
 use crate::state::{DocTab, open_path, save_project};
 use gc_algos::{Accel, Rendered};
@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-/// Відповідь інструмента: текст (часто JSON) і, можливо, картинка PNG.
+/// A tool reply: text (often JSON) and possibly a PNG image.
 #[derive(Debug, Default)]
 pub struct Reply {
     pub text: String,
@@ -26,7 +26,7 @@ impl Reply {
     }
 }
 
-/// Фонове кодування відео, запущене інструментом `export_video`.
+/// Background video encoding started by the `export_video` tool.
 pub struct VideoJob {
     pub id: u64,
     pub out: PathBuf,
@@ -34,19 +34,19 @@ pub struct VideoJob {
     pub result: Arc<std::sync::Mutex<Option<Result<(), String>>>>,
 }
 
-/// Де виконуються інструменти: вкладки, рендер, палітри, переклади.
+/// Where tools run: tabs, rendering, palettes, translations.
 pub trait Host {
     fn tabs(&mut self) -> &mut Vec<DocTab>;
     fn active(&mut self) -> &mut usize;
-    /// `"live"` (у програмі) або `"headless"`.
+    /// `"live"` (in the app) or `"headless"`.
     fn mode(&self) -> &'static str;
     fn render(&mut self, doc: &Document) -> Rendered;
     fn accel(&self) -> Option<Arc<dyn Accel>>;
-    /// Вбудовані й власні палітри.
+    /// Built-in and custom palettes.
     fn palettes(&self) -> Vec<Palette>;
     fn i18n(&self) -> &I18n;
     fn videos(&mut self) -> &mut Vec<VideoJob>;
-    /// Відкрити файл новою вкладкою; повертає попередження.
+    /// Open a file in a new tab; returns warnings.
     fn open(&mut self, path: &Path) -> Result<Vec<String>, String> {
         let (tab, warnings) = open_path(path).map_err(|e| e.0)?;
         self.add_tab(tab);
@@ -61,7 +61,7 @@ pub trait Host {
 
 type R<T> = Result<T, String>;
 
-/// Виконати інструмент `name` з аргументами `args` (JSON-об'єкт).
+/// Run tool `name` with arguments `args` (a JSON object).
 pub fn call(host: &mut dyn Host, name: &str, args: &Value) -> R<Reply> {
     let empty = Map::new();
     let a = Args(args.as_object().unwrap_or(&empty));
@@ -115,7 +115,7 @@ pub fn call(host: &mut dyn Host, name: &str, args: &Value) -> R<Reply> {
     }
 }
 
-// ---------- аргументи ----------
+// ---------- arguments ----------
 
 struct Args<'a>(&'a Map<String, Value>);
 
@@ -176,7 +176,7 @@ fn join<'a>(items: impl IntoIterator<Item = &'a str>) -> String {
     items.into_iter().collect::<Vec<_>>().join(", ")
 }
 
-// ---------- довідники ----------
+// ---------- reference lists ----------
 
 fn category_id(c: gc_algos::Category) -> &'static str {
     use gc_algos::Category::*;
@@ -368,7 +368,7 @@ fn list_fonts(a: &Args) -> Reply {
     }))
 }
 
-// ---------- документи ----------
+// ---------- documents ----------
 
 fn tab(host: &mut dyn Host) -> R<&mut DocTab> {
     let i = *host.active();
@@ -428,7 +428,7 @@ fn kind_name(k: &LayerKind) -> &'static str {
     }
 }
 
-/// Шар у JSON без пікселів і маски (`raw` — те, до чого застосовується `patch`).
+/// A layer as JSON without pixels and mask (`raw` — what `patch` is applied to).
 fn raw_json(l: &Layer) -> Value {
     let mut v = serde_json::to_value(l).unwrap_or_default();
     if let Some(o) = v.as_object_mut() {
@@ -518,9 +518,9 @@ fn document_json(host: &mut dyn Host) -> R<Value> {
     }))
 }
 
-// ---------- зміни ----------
+// ---------- changes ----------
 
-/// Виконати зміни одним кроком історії «AI: <мітка першої команди>».
+/// Run the changes as one history step "AI: <label of the first command>".
 fn step<T>(t: &mut DocTab, f: impl FnOnce(&mut DocTab) -> R<T>) -> R<T> {
     t.commit_edit();
     let limit = t.history.limit();
@@ -559,7 +559,7 @@ fn layer_id(t: &DocTab, a: &Args) -> R<LayerId> {
     Ok(id)
 }
 
-/// Замінити шар зміненою копією (з санітизацією); заблокований — помилка.
+/// Replace a layer with a changed copy (sanitised); a locked one is an error.
 fn modify(t: &mut DocTab, id: LayerId, f: impl FnOnce(&mut Layer) -> R<()>) -> R<()> {
     if t.is_locked(id) {
         return Err(format!("Layer {id} is locked."));
@@ -575,7 +575,7 @@ fn modify(t: &mut DocTab, id: LayerId, f: impl FnOnce(&mut Layer) -> R<()>) -> R
     Ok(())
 }
 
-/// RFC 7386: `null` видаляє ключ, об'єкти зливаються, решта замінюється.
+/// RFC 7386: `null` removes a key, objects are merged, the rest is replaced.
 fn merge(target: &mut Value, patch: &Value) {
     if let Value::Object(p) = patch {
         if !target.is_object() {
@@ -637,7 +637,7 @@ fn palette(host: &dyn Host, v: &Value) -> R<Palette> {
     }
 }
 
-/// Перевірити й злити параметри ефекту.
+/// Validate and merge effect parameters.
 fn merge_params(e: &mut gc_core::EffectInstance, params: &Map<String, Value>) -> R<()> {
     use gc_core::Control;
     let meta = effect(&e.algo_id)?.meta();
@@ -675,7 +675,7 @@ fn merge_params(e: &mut gc_core::EffectInstance, params: &Map<String, Value>) ->
     Ok(())
 }
 
-/// Спільні властивості шару з аргументів (`add_effect`, `update_layer`).
+/// Shared layer properties from the arguments (`add_effect`, `update_layer`).
 fn apply_props(host: &dyn Host, l: &mut Layer, a: &Args) -> R<()> {
     if let Some(p) = a.obj("patch")? {
         let keep_mask = l.mask.take();
@@ -760,7 +760,7 @@ fn add_effect(host: &mut dyn Host, a: &Args) -> R<Reply> {
     let meta = effect(algo)?.meta();
     let mut inst = gc_core::EffectInstance::new(algo);
     inst.params = crate::state::default_params(algo);
-    // Усе перевіряється до змін документа.
+    // Everything is validated before the document changes.
     let mut probe = Layer::new(0, meta.name, LayerKind::Effect(Box::new(inst)));
     apply_props(host, &mut probe, a)?;
     let t = tab(host)?;
@@ -1084,7 +1084,7 @@ fn undo_redo(host: &mut dyn Host, a: &Args, redo: bool) -> R<Reply> {
     Ok(Reply::json(v))
 }
 
-// ---------- рендер і файли ----------
+// ---------- rendering and files ----------
 
 fn png(img: &Image) -> R<Vec<u8>> {
     let mut out = Vec::new();
@@ -1231,7 +1231,7 @@ fn save(host: &mut dyn Host, a: &Args) -> R<Reply> {
     Ok(Reply::json(json!({ "saved": path.display().to_string() })))
 }
 
-/// Шари для пакетної обробки: пресет або стек активного документа, підігнаний під розмір.
+/// Layers for batch processing: a preset or the active document's stack, fitted to the size.
 type LayersFor = Box<dyn Fn(u32, u32) -> Vec<Layer>>;
 
 fn stack_for(host: &mut dyn Host, preset: Option<&str>) -> R<LayersFor> {
@@ -1268,7 +1268,7 @@ fn stack_for(host: &mut dyn Host, preset: Option<&str>) -> R<LayersFor> {
     }))
 }
 
-/// Унікальні id (у пресетах вони нульові) і санітизація.
+/// Unique ids (they are zero in presets) and sanitisation.
 fn fresh_ids(mut layers: Vec<Layer>) -> Vec<Layer> {
     let mut next = 1;
     gc_core::doc::reassign_ids(&mut layers, &mut || {
@@ -1627,7 +1627,7 @@ mod tests {
         assert!(e.contains("No layer 99"), "{e}");
         let e = err(&mut h, "frobnicate", json!({}));
         assert!(e.contains("render_preview"), "{e}");
-        // Нічого не змінилося.
+        // Nothing changed.
         assert!(h.tabs[0].history.labels().is_empty());
     }
 

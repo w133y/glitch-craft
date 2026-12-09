@@ -1,5 +1,5 @@
-//! Розтровий друк: круглі точки на повернутих сітках для кожного каналу.
-//! Режими: CMYK (субтрактивно на білому), Grayscale (лише K), RGB (адитивно на чорному).
+//! Halftone print: round dots on rotated grids for each channel.
+//! Modes: CMYK (subtractive on white), Grayscale (K only), RGB (additive on black).
 use crate::ordered::blue_noise_32;
 use crate::{Category, Effect, EffectCtx, EffectMeta, Features, util};
 use gc_core::params::{dial, dropdown, slider, toggle};
@@ -7,8 +7,8 @@ use gc_core::{Image, ParamMap};
 use gc_palette::Rgb;
 use std::sync::OnceLock;
 
-/// Таблиця: радіус (у частках клітинки) → покриття клітинки колом з центром у центрі клітинки.
-/// Індекс i ↔ r = i/LUT_N · √½. Рахується точною вибіркою 128×128.
+/// Table: radius (in cell fractions) → cell coverage by a circle centred in the cell.
+/// Index i ↔ r = i/LUT_N · √½. Computed by exact 128×128 sampling.
 const LUT_N: usize = 256;
 
 fn coverage_lut() -> &'static [f32] {
@@ -34,7 +34,7 @@ fn coverage_lut() -> &'static [f32] {
     })
 }
 
-/// Радіус точки (частки клітинки), що дає покриття `c` (0..1).
+/// Dot radius (cell fractions) that gives coverage `c` (0..1).
 pub fn radius_for_coverage(c: f32) -> f32 {
     let lut = coverage_lut();
     let i = lut.partition_point(|&v| v < c).min(LUT_N);
@@ -80,7 +80,7 @@ enum Ink {
     B,
 }
 
-/// RGB → CMYK з частковою заміною чорного (`black_mix` 0..1).
+/// RGB → CMYK with partial black replacement (`black_mix` 0..1).
 pub fn to_cmyk(c: [f32; 3], black_mix: f32) -> [f32; 4] {
     let k = (1.0 - c[0].max(c[1]).max(c[2])) * black_mix;
     if k >= 1.0 {

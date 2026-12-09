@@ -25,8 +25,8 @@ impl From<&str> for ParamValue {
     }
 }
 
-/// Значення параметрів ефекту. Після `sanitize` кожен контрол має валідне значення,
-/// тому геттери повертають нейтральне значення лише для відсутніх ключів.
+/// Effect parameter values. After `sanitize` each control has a valid value,
+/// so the getters return a neutral value only for missing keys.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ParamMap(pub BTreeMap<String, ParamValue>);
@@ -75,29 +75,29 @@ pub enum Control {
         options: &'static [&'static str],
         default: &'static str,
     },
-    /// Кут у градусах, 0..360, загортається.
+    /// An angle in degrees, 0..360, wraps around.
     Dial {
         default: f64,
     },
-    /// Довільний текст (набір символів, фраза), не довший за `max_len` символів.
+    /// Arbitrary text (a character set, a phrase), no longer than `max_len` characters.
     Text {
         default: &'static str,
         max_len: usize,
-        /// Багаторядкове поле (вірш, абзац).
+        /// A multi-line field (a verse, a paragraph).
         multiline: bool,
     },
-    /// Шлях до файлу (порожньо — нічого / вбудоване).
+    /// A file path (empty — nothing / built-in).
     File {
         kind: FileKind,
     },
 }
 
-/// Що вибирає контрол `File`.
+/// What a `File` control picks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileKind {
-    /// Шрифт TTF / OTF.
+    /// A TTF / OTF font.
     Font,
-    /// Картинка PNG / JPG / WebP.
+    /// A PNG / JPG / WebP picture.
     Image,
 }
 
@@ -266,7 +266,7 @@ mod tests {
         let p = sanitize(DEFS, &raw);
         assert_eq!(p.text("chars"), "abcd");
         assert_eq!(p.text("font"), "C:/fonts/x.ttf");
-        // Не текст — значення за замовчуванням.
+        // Not text — the default value.
         let p = sanitize(DEFS, &ParamMap::new().with("chars", 3.0));
         assert_eq!(p.text("chars"), " .#");
     }

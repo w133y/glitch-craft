@@ -1,4 +1,4 @@
-//! «Довідка ⏵ Підключити ШІ…»: перемикач доступу, стан моста, готові фрагменти конфігурації.
+//! "Help ⏵ Connect AI…": the access switch, the bridge state, ready config snippets.
 use crate::Shell;
 use crate::ai::live::{code_command, desktop_config, server_path};
 use crate::theme;
@@ -79,7 +79,7 @@ pub fn window(ctx: &egui::Context, s: &mut Shell) {
     s.ai.dialog = open;
 }
 
-/// Індикатор у рядку стану, поки ШІ-клієнт підключено.
+/// An indicator in the status bar while an AI client is connected.
 pub fn indicator(ui: &mut egui::Ui, s: &mut Shell) {
     if s.ai.clients() == 0 {
         return;

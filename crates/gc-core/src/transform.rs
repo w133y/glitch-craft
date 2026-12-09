@@ -1,6 +1,6 @@
-//! Трансформації документа: поворот (на 90° і довільний кут), віддзеркалення, обрізання,
-//! зміна розміру зображення й полотна.
-//! Змінюються джерело, маски й шари-зображення (разом із позиціями); ефекти — без змін.
+//! Document transforms: rotation (by 90° and by any angle), flip, crop,
+//! image and canvas resize.
+//! The source, masks and image layers change (together with positions); effects stay unchanged.
 use crate::doc::{Document, Layer, LayerKind, Mask};
 use crate::history::Command;
 use crate::{DocError, Image};
@@ -8,13 +8,13 @@ use image::imageops::{self, FilterType};
 use image::{GrayImage, ImageBuffer, Pixel};
 use rayon::prelude::*;
 
-/// Метод перерахунку пікселів при зміні розміру.
+/// The pixel resampling method when resizing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Resample {
-    /// Найближчий сусід: чіткі пікселі (піксель-арт, дизеринг).
+    /// Nearest neighbour: crisp pixels (pixel art, dithering).
     Nearest,
     Bilinear,
-    /// Найчіткіше для фото.
+    /// The sharpest for photos.
     #[default]
     Lanczos,
 }
@@ -31,32 +31,32 @@ impl Resample {
     }
 }
 
-/// Чим заповнити нове місце полотна.
+/// What to fill the new canvas area with.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Fill {
     #[default]
     Transparent,
     Color([u8; 4]),
-    /// Продовжити крайні пікселі.
+    /// Extend the edge pixels.
     Edge,
 }
 
-/// Що робити з кутами після повороту на довільний кут.
+/// What to do with the corners after rotating by an arbitrary angle.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RotateFit {
-    /// Розширити полотно, кути — прозорі.
+    /// Expand the canvas, the corners are transparent.
     #[default]
     Expand,
-    /// Обрізати до найбільшого вписаного прямокутника з пропорціями документа.
+    /// Crop to the largest inscribed rectangle with the document's aspect ratio.
     Crop,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Transform {
-    /// За годинниковою стрілкою.
+    /// Clockwise.
     Rot90,
     Rot180,
-    /// Проти годинникової стрілки.
+    /// Counter-clockwise.
     Rot270,
     FlipH,
     FlipV,
@@ -71,8 +71,8 @@ pub enum Transform {
         h: u32,
         filter: Resample,
     },
-    /// Розмір полотна: старий вміст лягає в (x, y) нового полотна `w`×`h`
-    /// (від'ємний зсув або менше полотно — обрізання).
+    /// Canvas size: the old content goes at (x, y) of the new `w`×`h` canvas
+    /// (a negative offset or a smaller canvas — a crop).
     Canvas {
         w: u32,
         h: u32,
@@ -80,14 +80,14 @@ pub enum Transform {
         y: i32,
         fill: Fill,
     },
-    /// Поворот за годинниковою стрілкою на `centi` сотих градуса.
+    /// A clockwise rotation by `centi` hundredths of a degree.
     Rotate {
         centi: i32,
         fit: RotateFit,
     },
 }
 
-/// Розмір обмежувального прямокутника документа `w`×`h`, поверненого на `deg`°.
+/// The size of the bounding rectangle of a `w`×`h` document rotated by `deg`°.
 pub fn rotated_size(w: u32, h: u32, deg: f32) -> (u32, u32) {
     let (s, c) = deg.to_radians().sin_cos();
     let (s, c) = (s.abs(), c.abs());
@@ -96,8 +96,8 @@ pub fn rotated_size(w: u32, h: u32, deg: f32) -> (u32, u32) {
     (f(w * c + h * s), f(w * s + h * c))
 }
 
-/// Найбільший прямокутник із пропорціями `aw`:`ah`, що вміщується в документ `w`×`h`,
-/// повернений на `deg`° (центри збігаються). Повертає його ширину й висоту.
+/// The largest rectangle with aspect `aw`:`ah` that fits in a `w`×`h` document
+/// rotated by `deg`° (the centres coincide). Returns its width and height.
 pub fn inscribed(w: u32, h: u32, deg: f32, aw: f32, ah: f32) -> (f32, f32) {
     let (s, c) = deg.to_radians().sin_cos();
     let (s, c) = (s.abs(), c.abs());
@@ -106,8 +106,8 @@ pub fn inscribed(w: u32, h: u32, deg: f32, aw: f32, ah: f32) -> (f32, f32) {
     (aw * k, ah * k)
 }
 
-/// Межі вмісту (x, y, ширина, висота) без однотонних полів: тло — колір лівого верхнього
-/// пікселя (прозоре, якщо він прозорий), `tol` — допуск каналу. `None` — обрізати нічого.
+/// The content bounds (x, y, width, height) without flat borders: the background is the colour of the top left
+/// pixel (transparent if it is transparent), `tol` is the channel tolerance. `None` — nothing to crop.
 pub fn trim_bounds(img: &Image, tol: u8) -> Option<(u32, u32, u32, u32)> {
     let (w, h) = img.dimensions();
     if w == 0 || h == 0 {
@@ -135,12 +135,12 @@ pub fn trim_bounds(img: &Image, tol: u8) -> Option<(u32, u32, u32, u32)> {
     Some((x0, y0, x1 - x0, y1 - y0))
 }
 
-/// Перетворення координат при повороті документа `w`×`h` на `deg`° із розширенням полотна.
+/// The coordinate mapping when rotating a `w`×`h` document by `deg`° with canvas expansion.
 #[derive(Clone, Copy)]
 struct Rot {
     sin: f32,
     cos: f32,
-    /// Центри старого й нового полотна.
+    /// The centres of the old and new canvas.
     c0: [f32; 2],
     c1: [f32; 2],
 }
@@ -172,9 +172,9 @@ impl Rot {
     }
 }
 
-/// Перерахувати зображення через обернене відображення `inv` (центр вихідного пікселя →
-/// точка джерела) білінійно. Поза джерелом — прозоро (`edge` — продовжити краї).
-/// RGBA змішується з передмноженою альфою, щоб краї не темніли.
+/// Resample an image through the inverse mapping `inv` (the output pixel centre →
+/// a source point) bilinearly. Outside the source — transparent (`edge` — extend the edges).
+/// RGBA is mixed with premultiplied alpha so the edges do not darken.
 pub fn warp<P>(
     img: &ImageBuffer<P, Vec<u8>>,
     out_w: u32,
@@ -245,7 +245,7 @@ where
 }
 
 impl Transform {
-    /// Розмір документа після трансформації.
+    /// The document size after the transform.
     pub fn size(self, w: u32, h: u32) -> (u32, u32) {
         match self {
             Transform::Rot90 | Transform::Rot270 => (h, w),
@@ -257,7 +257,7 @@ impl Transform {
         }
     }
 
-    /// Джерело, маска чи шар-зображення (лише Rot*, Flip*, Crop, Resize).
+    /// The source, a mask or an image layer (only Rot*, Flip*, Crop, Resize).
     fn image<P: image::Pixel + 'static>(
         self,
         img: &image::ImageBuffer<P, Vec<P::Subpixel>>,
@@ -282,7 +282,7 @@ impl Transform {
         }
     }
 
-    /// Нова позиція шару-зображення розміром `iw`×`ih` у документі `w`×`h`.
+    /// The new position of an `iw`×`ih` image layer in a `w`×`h` document.
     fn position(self, x: i32, y: i32, iw: u32, ih: u32, w: u32, h: u32) -> (i32, i32) {
         let (w, h, iw, ih) = (w as i32, h as i32, iw as i32, ih as i32);
         match self {
@@ -302,7 +302,7 @@ impl Transform {
     }
 }
 
-/// Точка документа `w`×`h` після трансформації.
+/// A point of a `w`×`h` document after the transform.
 fn point(t: Transform, x: f32, y: f32, w: u32, h: u32) -> (f32, f32) {
     let (w, h) = (w as f32, h as f32);
     match t {
@@ -320,13 +320,13 @@ fn point(t: Transform, x: f32, y: f32, w: u32, h: u32) -> (f32, f32) {
     }
 }
 
-/// Розмір зображення `iw`×`ih` після зміни розміру документа `w`×`h` → `nw`×`nh`.
+/// The size of an `iw`×`ih` image after resizing the document `w`×`h` → `nw`×`nh`.
 fn scaled(iw: u32, ih: u32, w: u32, h: u32, nw: u32, nh: u32) -> (u32, u32) {
     let f = |v: u32, a: u32, b: u32| ((v as f64 * b as f64 / a as f64).round() as u32).max(1);
     (f(iw, w, nw), f(ih, h, nh))
 }
 
-/// Сусідній піксель для заливки «краї»: координата, притиснута до меж старого полотна.
+/// The neighbouring pixel for the "edges" fill: the coordinate clamped to the old canvas bounds.
 fn clamp_to(v: i64, n: u32) -> u32 {
     v.clamp(0, n as i64 - 1) as u32
 }
@@ -336,7 +336,7 @@ fn mask(m: &Mask, t: Transform, w: u32, h: u32) -> Mask {
         return m.clone();
     };
     let out = match t {
-        // Нове місце полотна бере значення найближчого краю маски.
+        // The new canvas area takes the value of the nearest mask edge.
         Transform::Canvas {
             w: nw, h: nh, x, y, ..
         } => GrayImage::from_fn(nw.max(1), nh.max(1), |px, py| {
@@ -359,7 +359,7 @@ fn mask(m: &Mask, t: Transform, w: u32, h: u32) -> Mask {
     }
 }
 
-/// Шар-зображення після повороту: нова картинка й позиція її обмежувального прямокутника.
+/// An image layer after rotation: the new picture and the position of its bounding rectangle.
 fn rotate_image(img: &Image, x: i32, y: i32, r: &Rot) -> (Image, i32, i32) {
     let (iw, ih) = (img.width() as f32, img.height() as f32);
     let (x, y) = (x as f32, y as f32);
@@ -370,7 +370,7 @@ fn rotate_image(img: &Image, x: i32, y: i32, r: &Rot) -> (Image, i32, i32) {
     let hi = pts
         .iter()
         .fold((f32::MIN, f32::MIN), |a, p| (a.0.max(p.0), a.1.max(p.1)));
-    // Допуск 1e-3: прямий кут не повинен давати зайвий рядок через похибку sin / cos.
+    // A 1e-3 tolerance: a right angle must not add an extra row through sin / cos error.
     let (bx, by) = ((lo.0 + 1e-3).floor(), (lo.1 + 1e-3).floor());
     let bw = ((hi.0 - bx - 1e-3).ceil() as u32).max(1);
     let bh = ((hi.1 - by - 1e-3).ceil() as u32).max(1);
@@ -411,7 +411,7 @@ fn layers(ls: &mut [Layer], t: Transform, w: u32, h: u32) {
                 _ => {
                     let (iw, ih) = im.image.dimensions();
                     let (x, y) = t.position(im.x, im.y, iw, ih, w, h);
-                    // Обрізання й полотно не ріжуть шар-зображення: він лише зсувається.
+                    // Crop and canvas do not cut an image layer: it only moves.
                     if !matches!(t, Transform::Crop { .. } | Transform::Canvas { .. }) {
                         im.image = (t.image(&im.image, w, h, filter)).into();
                     }
@@ -420,8 +420,8 @@ fn layers(ls: &mut [Layer], t: Transform, w: u32, h: u32) {
             },
             LayerKind::Group { children } => layers(children, t, w, h),
             LayerKind::Text(tx) => {
-                // Текст лишається читабельним: зсувається центр, поворот додається,
-                // при віддзеркаленні дзеркалиться лише кут.
+                // Text stays readable: the centre moves, the rotation is added,
+                // on a flip only the angle is mirrored.
                 (tx.x, tx.y) = point(t, tx.x, tx.y, w, h);
                 tx.rotation = match t {
                     Transform::Rot90 => tx.rotation + 90.0,
@@ -439,7 +439,7 @@ fn layers(ls: &mut [Layer], t: Transform, w: u32, h: u32) {
                 }
             }
             LayerKind::Path(pl) => {
-                // Вузли — як точки, ручки — як різниця перетворених точок.
+                // Nodes — as points, handles — as the difference of transformed points.
                 for n in &mut pl.nodes {
                     let p = point(t, n.p[0], n.p[1], w, h);
                     let v = |d: [f32; 2]| {
@@ -458,7 +458,7 @@ fn layers(ls: &mut [Layer], t: Transform, w: u32, h: u32) {
     }
 }
 
-/// Нове джерело для «Розміру полотна».
+/// The new source for "Canvas size".
 fn canvas_source(src: &Image, nw: u32, nh: u32, x: i32, y: i32, fill: Fill) -> Image {
     let (w, h) = src.dimensions();
     let bg = match fill {
@@ -478,11 +478,11 @@ fn canvas_source(src: &Image, nw: u32, nh: u32, x: i32, y: i32, fill: Fill) -> I
 }
 
 impl Document {
-    /// Копія документа після трансформації.
+    /// A copy of the document after the transform.
     pub fn transformed(&self, t: Transform) -> Document {
         let (w, h) = (self.width, self.height);
         let t = match t {
-            // Обрізання — у межах документа.
+            // Crop — within the document.
             Transform::Crop { x, y, w: cw, h: ch } => {
                 let (x, y) = (x.min(w - 1), y.min(h - 1));
                 Transform::Crop {
@@ -514,7 +514,7 @@ impl Document {
                 y,
                 fill,
             },
-            // Поворот з обрізанням — розширити, потім вирізати вписаний прямокутник.
+            // Rotate with crop — expand, then cut out the inscribed rectangle.
             Transform::Rotate {
                 centi,
                 fit: RotateFit::Crop,
@@ -525,7 +525,7 @@ impl Document {
                     fit: RotateFit::Expand,
                 });
                 let (iw, ih) = inscribed(w, h, deg, w as f32, h as f32);
-                // Відступ 1 px від країв — без напівпрозорої облямівки.
+                // A 1 px inset from the edges — no semi-transparent fringe.
                 let shrink = if centi % 9000 == 0 { 0.0 } else { 1.0 };
                 let cw = ((iw - 2.0 * shrink).floor() as u32).max(1);
                 let ch = ((ih - 2.0 * shrink).floor() as u32).max(1);
@@ -565,7 +565,7 @@ impl Document {
     }
 }
 
-/// Замінити документ повністю (трансформації). Обмін — симетричний.
+/// Replace the document entirely (transforms). The swap is symmetric.
 pub struct ReplaceDocument {
     pub doc: Document,
     pub label: String,
@@ -589,7 +589,7 @@ mod tests {
     use super::*;
     use crate::doc::ImageLayer;
 
-    /// Документ 6×4: джерело з унікальними пікселями, шар-зображення 2×1 у (1, 2), маска.
+    /// A 6×4 document: a source with unique pixels, a 2×1 image layer at (1, 2), a mask.
     fn doc() -> Document {
         let src = Image::from_fn(6, 4, |x, y| image::Rgba([x as u8, y as u8, 0, 255]));
         let mut d = Document::new(src);
@@ -618,7 +618,7 @@ mod tests {
         }
     }
 
-    /// Піксель шару-зображення, що лежав у документі в (1, 2), опиняється в (px, py).
+    /// The image layer pixel that was at (1, 2) in the document ends up at (px, py).
     fn layer_px_at(d: &Document, px: i32, py: i32) -> u8 {
         let (img, x, y) = img_layer(d);
         img.get_pixel((px - x) as u32, (py - y) as u32).0[0]
@@ -627,7 +627,7 @@ mod tests {
     #[test]
     fn rotations_and_flips_move_everything_together() {
         let d = doc();
-        // Піксель джерела (1, 2) і перший піксель шару (теж у (1, 2)).
+        // The source pixel (1, 2) and the first layer pixel (also at (1, 2)).
         for (t, (nx, ny)) in [
             (Transform::Rot90, (4 - 1 - 2, 1)),
             (Transform::Rot180, (6 - 1 - 1, 4 - 1 - 2)),
@@ -645,7 +645,7 @@ mod tests {
             assert_eq!((m.width, m.height), (r.width, r.height));
             assert_eq!(m.data.iter().filter(|&&v| v == 255).count(), 1);
         }
-        // Чотири повороти — та сама картинка.
+        // Four rotations — the same picture.
         let back = (0..4).fold(d.clone(), |a, _| a.transformed(Transform::Rot90));
         assert_eq!(back, d);
     }
@@ -691,10 +691,10 @@ mod tests {
         assert_eq!((img_layer(&c).1, img_layer(&c).2), (3, 3));
         let m = c.layers[0].mask.as_ref().unwrap();
         assert_eq!((m.width, m.height), (10, 6));
-        // Край маски продовжено: (5, 0) → (7, 1) і праворуч від нього.
+        // The mask edge is extended: (5, 0) → (7, 1) and to the right of it.
         assert_eq!(m.get(7, 1), 255);
         assert_eq!(m.get(9, 0), 255);
-        // Краї: нове місце — копія крайніх пікселів.
+        // Edges: the new area is a copy of the edge pixels.
         let e = d.transformed(Transform::Canvas {
             w: 8,
             h: 4,
@@ -704,7 +704,7 @@ mod tests {
         });
         assert_eq!(e.source.get_pixel(0, 3).0[..2], [0, 3]);
         assert_eq!(e.source.get_pixel(7, 0).0[..2], [5, 0]);
-        // Прозоро й менше полотно (обрізання від'ємним зсувом).
+        // Transparent and a smaller canvas (a crop with a negative offset).
         let t = d.transformed(Transform::Canvas {
             w: 3,
             h: 3,
@@ -730,7 +730,7 @@ mod tests {
             (img_layer(&r).1, img_layer(&r).2),
             (img_layer(&q).1, img_layer(&q).2)
         );
-        // 30°: полотно ширше, кути прозорі, центр непрозорий.
+        // 30°: the canvas is wider, the corners transparent, the centre opaque.
         let big = Document::new(Image::from_pixel(100, 60, image::Rgba([9, 9, 9, 255])));
         let e = big.transformed(Transform::Rotate {
             centi: 3000,
@@ -743,7 +743,7 @@ mod tests {
             e.source.get_pixel(e.width / 2, e.height / 2).0,
             [9, 9, 9, 255]
         );
-        // Обрізання: пропорції збережено, жодного прозорого пікселя.
+        // Crop: the aspect is kept, not a single transparent pixel.
         let c = big.transformed(Transform::Rotate {
             centi: -1250,
             fit: RotateFit::Crop,

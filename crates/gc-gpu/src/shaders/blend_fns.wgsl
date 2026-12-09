@@ -1,4 +1,4 @@
-// Формули режимів накладання W3C (спільні для blend і tint).
+// W3C blend mode formulas (shared by blend and tint).
 fn lum3(c: vec3<f32>) -> f32 {
     return 0.3 * c.r + 0.59 * c.g + 0.11 * c.b;
 }
@@ -30,7 +30,7 @@ fn set_sat(c: vec3<f32>, s: f32) -> vec3<f32> {
     var i0 = 0u;
     var i1 = 1u;
     var i2 = 2u;
-    // Стабільне сортування індексів за значенням (як sort_by на CPU).
+    // A stable sort of indices by value (like sort_by on the CPU).
     if (v[i0] > v[i1]) { let t = i0; i0 = i1; i1 = t; }
     if (v[i1] > v[i2]) { let t = i1; i1 = i2; i2 = t; }
     if (v[i0] > v[i1]) { let t = i0; i0 = i1; i1 = t; }

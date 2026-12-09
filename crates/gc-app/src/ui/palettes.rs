@@ -1,5 +1,5 @@
-//! Вікно «Палітри»: список (власні — редагуються, вбудовані — лише дублювати),
-//! кольори, піпетка, кольори з зображення, імпорт / експорт, застосування до ефекту.
+//! The "Palettes" window: the list (custom ones are editable, built-in ones can only be duplicated),
+//! colours, eyedropper, colours from an image, import / export, applying to an effect.
 use crate::palettes::{self, Sel};
 use crate::{Shell, theme};
 use eframe::egui::{self, Color32, RichText, Vec2};
@@ -22,7 +22,7 @@ pub fn window(ctx: &egui::Context, s: &mut Shell) {
     if !s.palette_editor.open {
         return;
     }
-    // Індекс міг вийти за межі після видалення.
+    // The index may have gone out of bounds after a deletion.
     if let Sel::Custom(i) = s.palette_editor.sel
         && i >= s.palettes.custom.len()
     {
@@ -256,7 +256,7 @@ fn swatches_readonly(ui: &mut egui::Ui, colors: &[Rgb]) {
     });
 }
 
-/// Сітка кольорів: клік — колір-пікер; ПКМ — видалити / посунути. `true`, якщо змінено.
+/// The colour grid: click — the colour picker; RMB — delete / move. `true` if changed.
 fn swatches_edit(
     ui: &mut egui::Ui,
     colors: &mut Vec<Rgb>,

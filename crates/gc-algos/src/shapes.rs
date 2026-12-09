@@ -1,5 +1,5 @@
-//! Сітки фігур: кожна клітинка отримує середній колір (найближчий у палітрі),
-//! фігура малюється цим кольором на фоні.
+//! Shape grids: each cell gets the average colour (the nearest in the palette),
+//! and the shape is drawn in that colour on the background.
 use crate::{Category, Effect, EffectCtx, EffectMeta, Features, util};
 use gc_core::params::slider;
 use gc_core::{ControlDef, Image, ParamMap};
@@ -28,9 +28,9 @@ const fn meta(
     }
 }
 
-/// Малює сітку фігур. `cell` — розмір клітинки в пікселях, `angle_deg` — поворот сітки,
-/// `inside(u, v, tone)` — чи належить локальна точка (u, v ∈ [−0.5, 0.5)) фігурі
-/// для клітинки з яскравістю `tone` (0..1).
+/// Draws a shape grid. `cell` — cell size in pixels, `angle_deg` — grid rotation,
+/// `inside(u, v, tone)` — whether the local point (u, v ∈ [−0.5, 0.5)) belongs to the shape
+/// for a cell with brightness `tone` (0..1).
 pub fn shape_grid(
     img: &Image,
     ctx: &EffectCtx,
@@ -99,7 +99,7 @@ shape!(DiamondGrid, DIAMOND_GRID_META, |img, ctx, _p| {
     shape_grid(img, ctx, 8.0, 0.0, bg, |u, v, _| u.abs() + v.abs() < 0.5)
 });
 
-/// Серце: (X²+Y²−1)³ − X²Y³ < 0.
+/// Heart: (X²+Y²−1)³ − X²Y³ < 0.
 pub fn in_heart(u: f32, v: f32) -> bool {
     let (x, y) = (u * 2.7, -v * 2.7 + 0.15);
     let a = x * x + y * y - 1.0;

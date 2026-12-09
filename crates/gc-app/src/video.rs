@@ -1,4 +1,4 @@
-//! Відео у вкладці: фоновий потік-читач кадрів (пошук / відтворення) і стан таймлайну.
+//! Video in a tab: a background frame reader thread (seek / playback) and the timeline state.
 use gc_core::Image;
 use gc_video::{FrameReader, Tools, VideoInfo, reader::read_frame};
 use std::path::PathBuf;
@@ -8,12 +8,12 @@ use std::time::{Duration, Instant};
 
 enum Cmd {
     Seek(u64),
-    /// Кадри [from, end); після `end` — знову з `loop_from` або кінець.
+    /// Frames [from, end); after `end` — again from `loop_from`, or the end.
     Play {
         from: u64,
         end: u64,
         loop_from: Option<u64>,
-        /// Розмір проксі-кадрів (зменшує FFmpeg) або `None` — повна роздільність.
+        /// The proxy frame size (FFmpeg downscales) or `None` — full resolution.
         proxy: Option<(u32, u32)>,
     },
     Stop,
@@ -22,7 +22,7 @@ enum Cmd {
 enum Msg {
     Frame {
         epoch: u64,
-        /// Порядковий номер від початку відтворення (з урахуванням повторів).
+        /// The sequence number from the start of playback (counting repeats).
         seq: u64,
         index: u64,
         image: Arc<Image>,
@@ -33,7 +33,7 @@ enum Msg {
     },
 }
 
-/// Потік, що декодує кадри через FFmpeg. Кожна команда має «епоху»: застарілі кадри відкидаються.
+/// A thread that decodes frames via FFmpeg. Each command has an "epoch": stale frames are dropped.
 struct Player {
     tx: Sender<(u64, Cmd)>,
     rx: Receiver<Msg>,
@@ -48,7 +48,7 @@ impl Player {
         repaint: Option<eframe::egui::Context>,
     ) -> Self {
         let (tx, cmds) = channel::<(u64, Cmd)>();
-        // Невелика черга: декодер випереджає показ на кілька кадрів.
+        // A small queue: the decoder runs a few frames ahead of the display.
         let (out, rx) = sync_channel::<Msg>(4);
         std::thread::Builder::new()
             .name("gc-video".into())
@@ -60,15 +60,15 @@ impl Player {
     fn send(&mut self, cmd: Cmd) {
         self.epoch += 1;
         let _ = self.tx.send((self.epoch, cmd));
-        // Звільнити чергу, щоб потік не чекав на заповненому каналі.
+        // Free the queue so the thread does not wait on a full channel.
         while self.rx.try_recv().is_ok() {}
     }
 }
 
-/// Скільки байтів останніх декодованих кадрів тримати для кроку назад.
+/// How many bytes of the last decoded frames to keep for stepping back.
 const RECENT_BYTES: usize = 96 << 20;
 
-/// Останні декодовані кадри (новіші в кінці), не більше [`RECENT_BYTES`] (але хоч один).
+/// The last decoded frames (newer at the end), at most [`RECENT_BYTES`] (but at least one).
 #[derive(Default)]
 struct Recent(std::collections::VecDeque<(u64, Arc<Image>)>);
 
@@ -92,8 +92,8 @@ impl Recent {
     }
 }
 
-/// Кадр `k` для пошуку: з недавніх, читанням уперед відкритого читача (до ~2 с) або новим
-/// читачем. Після виклику `parked` стоїть одразу за кадром `k`.
+/// Frame `k` for a seek: from the recent ones, by reading ahead with the open reader (up to ~2 s) or with a new
+/// reader. After the call `parked` stands right after frame `k`.
 fn seek_frame(
     tools: &Tools,
     path: &std::path::Path,
@@ -110,7 +110,7 @@ fn seek_frame(
     let reusable = parked
         .as_ref()
         .is_some_and(|r| r.dimensions() == full && r.next_index <= k && k - r.next_index <= ahead);
-    // Відкритий читач міг дійти до кінця файлу — тоді ще спроба з новим.
+    // The open reader may have reached the end of the file — then one more try with a new one.
     for reuse in [true, false] {
         if reuse && !reusable {
             continue;
@@ -146,10 +146,10 @@ fn run(
             c.request_repaint();
         }
     };
-    // (епоха, читач, кінець, звідки повтор, лічильник)
+    // (epoch, reader, end, where the repeat starts, counter)
     let mut playing: Option<(u64, FrameReader, u64, Option<u64>, u64)> = None;
     let mut proxy_size = None;
-    // Читач після пошуку / паузи: наступний пошук уперед або «грати далі» продовжують його.
+    // The reader after a seek / pause: the next forward seek or "keep playing" continues it.
     let mut parked: Option<FrameReader> = None;
     let mut recent = Recent::default();
     loop {
@@ -166,7 +166,7 @@ fn run(
             }
         };
         if let Some((mut epoch, mut cmd)) = next {
-            // Серію пошуків (перетягування плейхеда) згорнути до останнього.
+            // Collapse a series of seeks (dragging the playhead) to the last one.
             while let Ok((e, c)) = cmds.try_recv() {
                 (epoch, cmd) = (e, c);
             }
@@ -197,7 +197,7 @@ fn run(
                     let r = match parked.take() {
                         Some(r) if r.next_index == from && r.dimensions() == size => Ok(r),
                         other => {
-                            // Повнорозмірний читач лишається для пошуку.
+                            // The full-size reader stays for seeking.
                             parked = other.filter(|r| r.dimensions() == (info.width, info.height));
                             FrameReader::open_scaled(tools, path, info, from, proxy)
                         }
@@ -253,36 +253,36 @@ fn run(
     }
 }
 
-/// Відео вкладки: джерело, обрізка, поточний кадр, відтворення.
+/// A tab's video: source, trim, current frame, playback.
 pub struct VideoTab {
     pub path: PathBuf,
     pub info: VideoInfo,
     pub tools: Arc<Tools>,
-    /// Кадр, що зараз у `doc.source`.
+    /// The frame currently in `doc.source`.
     pub frame: u64,
-    /// Обрізка: перший і останній кадри (включно).
+    /// Trim: the first and last frames (inclusive).
     pub in_point: u64,
     pub out_point: u64,
     pub looping: bool,
     pub speed: f32,
-    /// Початок відліку відтворення: (момент, швидкість).
+    /// The playback reference point: (instant, speed).
     clock: Option<(Instant, f32)>,
-    /// Повідомлення, що прийшло раніше свого часу.
+    /// A message that arrived before its time.
     early: Option<Msg>,
-    /// Останній запитаний кадр пошуку (щоб не дублювати запити).
+    /// The last requested seek frame (so requests are not duplicated).
     wanted: Option<u64>,
     player: Player,
-    /// Розмір проксі-кадрів для відтворення (для великих відео), інакше `None`.
+    /// The proxy frame size for playback (for large videos), otherwise `None`.
     pub proxy: Option<(u32, u32)>,
-    /// Останній показаний кадр — проксі (після зупинки треба повний).
+    /// The last shown frame is a proxy (a full one is needed after stopping).
     proxy_shown: bool,
-    /// Ключ стеку ефектів для кешу кадрів: (лічильник правок, GPU, ключ).
+    /// The effect stack key for the frame cache: (edit counter, GPU, key).
     fx: Option<(u64, bool, gc_video::FxKey)>,
-    /// Фонова підготовка кадрів у кеш.
+    /// Background preparation of frames into the cache.
     pub precache: Option<Precache>,
 }
 
-/// Фонова підготовка кадрів [in, out] у кеш (скасовується, коли зникає).
+/// Background preparation of frames [in, out] into the cache (cancelled when dropped).
 pub struct Precache {
     pub fx: gc_video::FxKey,
     pub progress: Arc<gc_video::Progress>,
@@ -335,8 +335,8 @@ impl VideoTab {
         }
     }
 
-    /// Ключ стеку ефектів документа для кешу кадрів; `edits` — лічильник правок вкладки
-    /// (перераховується, лише коли він змінився).
+    /// The document's effect stack key for the frame cache; `edits` — the tab's edit counter
+    /// (recomputed only when it changed).
     pub fn fx_key(&mut self, doc: &gc_core::Document, edits: u64, gpu: bool) -> gc_video::FxKey {
         if let Some((e, g, k)) = self.fx
             && e == edits
@@ -344,8 +344,8 @@ impl VideoTab {
         {
             return k;
         }
-        // Ключ — стек ефектів і саме відео (шлях, розмір, час зміни файлу): інакше два відео
-        // з однаковими шарами ділили б кадри, а дисковий кеш — плутав файли між запусками.
+        // The key is the effect stack and the video itself (path, size, file modification time): otherwise two videos
+        // with the same layers would share frames, and the disk cache would mix up files between runs.
         let meta = std::fs::metadata(&self.path).ok();
         let mut h = blake3::Hasher::new();
         h.update(&gc_video::fx_key(doc));
@@ -357,13 +357,13 @@ impl VideoTab {
             .map_or(0, |d| d.as_nanos());
         h.update(&mtime.to_le_bytes());
         let mut k = *h.finalize().as_bytes();
-        // GPU і CPU можуть відрізнятися на ±1 — різні записи кешу.
+        // GPU and CPU may differ by ±1 — different cache entries.
         k[0] ^= gpu as u8;
         self.fx = Some((edits, gpu, k));
         k
     }
 
-    /// Почати підготовку кадрів обрізки в кеш (попередня підготовка скасовується).
+    /// Start preparing the trim frames into the cache (the previous preparation is cancelled).
     pub fn start_precache(
         &mut self,
         layers: Vec<gc_core::Layer>,
@@ -415,7 +415,7 @@ impl VideoTab {
         self.info.frames.saturating_sub(1)
     }
 
-    /// Показати кадр `k` (кадр прийде асинхронно; див. [`VideoTab::poll`]).
+    /// Show frame `k` (the frame arrives asynchronously; see [`VideoTab::poll`]).
     pub fn seek(&mut self, k: u64) {
         let k = k.min(self.last_frame());
         self.clock = None;
@@ -435,7 +435,7 @@ impl VideoTab {
         if self.playing() {
             return;
         }
-        // Із кінця обрізки — знову з початку.
+        // From the trim end — again from the start.
         let from = if self.frame >= self.out_point || self.frame < self.in_point {
             self.in_point
         } else {
@@ -461,7 +461,7 @@ impl VideoTab {
         }
     }
 
-    /// Після відтворення проксі — запросити поточний кадр у повній роздільності.
+    /// After proxy playback — request the current frame at full resolution.
     fn full_after_proxy(&mut self) {
         if self.proxy_shown {
             self.proxy_shown = false;
@@ -478,7 +478,7 @@ impl VideoTab {
         }
     }
 
-    /// Змінити налаштування відтворення «на льоту».
+    /// Change the playback settings "on the fly".
     pub fn restart_if_playing(&mut self) {
         if self.playing() {
             self.pause();
@@ -496,7 +496,7 @@ impl VideoTab {
         self.restart_if_playing();
     }
 
-    /// Кадр, який час показати зараз (або `None`), і коли перевірити знову.
+    /// The frame due to be shown now (or `None`), and when to check again.
     pub fn poll(&mut self) -> (Option<Arc<Image>>, Option<Duration>) {
         let epoch = self.player.epoch;
         let rate = self.info.fps() * self.clock.map_or(1.0, |c| c.1 as f64);
@@ -523,7 +523,7 @@ impl VideoTab {
             if let (Some(due), Some((t, _))) = (due, self.clock)
                 && seq > due
             {
-                // Рано: показати вчасно.
+                // Too early: show it on time.
                 let at = Duration::from_secs_f64(seq as f64 / rate);
                 next_in = Some(at.saturating_sub(t.elapsed()));
                 self.early = Some(m);
@@ -554,14 +554,14 @@ impl VideoTab {
         (img, next_in)
     }
 
-    /// Час кадру `k` як `хв:сс.мс`.
+    /// The time of frame `k` as `mm:ss.ms`.
     pub fn timecode(&self, k: u64) -> String {
         let t = self.info.frame_time(k);
         let m = (t / 60.0).floor();
         format!("{:02}:{:06.3}", m as u64, t - m * 60.0)
     }
 
-    /// Чекати потрібного кадру (для тестів).
+    /// Wait for the needed frame (for tests).
     pub fn wait_frame(&mut self, timeout: Duration) -> Option<Arc<Image>> {
         let t0 = Instant::now();
         while t0.elapsed() < timeout {
@@ -576,7 +576,7 @@ impl VideoTab {
     }
 }
 
-/// Відкрити відео як нову вкладку (перший кадр — джерело документа).
+/// Open a video as a new tab (the first frame is the document source).
 pub fn open_video(
     tools: Arc<Tools>,
     path: &std::path::Path,

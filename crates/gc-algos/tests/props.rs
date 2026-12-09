@@ -3,7 +3,7 @@ use gc_algos::{Category, EffectSettings, all, get, run};
 use gc_core::{Control, ParamMap, ParamValue, params::defaults};
 use std::collections::HashSet;
 
-/// Для кожного контрола — набори значень: default, min, max (або кожна опція / обидва bool).
+/// For each control — value sets: default, min, max (or each option / both bools).
 fn variants(e: &dyn gc_algos::Effect) -> Vec<ParamMap> {
     let base = defaults(e.meta().controls);
     let mut out = vec![base.clone()];
@@ -32,7 +32,7 @@ b"
 
 #[test]
 fn every_effect_survives_param_extremes_and_keeps_size_and_alpha() {
-    let src = common::fixture(67, 41); // непарні, неквадратні розміри
+    let src = common::fixture(67, 41); // odd, non-square sizes
     for e in all() {
         for p in variants(*e) {
             let out = run(*e, &src, &common::settings(), &p);
@@ -69,7 +69,7 @@ fn palette_effects_only_emit_palette_colors() {
         .iter()
         .map(|c| [c.0, c.1, c.2])
         .collect();
-    // Рухомі ефекти накладають палітру поверх фото, а не замінюють його.
+    // Moving effects lay the palette over the photo rather than replacing it.
     for e in all().iter().filter(|e| {
         let c = e.meta().category;
         e.meta().features.palette && c != Category::Motion && !c.is_lab()
@@ -93,7 +93,7 @@ fn dpi_scale_produces_uniform_blocks() {
         dpi_scale: 4,
         ..common::settings()
     };
-    // color-separation не підтримує DPI; "none" — підтримує.
+    // color-separation does not support DPI; "none" does.
     assert!(!get("color-separation").unwrap().meta().features.dpi);
     let out = run(get("none").unwrap(), &src, &s, &ParamMap::new());
     for by in 0..16 {
@@ -140,7 +140,7 @@ fn registry_matches_spec_appendix_a() {
         let f = m.features;
         actual.insert(m.id.to_string(), vec![f.palette, f.depth, f.dpi, f.lum]);
     }
-    // Поза специфікацією DB: власні ефекти.
+    // Outside the DB spec: our own effects.
     for id in ["halftone", "ascii", "shape-grid"] {
         assert!(actual.remove(id).is_some(), "{id} missing");
     }

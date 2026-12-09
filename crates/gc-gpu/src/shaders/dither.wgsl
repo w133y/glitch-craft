@@ -1,12 +1,12 @@
-// Патерн-дизеринг Knoll (паритет з gc_algos::ordered::ordered_pick).
+// Knoll pattern dithering (parity with gc_algos::ordered::ordered_pick).
 struct P { w: u32, h: u32, n: u32 }
 @group(0) @binding(0) var<uniform> p: P;
 @group(0) @binding(1) var<storage, read> src: array<u32>;
-// rgb у 0..1, w — luma кольору для сортування.
+// rgb in 0..1, w — the colour's luma for sorting.
 @group(0) @binding(2) var<storage, read> pal: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read> thr: array<f32>;
 @group(0) @binding(4) var<storage, read_write> dst: array<u32>;
-// Палітра в спільній пам'яті робочої групи (до 256 кольорів).
+// The palette in workgroup shared memory (up to 256 colours).
 var<workgroup> wpal: array<vec4<f32>, 256>;
 
 fn dist(c: vec3<f32>, q: vec3<f32>) -> f32 {
@@ -45,7 +45,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invocation_
         err += c - wpal[idx].rgb;
         cand[k] = idx;
     }
-    // Стабільне сортування вставками за luma (як стабільний sort_by на CPU).
+    // A stable insertion sort by luma (like the stable sort_by on the CPU).
     for (var a = 1u; a < 16u; a++) {
         let key = cand[a];
         var j = a;

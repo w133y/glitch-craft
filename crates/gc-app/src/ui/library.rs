@@ -1,8 +1,8 @@
-//! «Бібліотека»: ефекти, пресети й лінзи з живими мініатюрами на поточному зображенні.
-//! Велика шухляда над полотном (клавіша A, «⊞ Бібліотека», «+ Додати», меню) або
-//! закріплена док-панель («📌»). Клік — примірити, подвійний клік / «Застосувати» — додати
-//! (з виділенням — лише в області), Esc — закрити й скасувати примірку. Лінзи додаються
-//! одразу: їхні ручки налаштовуються на полотні.
+//! "Library": effects, presets and lenses with live thumbnails on the current image.
+//! A large drawer above the canvas (the A key, "⊞ Library", "+ Add", the menu) or
+//! a docked panel ("📌"). Click — try on, double click / "Apply" — add
+//! (with a selection — only in the area), Esc — close and cancel the try-on. Lenses are added
+//! right away: their handles are adjusted on the canvas.
 use super::falloff::LensTool;
 use super::widgets::{self, CATEGORIES, category_key};
 use crate::presets::{BUILTIN, PresetCat};
@@ -40,10 +40,10 @@ impl LibTab {
     }
 }
 
-/// Розмір мініатюри плитки.
+/// The tile thumbnail size.
 pub const TILE: egui::Vec2 = vec2(150.0, 100.0);
 const BIG: egui::Vec2 = vec2(280.0, 190.0);
-/// Ширина колонки категорій (у вузькій панелі — чіпи над сіткою).
+/// The category column width (in a narrow panel — chips above the grid).
 const CATS_W: f32 = 170.0;
 const BOTTOM_H: f32 = 62.0;
 
@@ -58,12 +58,12 @@ enum Kind {
 struct Item {
     kind: Kind,
     name: String,
-    /// Заголовок групи в режимі «Усі».
+    /// A group heading in "All" mode.
     group: String,
 }
 
 impl Item {
-    /// Ключ примірки (для підсвітки плитки).
+    /// The try-on key (for highlighting the tile).
     fn key(&self) -> String {
         match self.kind {
             Kind::Effect(id) => fx_key(id),
@@ -98,7 +98,7 @@ impl Item {
                 layer.falloff = Some(falloff);
                 vec![layer]
             }
-            // Мініатюра стилю будується в `thumb` (потрібен розмір).
+            // The style thumbnail is built in `thumb` (it needs the size).
             Kind::Style(_) => Vec::new(),
         }
     }
@@ -108,7 +108,7 @@ pub fn style_key(key: &str) -> String {
     format!("style/{key}")
 }
 
-/// Шари мініатюри стилю: темне тло й «Aa» зі стилем у межах `w × h`.
+/// Style thumbnail layers: a dark background and "Aa" with the style within `w × h`.
 fn style_thumb_layers(i: usize, w: u32, h: u32) -> Vec<Layer> {
     let bg = gc_core::Image::from_pixel(w, h, image::Rgba([46, 50, 60, 255]));
     let size = h as f32 * 0.62;
@@ -151,7 +151,7 @@ pub fn preset_key(key: &str) -> String {
     format!("preset/{key}")
 }
 
-/// Опис того, що зараз примірюється (за ключем примірки).
+/// A description of what is being tried on now (by the try-on key).
 fn try_on_description(s: &Shell, key: &str) -> String {
     if let Some(id) = key.strip_prefix("fx/") {
         gc_algos::get(id)
@@ -172,7 +172,7 @@ fn thumb(ui: &egui::Ui, s: &mut Shell, it: &Item, size: egui::Vec2) -> Option<Te
     let uid = s.tab()?.uid;
     let key = format!("lib/{uid}/{}/{}x{}", it.key(), px[0], px[1]);
     if let Kind::Style(i) = it.kind {
-        // Розмір джерела мініатюри — документ, вписаний у `px`.
+        // The thumbnail source size — the document fitted into `px`.
         let t = s.tab()?;
         let k = (px[0] as f32 / t.doc.width as f32)
             .min(px[1] as f32 / t.doc.height as f32)
@@ -184,7 +184,7 @@ fn thumb(ui: &egui::Ui, s: &mut Shell, it: &Item, size: egui::Vec2) -> Option<Te
     s.thumb(&key, px, || it.layers())
 }
 
-/// Мініатюра 1:1 у фізичних пікселях, по центру `rect`.
+/// A 1:1 thumbnail in physical pixels, centred in `rect`.
 pub fn paint_thumb(ui: &egui::Ui, rect: egui::Rect, tex: Option<&TextureHandle>) {
     let p = ui.painter();
     p.rect_filled(rect, 3.0, theme::CANVAS);
@@ -212,7 +212,7 @@ pub fn paint_thumb(ui: &egui::Ui, rect: egui::Rect, tex: Option<&TextureHandle>)
     }
 }
 
-/// Плитка: мініатюра (лише коли видима — решта не рендериться) і підпис.
+/// A tile: the thumbnail (only when visible — the rest are not rendered) and the label.
 fn tile(ui: &mut egui::Ui, s: &mut Shell, it: &Item, selected: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(TILE.x, TILE.y + 20.0), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, &it.name));
@@ -252,7 +252,7 @@ fn tooltip(ui: &mut egui::Ui, s: &mut Shell, it: &Item) {
     ui.label(it.description(s));
 }
 
-/// Категорія вибраної вкладки: індекс у списку категорій (`None` — усі).
+/// The selected tab's category: an index into the category list (`None` — all).
 fn category(s: &Shell) -> Option<usize> {
     match s.library_tab {
         LibTab::Effects => s
@@ -273,7 +273,7 @@ fn set_category(s: &mut Shell, i: Option<usize>) {
     }
 }
 
-/// Назви категорій вкладки.
+/// The tab's category names.
 fn categories(s: &Shell) -> Vec<String> {
     match s.library_tab {
         LibTab::Effects => CATEGORIES.iter().map(|c| s.tr(category_key(*c))).collect(),
@@ -282,7 +282,7 @@ fn categories(s: &Shell) -> Vec<String> {
     }
 }
 
-/// Усі елементи вкладки, що відповідають пошуку: (індекс категорії, елемент).
+/// All items of the tab that match the search: (category index, item).
 fn items(s: &Shell, tab: LibTab) -> Vec<(usize, Item)> {
     let q = match tab {
         LibTab::Presets => s.presets_filter.to_lowercase(),
@@ -358,7 +358,7 @@ fn items(s: &Shell, tab: LibTab) -> Vec<(usize, Item)> {
     }
 }
 
-/// Вибір користувача в бібліотеці.
+/// The user's choice in the library.
 enum Action {
     TryOn(Item),
     Add(Item),
@@ -371,7 +371,7 @@ enum Action {
     Load,
 }
 
-/// Шухляда над полотном (якщо відкрита й не закріплена в доку).
+/// The drawer above the canvas (if open and not docked).
 pub fn drawer(ui: &egui::Ui, s: &mut Shell, canvas: egui::Rect) {
     if !s.library_open {
         return;
@@ -396,7 +396,7 @@ pub fn drawer(ui: &egui::Ui, s: &mut Shell, canvas: egui::Rect) {
         });
 }
 
-/// Закріплена док-панель «Бібліотека».
+/// The docked "Library" panel.
 pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     content(ui, s, false);
 }
@@ -543,14 +543,14 @@ fn tiles(
             let mut shown: Vec<usize> = (0..all.len())
                 .filter(|&i| current.is_none_or(|c| all[i].0 == c))
                 .collect();
-            // Стабільно за категорією: у режимі «Усі» кожна група — одним блоком.
+            // Stable by category: in "All" mode each group is one block.
             shown.sort_by_key(|&i| all[i].0);
             if shown.is_empty() {
                 ui.label(RichText::new(s.tr("presets-none-found")).color(theme::TEXT_DIM));
             }
             let mut group: Option<&str> = None;
             let mut start = 0;
-            // Групи (у режимі «Усі») — заголовок і плитки з переносом.
+            // Groups (in "All" mode) — a heading and wrapping tiles.
             while start < shown.len() {
                 let g = all[shown[start]].1.group.as_str();
                 let end = shown[start..]
@@ -591,7 +591,7 @@ fn tiles(
     }
 }
 
-/// Унизу: що примірюється (або підказка), під ним — кнопки.
+/// At the bottom: what is being tried on (or a hint), the buttons under it.
 fn bottom_bar(ui: &mut egui::Ui, s: &mut Shell, action: &mut Option<Action>) {
     let trying = s.try_on.as_ref().map(|t| (t.key.clone(), t.label.clone()));
     match &trying {
@@ -682,7 +682,7 @@ fn addition(s: &Shell, it: &Item) -> Option<(String, Addition)> {
     }
 }
 
-/// Чи є вибраний незаблокований шар, на який можна приміряти стиль.
+/// Whether there is a selected unlocked layer a style can be tried on.
 fn style_target(s: &Shell) -> bool {
     s.tab()
         .is_some_and(|t| t.selected.is_some_and(|id| !t.is_locked(id)))
