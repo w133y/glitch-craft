@@ -13,6 +13,8 @@ enum Cmd {
         from: u64,
         end: u64,
         loop_from: Option<u64>,
+        /// Розмір проксі-кадрів (зменшує FFmpeg) або `None` — повна роздільність.
+        proxy: Option<(u32, u32)>,
     },
     Stop,
 }
@@ -104,9 +106,10 @@ fn seek_frame(
         return Some(im);
     }
     let ahead = (info.fps() * 2.0).ceil() as u64;
+    let full = (info.width, info.height);
     let reusable = parked
         .as_ref()
-        .is_some_and(|r| r.next_index <= k && k - r.next_index <= ahead);
+        .is_some_and(|r| r.dimensions() == full && r.next_index <= k && k - r.next_index <= ahead);
     // Відкритий читач міг дійти до кінця файлу — тоді ще спроба з новим.
     for reuse in [true, false] {
         if reuse && !reusable {
@@ -145,6 +148,7 @@ fn run(
     };
     // (епоха, читач, кінець, звідки повтор, лічильник)
     let mut playing: Option<(u64, FrameReader, u64, Option<u64>, u64)> = None;
+    let mut proxy_size = None;
     // Читач після пошуку / паузи: наступний пошук уперед або «грати далі» продовжують його.
     let mut parked: Option<FrameReader> = None;
     let mut recent = Recent::default();
@@ -186,10 +190,17 @@ fn run(
                     from,
                     end,
                     loop_from,
+                    proxy,
                 } => {
+                    proxy_size = proxy;
+                    let size = proxy.unwrap_or((info.width, info.height));
                     let r = match parked.take() {
-                        Some(r) if r.next_index == from => Ok(r),
-                        _ => FrameReader::open(tools, path, info, from),
+                        Some(r) if r.next_index == from && r.dimensions() == size => Ok(r),
+                        other => {
+                            // Повнорозмірний читач лишається для пошуку.
+                            parked = other.filter(|r| r.dimensions() == (info.width, info.height));
+                            FrameReader::open_scaled(tools, path, info, from, proxy)
+                        }
                     };
                     if let Ok(r) = r {
                         playing = Some((epoch, r, end, loop_from, 0));
@@ -210,7 +221,9 @@ fn run(
         };
         match frame {
             Some((index, image)) => {
-                recent.push(index, &image);
+                if image.dimensions() == (info.width, info.height) {
+                    recent.push(index, &image);
+                }
                 let m = Msg::Frame {
                     epoch: *epoch,
                     seq: *seq,
@@ -223,7 +236,9 @@ fn run(
                 }
                 wake();
             }
-            None => match loop_from.and_then(|l| FrameReader::open(tools, path, info, l).ok()) {
+            None => match loop_from
+                .and_then(|l| FrameReader::open_scaled(tools, path, info, l, proxy_size).ok())
+            {
                 Some(r) => *reader = r,
                 None => {
                     let _ = out.send(Msg::End {
@@ -257,6 +272,10 @@ pub struct VideoTab {
     /// Останній запитаний кадр пошуку (щоб не дублювати запити).
     wanted: Option<u64>,
     player: Player,
+    /// Розмір проксі-кадрів для відтворення (для великих відео), інакше `None`.
+    pub proxy: Option<(u32, u32)>,
+    /// Останній показаний кадр — проксі (після зупинки треба повний).
+    proxy_shown: bool,
     /// Ключ стеку ефектів для кешу кадрів: (лічильник правок, GPU, ключ).
     fx: Option<(u64, bool, gc_video::FxKey)>,
     /// Фонова підготовка кадрів у кеш.
@@ -292,7 +311,13 @@ impl VideoTab {
         repaint: Option<eframe::egui::Context>,
     ) -> Self {
         let player = Player::new(tools.clone(), path.clone(), info.clone(), repaint);
+        let big = info.width as u64 * info.height as u64 > crate::worker::PREVIEW_PX * 3 / 2;
+        let proxy = big.then(|| {
+            crate::preview::scaled_dims(info.width, info.height, crate::worker::PREVIEW_PX)
+        });
         Self {
+            proxy,
+            proxy_shown: false,
             out_point: info.frames.saturating_sub(1),
             path,
             tools,
@@ -422,6 +447,7 @@ impl VideoTab {
             from,
             end: self.out_point + 1,
             loop_from: self.looping.then_some(self.in_point),
+            proxy: self.proxy,
         });
         self.clock = Some((Instant::now(), self.speed));
     }
@@ -431,6 +457,16 @@ impl VideoTab {
             self.clock = None;
             self.early = None;
             self.player.send(Cmd::Stop);
+            self.full_after_proxy();
+        }
+    }
+
+    /// Після відтворення проксі — запросити поточний кадр у повній роздільності.
+    fn full_after_proxy(&mut self) {
+        if self.proxy_shown {
+            self.proxy_shown = false;
+            self.wanted = None;
+            self.seek(self.frame);
         }
     }
 
@@ -469,6 +505,7 @@ impl VideoTab {
             .map(|(t, _)| (t.elapsed().as_secs_f64() * rate) as u64);
         let mut show: Option<(u64, Arc<Image>)> = None;
         let mut next_in = None;
+        let mut ended = false;
         loop {
             let m = match self.early.take() {
                 Some(m) => m,
@@ -494,7 +531,10 @@ impl VideoTab {
             }
             match m {
                 Msg::Frame { index, image, .. } => show = Some((index, image)),
-                Msg::End { .. } => self.clock = None,
+                Msg::End { .. } => {
+                    self.clock = None;
+                    ended = true;
+                }
             }
         }
         if self.playing() && next_in.is_none() {
@@ -505,8 +545,12 @@ impl VideoTab {
             if self.wanted == Some(index) {
                 self.wanted = None;
             }
+            self.proxy_shown = image.dimensions() != (self.info.width, self.info.height);
             image
         });
+        if ended {
+            self.full_after_proxy();
+        }
         (img, next_in)
     }
 

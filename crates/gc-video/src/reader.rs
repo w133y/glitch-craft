@@ -18,6 +18,19 @@ impl FrameReader {
     /// Почати з кадру `start`. Точний пошук: FFmpeg декодує від ключового кадру й відкидає
     /// кадри з часом < (start − ½) / fps.
     pub fn open(tools: &Tools, path: &Path, info: &VideoInfo, start: u64) -> Result<Self, String> {
+        Self::open_scaled(tools, path, info, start, None)
+    }
+
+    /// Як [`FrameReader::open`], але кадри зменшує сам FFmpeg до `size` (проксі для
+    /// відтворення великих відео: менше даних через канал і без зменшення в програмі).
+    pub fn open_scaled(
+        tools: &Tools,
+        path: &Path,
+        info: &VideoInfo,
+        start: u64,
+        size: Option<(u32, u32)>,
+    ) -> Result<Self, String> {
+        let (width, height) = size.unwrap_or((info.width, info.height));
         let mut cmd = quiet(&tools.ffmpeg);
         cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin"]);
         if start > 0 {
@@ -28,10 +41,13 @@ impl FrameReader {
             .arg(path)
             // Кадри як є: інакше після пошуку вихід «вирівнюється» під сталу частоту й перший
             // кадр дублюється — далі все зсунуто на кадр.
+            .args(["-an", "-sn", "-dn"])
+            .args(
+                size.map(|(w, h)| ["-vf".to_string(), format!("scale={w}:{h}:flags=area")])
+                    .into_iter()
+                    .flatten(),
+            )
             .args([
-                "-an",
-                "-sn",
-                "-dn",
                 "-fps_mode",
                 "passthrough",
                 "-f",
@@ -47,10 +63,15 @@ impl FrameReader {
         Ok(Self {
             child,
             stdout,
-            width: info.width,
-            height: info.height,
+            width,
+            height,
             next_index: start,
         })
+    }
+
+    /// Розмір кадрів, які повертає читач.
+    pub fn dimensions(&self) -> (u32, u32) {
+        (self.width, self.height)
     }
 
     /// Пропустити кадр без виділення пам'яті під зображення.

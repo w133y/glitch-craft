@@ -16,6 +16,16 @@ fn dim(v: u32, s: f64) -> u32 {
     ((v as f64 * s).floor() as u32).max(1)
 }
 
+/// Розмір після [`scale_image`] з коефіцієнтом [`preview_scale`].
+pub fn scaled_dims(w: u32, h: u32, max_px: u64) -> (u32, u32) {
+    let s = preview_scale(w, h, max_px);
+    if s >= 1.0 {
+        (w, h)
+    } else {
+        (dim(w, s), dim(h, s))
+    }
+}
+
 pub fn scale_image(img: &Image, s: f64) -> Image {
     if s >= 1.0 {
         return img.clone();
