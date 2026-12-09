@@ -24,10 +24,17 @@ pub(crate) fn builtin_emoji() -> &'static FontArc {
     })
 }
 
-/// Свій шрифт за шляхом (кеш; нечитабельний файл — `None`, тоді вбудований).
+/// Префікс параметра шрифту для встановленого в системі шрифту: `sys:<родина>`.
+pub const SYSTEM_FONT: &str = "sys:";
+
+/// Свій шрифт: файл за шляхом або `sys:<родина>` із системи (кеш; нечитабельний — `None`,
+/// тоді вбудований).
 fn custom_font(path: &str) -> Option<FontArc> {
     if path.is_empty() {
         return None;
+    }
+    if let Some(family) = path.strip_prefix(SYSTEM_FONT) {
+        return crate::typeset::system_font(family);
     }
     static CACHE: OnceLock<Mutex<HashMap<String, Option<FontArc>>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
@@ -215,7 +222,141 @@ pub const CHARSETS: &[(&str, &str)] = &[
         "dense",
         " .'`^\",:;Il!i><~+_-?][}{1)(|/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$",
     ),
+    // Знаки з виразною формою (лінії, кути, дуги) — для розташування «за формою».
+    (
+        "detailed",
+        " .,:;'`\"^-_~=+*<>/\\|()[]{}!?ilI1tfjrxnuvcztLJ7YTVvXAoaeCOQ0UHNMW#%&@$8",
+    ),
 ];
+
+// ---------- Розташування «за формою» ----------
+
+/// Ділянки клітинки для порівняння форми: SX × SY.
+const SX: usize = 3;
+const SY: usize = 4;
+const NS: usize = SX * SY;
+
+/// Межі ділянки `i` з `n` на відрізку довжини `len` (цілі пікселі, хоч один).
+fn part(len: u32, n: usize, i: usize) -> (u32, u32) {
+    let a = (len as usize * i / n) as u32;
+    let b = ((len as usize * (i + 1) / n) as u32)
+        .max(a + 1)
+        .min(len.max(1));
+    (a.min(b.saturating_sub(1)), b)
+}
+
+/// Форма гліфа: покриття по ділянках і середнє.
+struct GlyphShape {
+    ch: char,
+    v: [f32; NS],
+    mean: f32,
+}
+
+/// Форми гліфів набору (без повторів), нормовані так, що найщільніший має середнє 1.
+fn glyph_shapes(font: &FontArc, set: &[char], cw: u32, ch: u32, smooth: bool) -> Vec<GlyphShape> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out: Vec<GlyphShape> = set
+        .iter()
+        .filter(|c| seen.insert(**c))
+        .map(|&c| {
+            let bm = glyph_cell(font, c, cw, ch);
+            let mut v = [0.0f32; NS];
+            for (j, item) in v.iter_mut().enumerate() {
+                let ((x0, x1), (y0, y1)) = (part(cw, SX, j % SX), part(ch, SY, j / SX));
+                let mut acc = 0.0;
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        let c = bm.data[(y * cw + x) as usize];
+                        // Без згладжування гліф малюється за порогом 0,5 — рахуємо те, що видно.
+                        acc += if smooth { c } else { (c >= 0.5) as u8 as f32 };
+                    }
+                }
+                *item = acc / ((x1 - x0) * (y1 - y0)) as f32;
+            }
+            let mean = v.iter().sum::<f32>() / NS as f32;
+            GlyphShape { ch: c, v, mean }
+        })
+        .collect();
+    let top = out.iter().map(|g| g.mean).fold(0.0f32, f32::max);
+    if top > 0.0 {
+        for g in &mut out {
+            g.v = g.v.map(|x| (x / top).min(1.0));
+            g.mean /= top;
+        }
+    }
+    out
+}
+
+/// Щільність по ділянках кожної клітинки (0 — фон, 1 — повне «чорнило»).
+fn cell_regions(
+    img: &Image,
+    cw: u32,
+    ch: u32,
+    cols: u32,
+    rows: u32,
+    dens: &(dyn Fn(f32) -> f32 + Sync),
+) -> Vec<[f32; NS]> {
+    let (w, h) = img.dimensions();
+    (0..rows * cols)
+        .into_par_iter()
+        .map(|i| {
+            let (cx, cy) = (i % cols, i / cols);
+            let mut v = [0.0f32; NS];
+            let mut cell_acc = (0.0f32, 0.0f32);
+            let mut empty = [false; NS];
+            for (j, item) in v.iter_mut().enumerate() {
+                let ((x0, x1), (y0, y1)) = (part(cw, SX, j % SX), part(ch, SY, j / SX));
+                let (mut acc, mut n) = (0.0f32, 0.0f32);
+                for y in (cy * ch + y0)..(cy * ch + y1).min(h) {
+                    for x in (cx * cw + x0)..(cx * cw + x1).min(w) {
+                        let p = img.get_pixel(x, y);
+                        acc += dens(lum([p[0] as f32, p[1] as f32, p[2] as f32]));
+                        n += 1.0;
+                    }
+                }
+                if n > 0.0 {
+                    *item = acc / n;
+                    cell_acc = (cell_acc.0 + acc, cell_acc.1 + n);
+                } else {
+                    empty[j] = true;
+                }
+            }
+            // Ділянки за краєм кадру — середнє клітинки.
+            let m = cell_acc.0 / cell_acc.1.max(1.0);
+            for j in 0..NS {
+                if empty[j] {
+                    v[j] = m;
+                }
+            }
+            v
+        })
+        .collect()
+}
+
+/// Найкращий гліф для клітинки: покриття по ділянках близьке до `v` (відхилення від середнього
+/// посилені в `gain` разів), а середнє — до `m` (тон).
+fn best_glyph<'a>(
+    shapes: &'a [GlyphShape],
+    v: &[f32; NS],
+    m: f32,
+    weight: f32,
+    gain: f32,
+) -> &'a GlyphShape {
+    let m0 = v.iter().sum::<f32>() / NS as f32;
+    let target: [f32; NS] = std::array::from_fn(|i| m + (v[i] - m0) * gain);
+    shapes
+        .iter()
+        .min_by(|a, b| {
+            let score = |g: &GlyphShape| {
+                let tone = (g.mean - m).powi(2);
+                let shape: f32 =
+                    (0..NS).map(|i| (target[i] - g.v[i]).powi(2)).sum::<f32>() / NS as f32;
+                tone * 2.0 + weight * shape
+            };
+            score(a).total_cmp(&score(b))
+        })
+        .expect("non-empty charset")
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Background {
@@ -236,8 +377,12 @@ pub struct Cell {
 pub struct Grid {
     pub cols: u32,
     pub rows: u32,
+    /// Крок сітки (символ разом із відступами).
     pub cell_w: u32,
     pub cell_h: u32,
+    /// Розмір символу (без відступів).
+    pub glyph_w: u32,
+    pub glyph_h: u32,
     pub cells: Vec<Cell>,
     pub bg: Background,
 }
@@ -373,7 +518,8 @@ fn hash(seed: u64, a: u32, b: u32, k: u32) -> f32 {
 /// Сітка ASCII для картинки (після «перед ефектом»).
 pub fn ascii_grid(img: &Image, p: &ParamMap, pal: &Palette) -> Grid {
     let font = custom_font(p.text("font")).unwrap_or_else(|| builtin_mono().clone());
-    let (cw, ch) = cell_metrics(&font, p.num("cellSize").round().max(2.0) as u32);
+    let (gw, gh) = cell_metrics(&font, p.num("cellSize").round().max(2.0) as u32);
+    let (cw, ch) = pitch(p, gw, gh);
     let (cols, rows, stats) = cell_stats(img, cw, ch);
     let (bg, bright_bg, bg_col) = background(p, pal);
     let set: Vec<char> = match p.text("charset") {
@@ -387,6 +533,19 @@ pub fn ascii_grid(img: &Image, p: &ParamMap, pal: &Palette) -> Grid {
     };
     let phrase: Vec<char> = p.text("text").chars().collect();
     let text_mode = p.text("mode") == "text" && phrase.iter().any(|c| !c.is_whitespace());
+    // «За формою»: форми гліфів і щільність по ділянках клітинок.
+    let shape = (!text_mode && p.text("placement") != "brightness" && !set.is_empty()).then(|| {
+        let k = (p.num("contrast") / 100.0) as f32;
+        let flip = bright_bg != p.flag("invert");
+        let dens = move |l: f32| {
+            let d = ((l - 0.5) * k + 0.5).clamp(0.0, 1.0);
+            if flip { 1.0 - d } else { d }
+        };
+        (
+            glyph_shapes(&font, &set, gw, gh, p.flag("smooth")),
+            cell_regions(img, cw, ch, cols, rows, &dens),
+        )
+    });
     let threshold = (p.num("threshold") / 100.0) as f32;
     let repeat = p.flag("repeat");
     // Між повторами — пробіл, якщо фраза ним не закінчується.
@@ -431,6 +590,9 @@ pub fn ascii_grid(img: &Image, p: &ParamMap, pal: &Palette) -> Grid {
                         }
                     }
                 }
+            } else if shape.is_some() {
+                // Розташування «за формою» — після циклу (дизеринг потребує сусідів).
+                ' '
             } else {
                 let i = (d * (set.len() - 1) as f32).round() as usize;
                 set[i.min(set.len() - 1)]
@@ -442,13 +604,58 @@ pub fn ascii_grid(img: &Image, p: &ParamMap, pal: &Palette) -> Grid {
             });
         }
     }
+    if let Some((shapes, regions)) = &shape {
+        place_by_shape(p, shapes, regions, cols, rows, &mut cells);
+    }
     Grid {
         cols,
         rows,
         cell_w: cw,
         cell_h: ch,
+        glyph_w: gw,
+        glyph_h: gh,
         cells,
         bg,
+    }
+}
+
+/// Символи «за формою», з дизерингом символів (похибка тону — сусідам, як у Флойда — Стейнберга).
+fn place_by_shape(
+    p: &ParamMap,
+    shapes: &[GlyphShape],
+    regions: &[[f32; NS]],
+    cols: u32,
+    rows: u32,
+    cells: &mut [Cell],
+) {
+    let detail = (p.num("detail") / 100.0) as f32;
+    let (weight, gain) = (detail * 2.0, 1.0 + detail * 1.5);
+    let dither = p.flag("ditherChars");
+    let (cols, rows) = (cols as usize, rows as usize);
+    let mut err = vec![0.0f32; cols * rows];
+    for cy in 0..rows {
+        for cx in 0..cols {
+            let i = cy * cols + cx;
+            let v = &regions[i];
+            let m0 = v.iter().sum::<f32>() / NS as f32;
+            let m = (m0 + err[i]).clamp(-0.5, 1.5);
+            let g = best_glyph(shapes, v, m, weight, gain);
+            cells[i].ch = g.ch;
+            cells[i].density = m0;
+            if dither {
+                let e = m - g.mean;
+                let mut push = |dx: isize, dy: usize, k: f32| {
+                    let x = cx as isize + dx;
+                    if x >= 0 && (x as usize) < cols && cy + dy < rows {
+                        err[(cy + dy) * cols + x as usize] += e * k;
+                    }
+                };
+                push(1, 0, 7.0 / 16.0);
+                push(-1, 1, 3.0 / 16.0);
+                push(0, 1, 5.0 / 16.0);
+                push(1, 1, 1.0 / 16.0);
+            }
+        }
     }
 }
 
@@ -533,45 +740,158 @@ pub fn to_html(g: &Grid, title: &str) -> String {
     format!(
         "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>{}</title></head>\n\
          <body style=\"margin:0;background:{bg}\">\n\
-         <pre style=\"margin:0;padding:16px;font:{}px/1 monospace\">{body}</pre>\n\
+         <pre style=\"margin:0;padding:16px;font:{}px/{} monospace{}\">{body}</pre>\n\
          </body></html>\n",
         esc(title),
-        g.cell_h,
+        g.glyph_h,
+        g.cell_h as f32 / g.glyph_h.max(1) as f32,
+        if g.cell_w == g.glyph_w {
+            String::new()
+        } else {
+            format!(";letter-spacing:{}px", g.cell_w as i64 - g.glyph_w as i64)
+        },
     )
 }
 
-/// Перетворення клітинки з тремтінням: поворот і зсув (детерміновано за seed).
-struct Jitter {
-    amount: f32,
+/// Крок сітки з відступами між символами (`spacingX`, `spacingY` у % від розміру символу).
+fn pitch(p: &ParamMap, gw: u32, gh: u32) -> (u32, u32) {
+    let f = |g: u32, s: f64| ((g as f64 * (1.0 + s / 100.0)).round() as u32).max(1);
+    (f(gw, p.num("spacingX")), f(gh, p.num("spacingY")))
+}
+
+/// Розкладка символів: крок сітки, розмір, поворот, тремтіння й випадкові зміни
+/// (детерміновано за seed).
+struct Layout {
+    /// Крок сітки (клітинка разом із відступами).
+    pitch: (u32, u32),
+    /// Розмір символу при масштабі 1.
+    glyph: (f32, f32),
+    scale: f32,
+    /// Найбільший додатковий масштаб відбитка (у «Своїй формі» — «Макс. розмір»).
+    grow: f32,
+    size_rand: f32,
+    rot: f32,
+    rot_rand: f32,
+    off_rand: f32,
+    row_shift: f32,
+    jitter: f32,
     seed: u64,
 }
 
-impl Jitter {
-    /// Координати в системі відбитка (центр клітинки — 0,0) для локальної точки клітинки.
-    fn map(&self, cx: u32, cy: u32, x: f32, y: f32, cw: f32, ch: f32) -> (f32, f32) {
-        if self.amount <= 0.0 {
-            return (x, y);
-        }
-        let a = (hash(self.seed, cx, cy, 1) - 0.5) * 2.0 * self.amount * 0.7;
-        let dx = (hash(self.seed, cx, cy, 2) - 0.5) * self.amount * 0.5 * cw;
-        let dy = (hash(self.seed, cx, cy, 3) - 0.5) * self.amount * 0.5 * ch;
-        let (s, c) = (-a).sin_cos();
-        let (x, y) = (x - dx, y - dy);
-        (x * c - y * s, x * s + y * c)
+/// Перетворення однієї клітинки: зсув центру, поворот (sin, cos) і 1/масштаб.
+#[derive(Clone, Copy)]
+struct Xf {
+    dx: f32,
+    dy: f32,
+    sin: f32,
+    cos: f32,
+    inv: f32,
+}
+
+impl Xf {
+    /// Точка відносно центру клітинки → координати в системі символу (центр — 0,0).
+    fn map(&self, x: f32, y: f32) -> (f32, f32) {
+        let (x, y) = (x - self.dx, y - self.dy);
+        (
+            (x * self.cos - y * self.sin) * self.inv,
+            (x * self.sin + y * self.cos) * self.inv,
+        )
     }
 }
 
-/// Спільний рендер сітки: фон, потім «чорнило» за покриттям `cover(cell, x, y)` (x, y — від
-/// центру клітинки в пікселях).
+impl Layout {
+    fn new(p: &ParamMap, seed: u64, pitch: (u32, u32), glyph: (f32, f32)) -> Self {
+        let pc = |k: &str| (p.num(k) / 100.0) as f32;
+        Self {
+            pitch,
+            glyph,
+            scale: pc("glyphScale").max(0.01),
+            grow: 1.0,
+            size_rand: pc("sizeRandom").clamp(0.0, 1.0),
+            rot: (p.num("rotation") as f32).to_radians(),
+            rot_rand: (p.num("rotationRandom") as f32).to_radians(),
+            off_rand: pc("offsetRandom"),
+            row_shift: pc("rowShift"),
+            jitter: pc("jitter"),
+            seed,
+        }
+    }
+
+    /// Найбільший масштаб символу.
+    fn max_scale(&self) -> f32 {
+        self.scale * (1.0 + self.size_rand) * self.grow.max(1.0)
+    }
+
+    fn xf(&self, cx: u32, cy: u32) -> Xf {
+        let (gw, gh) = self.glyph;
+        let (pw, ph) = (self.pitch.0 as f32, self.pitch.1 as f32);
+        let h = |k| hash(self.seed, cx, cy, k);
+        let (mut a, mut dx, mut dy, mut s) = (self.rot, 0.0, 0.0, self.scale);
+        if self.jitter > 0.0 {
+            a += (h(1) - 0.5) * 2.0 * self.jitter * 0.7;
+            dx += (h(2) - 0.5) * self.jitter * 0.5 * gw;
+            dy += (h(3) - 0.5) * self.jitter * 0.5 * gh;
+        }
+        if self.rot_rand > 0.0 {
+            a += (h(4) - 0.5) * 2.0 * self.rot_rand;
+        }
+        if self.size_rand > 0.0 {
+            s *= 1.0 + (h(5) - 0.5) * 2.0 * self.size_rand;
+        }
+        if self.off_rand > 0.0 {
+            dx += (h(6) - 0.5) * self.off_rand * pw;
+            dy += (h(7) - 0.5) * self.off_rand * ph;
+        }
+        if cy % 2 == 1 {
+            dx += self.row_shift * pw;
+        }
+        let (sin, cos) = (-a).sin_cos();
+        Xf {
+            dx,
+            dy,
+            sin,
+            cos,
+            inv: 1.0 / s.max(1e-3),
+        }
+    }
+
+    /// Скільки сусідніх клітинок (по x, по y) може зачепити символ.
+    fn reach(&self) -> (u32, u32) {
+        let s = self.max_scale();
+        let (hw, hh) = (self.glyph.0 * s / 2.0, self.glyph.1 * s / 2.0);
+        let rotated = self.rot != 0.0 || self.rot_rand > 0.0 || self.jitter > 0.0;
+        let (ex, ey) = if rotated {
+            let r = hw.hypot(hh);
+            (r, r)
+        } else {
+            (hw, hh)
+        };
+        let (pw, ph) = (self.pitch.0 as f32, self.pitch.1 as f32);
+        let ex =
+            ex + self.jitter * 0.25 * self.glyph.0 + self.off_rand * 0.5 * pw + self.row_shift * pw;
+        let ey = ey + self.jitter * 0.25 * self.glyph.1 + self.off_rand * 0.5 * ph;
+        let r = |e: f32, p: f32| (((e - p / 2.0) / p - 1e-4).ceil().max(0.0) as u32).min(3);
+        (r(ex, pw), r(ey, ph))
+    }
+}
+
+/// Спільний рендер сітки: фон, потім «чорнило» за покриттям `cover(cell, u, v)` (u, v — у
+/// системі символу клітинки). Символ може заходити в сусідні клітинки — береться найщільніший.
 fn paint(
     img: &Image,
     grid: &Grid,
     smooth: bool,
-    cover: &(dyn Fn(&Cell, u32, u32, f32, f32) -> f32 + Sync),
+    lay: &Layout,
+    cover: &(dyn Fn(&Cell, f32, f32) -> f32 + Sync),
 ) -> Image {
     let (w, _) = img.dimensions();
     let mut out = img.clone();
     let (cw, ch) = (grid.cell_w, grid.cell_h);
+    let (cols, rows) = (grid.cols, grid.rows);
+    let xfs: Vec<Xf> = (0..cols * rows)
+        .map(|i| lay.xf(i % cols, i / cols))
+        .collect();
+    let (rx, ry) = lay.reach();
     out.par_chunks_mut((w * 4) as usize)
         .enumerate()
         .for_each(|(y, row)| {
@@ -579,20 +899,29 @@ fn paint(
             let cy = y / ch;
             for x in 0..w {
                 let cx = x / cw;
-                let cell = grid.at(cx, cy);
                 let px = &mut row[(x * 4) as usize..(x * 4 + 4) as usize];
                 let bg = match grid.bg {
                     Background::Solid(c) => c.map(|v| v as f32),
                     Background::Dimmed => [px[0], px[1], px[2]].map(|v| v as f32 * 0.3),
                 };
-                let lx = (x - cx * cw) as f32 + 0.5 - cw as f32 / 2.0;
-                let ly = (y - cy * ch) as f32 + 0.5 - ch as f32 / 2.0;
-                let mut k = cover(cell, cx, cy, lx, ly).clamp(0.0, 1.0);
+                let (mut k, mut fg) = (0.0f32, grid.at(cx, cy).fg);
+                for ny in cy.saturating_sub(ry)..=(cy + ry).min(rows - 1) {
+                    for nx in cx.saturating_sub(rx)..=(cx + rx).min(cols - 1) {
+                        let cell = grid.at(nx, ny);
+                        let lx = (x as i64 - (nx * cw) as i64) as f32 + 0.5 - cw as f32 / 2.0;
+                        let ly = (y as i64 - (ny * ch) as i64) as f32 + 0.5 - ch as f32 / 2.0;
+                        let (u, v) = xfs[(ny * cols + nx) as usize].map(lx, ly);
+                        let c = cover(cell, u, v).clamp(0.0, 1.0);
+                        if c > k {
+                            (k, fg) = (c, cell.fg);
+                        }
+                    }
+                }
                 if !smooth {
                     k = if k >= 0.5 { 1.0 } else { 0.0 };
                 }
                 for i in 0..3 {
-                    px[i] = (bg[i] + (cell.fg[i] as f32 - bg[i]) * k).round() as u8;
+                    px[i] = (bg[i] + (fg[i] as f32 - bg[i]) * k).round() as u8;
                 }
             }
         });
@@ -603,7 +932,8 @@ fn paint(
 pub fn control_shown(effect: &str, control: &str, p: &ParamMap) -> bool {
     let text = p.text("mode") == "text";
     match (effect, control) {
-        ("ascii", "charset") => !text,
+        ("ascii", "charset" | "placement") => !text,
+        ("ascii", "detail" | "ditherChars") => !text && p.text("placement") != "brightness",
         ("ascii", "chars") => !text && p.text("charset") == "custom",
         ("ascii", "text" | "repeat" | "threshold") => text,
         ("shape-grid", "symbol") => p.text("source") != "image",
@@ -634,9 +964,19 @@ static ASCII_META: EffectMeta = EffectMeta {
     controls: &[
         dropdown("mode", "Mode", &["brightness", "text"], "brightness"),
         dropdown(
+            "placement",
+            "Placement",
+            &["brightness", "shape"],
+            "brightness",
+        ),
+        slider("detail", "Detail", 0.0, 100.0, 1.0, 60.0),
+        toggle("ditherChars", "Dither Chars", false),
+        dropdown(
             "charset",
             "Charset",
-            &["standard", "blocks", "binary", "dense", "custom"],
+            &[
+                "standard", "detailed", "blocks", "binary", "dense", "custom",
+            ],
             "standard",
         ),
         text("chars", "Custom Chars", " .:-=+*#%@", 96, false),
@@ -654,6 +994,14 @@ static ASCII_META: EffectMeta = EffectMeta {
         slider("contrast", "Contrast", 20.0, 300.0, 1.0, 100.0),
         toggle("invert", "Invert", false),
         slider("jitter", "Jitter", 0.0, 100.0, 1.0, 0.0),
+        slider("spacingX", "Char Spacing", -50.0, 300.0, 1.0, 0.0),
+        slider("spacingY", "Row Spacing", -50.0, 300.0, 1.0, 0.0),
+        slider("glyphScale", "Symbol Size", 10.0, 400.0, 1.0, 100.0),
+        slider("sizeRandom", "Size Variety", 0.0, 100.0, 1.0, 0.0),
+        slider("rotation", "Rotation", -180.0, 180.0, 1.0, 0.0),
+        slider("rotationRandom", "Random Rotation", 0.0, 180.0, 1.0, 0.0),
+        slider("offsetRandom", "Random Offset", 0.0, 100.0, 1.0, 0.0),
+        slider("rowShift", "Row Offset", 0.0, 100.0, 1.0, 0.0),
         toggle("smooth", "Smooth Edges", false),
         file("font", "Font", FileKind::Font),
     ],
@@ -670,21 +1018,27 @@ impl Effect for Ascii {
         }
         let grid = ascii_grid(img, p, ctx.palette);
         let font = custom_font(p.text("font")).unwrap_or_else(|| builtin_mono().clone());
+        let (gw, gh) = (grid.glyph_w, grid.glyph_h);
+        let lay = Layout::new(
+            p,
+            ctx.seed,
+            (grid.cell_w, grid.cell_h),
+            (gw as f32, gh as f32),
+        );
+        // Збільшені символи — з більших бітмап, щоб краї лишались чіткими.
+        let o = lay.max_scale().ceil().clamp(1.0, 4.0) as u32;
         let mut glyphs: HashMap<char, Bitmap> = HashMap::new();
         for c in &grid.cells {
             glyphs
                 .entry(c.ch)
-                .or_insert_with(|| glyph_cell(&font, c.ch, grid.cell_w, grid.cell_h));
+                .or_insert_with(|| glyph_cell(&font, c.ch, gw * o, gh * o));
         }
-        let jit = Jitter {
-            amount: (p.num("jitter") / 100.0) as f32,
-            seed: ctx.seed,
-        };
-        let (cw, ch) = (grid.cell_w as f32, grid.cell_h as f32);
-        paint(img, &grid, p.flag("smooth"), &|cell, cx, cy, x, y| {
-            let g = &glyphs[&cell.ch];
-            let (u, v) = jit.map(cx, cy, x, y, cw, ch);
-            g.sample(u + cw / 2.0, v + ch / 2.0)
+        let (of, hw, hh) = (o as f32, (gw * o) as f32 / 2.0, (gh * o) as f32 / 2.0);
+        paint(img, &grid, p.flag("smooth"), &lay, &|cell, u, v| {
+            if cell.ch == ' ' {
+                return 0.0;
+            }
+            glyphs[&cell.ch].sample(u * of + hw, v * of + hh)
         })
     }
 }
@@ -722,6 +1076,14 @@ static SHAPE_META: EffectMeta = EffectMeta {
         slider("contrast", "Contrast", 20.0, 300.0, 1.0, 100.0),
         toggle("invert", "Invert", false),
         slider("jitter", "Jitter", 0.0, 100.0, 1.0, 0.0),
+        slider("spacingX", "Char Spacing", -50.0, 300.0, 1.0, 0.0),
+        slider("spacingY", "Row Spacing", -50.0, 300.0, 1.0, 0.0),
+        slider("glyphScale", "Symbol Size", 10.0, 400.0, 1.0, 100.0),
+        slider("sizeRandom", "Size Variety", 0.0, 100.0, 1.0, 0.0),
+        slider("rotation", "Rotation", -180.0, 180.0, 1.0, 0.0),
+        slider("rotationRandom", "Random Rotation", 0.0, 180.0, 1.0, 0.0),
+        slider("offsetRandom", "Random Offset", 0.0, 100.0, 1.0, 0.0),
+        slider("rowShift", "Row Offset", 0.0, 100.0, 1.0, 0.0),
         toggle("smooth", "Smooth Edges", false),
     ],
 };
@@ -745,7 +1107,8 @@ impl Effect for ShapeGrid {
                 glyph_fit(builtin_mono(), sym, STAMP)
             });
         let cell = p.num("cellSize").round().max(2.0) as u32;
-        let (cols, rows, stats) = cell_stats(img, cell, cell);
+        let (pw, ph) = pitch(p, cell, cell);
+        let (cols, rows, stats) = cell_stats(img, pw, ph);
         let pal = ctx.palette;
         let (bg, bright_bg, bg_col) = background(p, pal);
         let cells = stats
@@ -759,8 +1122,10 @@ impl Effect for ShapeGrid {
         let grid = Grid {
             cols,
             rows,
-            cell_w: cell,
-            cell_h: cell,
+            cell_w: pw,
+            cell_h: ph,
+            glyph_w: cell,
+            glyph_h: cell,
             cells,
             bg,
         };
@@ -769,12 +1134,10 @@ impl Effect for ShapeGrid {
             (p.num("minSize") / 100.0) as f32,
             (p.num("maxSize") / 100.0) as f32,
         );
-        let jit = Jitter {
-            amount: (p.num("jitter") / 100.0) as f32,
-            seed: ctx.seed,
-        };
         let cf = cell as f32;
-        paint(img, &grid, p.flag("smooth"), &|c, cx, cy, x, y| {
+        let mut lay = Layout::new(p, ctx.seed, (pw, ph), (cf, cf));
+        lay.grow = hi.max(lo);
+        paint(img, &grid, p.flag("smooth"), &lay, &|c, u, v| {
             let (size, alpha) = if by_size {
                 (lo + (hi - lo.min(hi)) * c.density, 1.0)
             } else {
@@ -783,7 +1146,6 @@ impl Effect for ShapeGrid {
             if size <= 0.001 || c.density <= 0.0 {
                 return 0.0;
             }
-            let (u, v) = jit.map(cx, cy, x, y, cf, cf);
             let k = STAMP as f32 / (size * cf);
             stamp.sample(u * k + STAMP as f32 / 2.0, v * k + STAMP as f32 / 2.0) * alpha
         })
@@ -939,6 +1301,66 @@ mod tests {
             for id in ids {
                 assert!(m.controls.iter().any(|c| c.id == *id), "{id}");
             }
+        }
+    }
+
+    #[test]
+    fn spacing_sets_the_pitch_and_big_symbols_reach_neighbours() {
+        let base = defaults(ASCII_META.controls)
+            .with("background", "black")
+            .with("cellSize", 10.0);
+        let g0 = ascii_grid(&grad(200, 60), &base, &pal());
+        assert_eq!((g0.cell_w, g0.cell_h), (g0.glyph_w, g0.glyph_h));
+        let p = base.clone().with("spacingX", 100.0).with("spacingY", 50.0);
+        let g = ascii_grid(&grad(200, 60), &p, &pal());
+        assert_eq!((g.glyph_w, g.glyph_h), (g0.glyph_w, g0.glyph_h));
+        assert_eq!(g.cell_w, g.glyph_w * 2);
+        assert_eq!(g.cell_h, 15);
+        assert!(g.cols < g0.cols && g.rows < g0.rows);
+        assert!(to_html(&g, "t").contains("letter-spacing"));
+        assert!(!to_html(&g0, "t").contains("letter-spacing"));
+
+        let glyph = (6.0, 10.0);
+        assert_eq!(Layout::new(&base, 1, (6, 10), glyph).reach(), (0, 0));
+        let big = base.clone().with("glyphScale", 300.0);
+        let (rx, ry) = Layout::new(&big, 1, (6, 10), glyph).reach();
+        assert!(rx >= 1 && ry >= 1);
+        // Збільшений символ малюється й за межами своєї клітинки (сусід — порожній).
+        let one = Image::from_fn(60, 60, |x, y| {
+            let v = if (20..40).contains(&x) && (20..40).contains(&y) {
+                255
+            } else {
+                0
+            };
+            image::Rgba([v, v, v, 255])
+        });
+        let ctx = EffectCtx {
+            palette: &pal(),
+            seed: 1,
+            phase: 0.0,
+            accel: None,
+        };
+        let sg = defaults(SHAPE_META.controls)
+            .with("background", "black")
+            .with("symbol", "■")
+            .with("cellSize", 20.0)
+            .with("sizeByBrightness", false);
+        let lit = |img: &Image| (0..60).filter(|&x| img.get_pixel(x, 30)[0] > 128).count();
+        let small = ShapeGrid.apply(&one, &ctx, &sg);
+        let large = ShapeGrid.apply(&one, &ctx, &sg.with("glyphScale", 250.0));
+        assert!(
+            lit(&large) > lit(&small) + 15,
+            "{} {}",
+            lit(&large),
+            lit(&small)
+        );
+    }
+
+    #[test]
+    fn system_fonts_load_by_family() {
+        assert!(custom_font("sys:No Such Font Family 123").is_none());
+        if let Some(f) = crate::typeset::families().first() {
+            assert!(custom_font(&format!("{SYSTEM_FONT}{f}")).is_some(), "{f}");
         }
     }
 
