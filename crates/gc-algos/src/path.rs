@@ -1,9 +1,9 @@
-//! Растр шару-контуру: заливка (even-odd) і обведення з антиаліасингом у межах контуру.
+//! The raster of a path layer: fill (even-odd) and an anti-aliased stroke within the path.
 use crate::typeset::Raster;
 use gc_core::Image;
 use gc_core::path::{PathLayer, coverage, stroke_coverage};
 
-/// Растр шару в документі `w × h`; `None` — нічого не видно.
+/// The layer raster in a `w × h` document; `None` — nothing is visible.
 pub fn rasterize(p: &PathLayer, w: u32, h: u32) -> Option<Raster> {
     let line = p.polyline();
     if line.is_empty() || (p.fill.is_none() && p.stroke.is_none()) {
@@ -51,7 +51,7 @@ pub fn rasterize(p: &PathLayer, w: u32, h: u32) -> Option<Raster> {
         let i = (y * bw + x) as usize;
         let cf = fill.get(i).copied().unwrap_or(0.0).clamp(0.0, 1.0);
         let cs = stroke.get(i).copied().unwrap_or(0.0).clamp(0.0, 1.0);
-        // Обведення поверх заливки.
+        // The stroke over the fill.
         let a = cs + cf * (1.0 - cs);
         if a <= 0.0 {
             return image::Rgba([0; 4]);

@@ -21,7 +21,7 @@ pub fn to_f32_buf(img: &Image) -> Vec<[f32; 3]> {
     img.pixels().map(px_f32).collect()
 }
 
-/// Детермінований хеш-шум у [0, 1).
+/// Deterministic hash noise in [0, 1).
 pub fn hash2(x: u32, y: u32, seed: u64) -> f32 {
     let mut h = (x as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
         ^ (y as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
@@ -55,7 +55,7 @@ pub fn fbm(x: f32, y: f32, seed: u64, octaves: u32) -> f32 {
     sum / norm
 }
 
-/// Усереднення блоками s×s (крайні блоки неповні).
+/// Averaging in s×s blocks (edge blocks are partial).
 pub fn downscale_box(img: &Image, s: u32) -> Image {
     let (w, h) = img.dimensions();
     Image::from_fn(w.div_ceil(s), h.div_ceil(s), |bx, by| {
@@ -77,7 +77,7 @@ pub fn upscale_nearest(img: &Image, w: u32, h: u32, s: u32) -> Image {
     Image::from_fn(w, h, |x, y| *img.get_pixel(x / s, y / s))
 }
 
-/// Зсуває RGB на `t` (−1…1, частка повного діапазону).
+/// Shifts RGB by `t` (−1…1, a fraction of the full range).
 pub fn shift_luma(img: &mut Image, t: f32) {
     let d = (t * 255.0).round() as i32;
     for p in img.pixels_mut() {
@@ -87,7 +87,7 @@ pub fn shift_luma(img: &mut Image, t: f32) {
     }
 }
 
-/// Паралельне попіксельне відображення `f(x, y, rgb) -> Rgb`. Альфа зберігається.
+/// A parallel per-pixel map `f(x, y, rgb) -> Rgb`. Alpha is preserved.
 pub fn map_pixels(img: &Image, f: impl Fn(u32, u32, [f32; 3]) -> Rgb + Sync) -> Image {
     let w = img.width() as usize;
     let mut out = img.clone();
@@ -111,8 +111,8 @@ pub fn map_pixels(img: &Image, f: impl Fn(u32, u32, [f32; 3]) -> Rgb + Sync) -> 
     out
 }
 
-/// Кожен піксель отримує колір `map(середній колір клітинки)`; клітинку визначає `key`.
-/// Альфа зберігається.
+/// Each pixel gets the colour `map(the cell's average colour)`; the cell is defined by `key`.
+/// Alpha is preserved.
 pub fn map_cells<K: Hash + Eq + Copy>(
     img: &Image,
     key: impl Fn(u32, u32) -> K,
@@ -144,7 +144,7 @@ pub fn map_cells<K: Hash + Eq + Copy>(
     out
 }
 
-/// Клітинка → найближчий колір палітри до її середнього кольору.
+/// Cell → the palette colour nearest to its average colour.
 pub fn fill_cells<K: Hash + Eq + Copy>(
     img: &Image,
     pal: &Palette,
@@ -156,19 +156,19 @@ pub fn fill_cells<K: Hash + Eq + Copy>(
     })
 }
 
-/// Клітинка → її середній колір (без палітри).
+/// Cell → its average colour (without a palette).
 pub fn mean_cells<K: Hash + Eq + Copy>(img: &Image, key: impl Fn(u32, u32) -> K) -> Image {
     map_cells(img, key, |c| c.map(|v| (v * 255.0).round() as u8))
 }
 
-/// Найтемніший і найсвітліший кольори палітри.
+/// The darkest and lightest palette colours.
 pub fn darkest_lightest(pal: &Palette) -> (Rgb, Rgb) {
     let mut v = pal.colors.clone();
     v.sort_by(|a, b| a.luma().total_cmp(&b.luma()));
     (v[0], v[v.len() - 1])
 }
 
-/// Попіксельне відображення `f(x, y, rgb) -> [f32;3]`, потім найближчий колір палітри.
+/// A per-pixel map `f(x, y, rgb) -> [f32;3]`, then the nearest palette colour.
 pub fn map_palette(
     img: &Image,
     pal: &Palette,
@@ -177,12 +177,12 @@ pub fn map_palette(
     map_pixels(img, |x, y, c| pal.nearest(f(x, y, c)))
 }
 
-/// Яскравість кожного пікселя (0..1), row-major.
+/// The brightness of each pixel (0..1), row-major.
 pub fn luma_buf(img: &Image) -> Vec<f32> {
     img.pixels().map(|p| luma(px_f32(p))).collect()
 }
 
-/// Модуль градієнта Собеля (≈0..1 для різких країв), межі — clamp.
+/// Sobel gradient magnitude (≈0..1 for sharp edges), borders — clamp.
 pub fn sobel(l: &[f32], w: u32, h: u32) -> Vec<f32> {
     let (wi, hi) = (w as i64, h as i64);
     let at = |x: i64, y: i64| l[(y.clamp(0, hi - 1) * wi + x.clamp(0, wi - 1)) as usize];
@@ -202,7 +202,7 @@ pub fn sobel(l: &[f32], w: u32, h: u32) -> Vec<f32> {
         .collect()
 }
 
-/// Сепарабельне box-розмиття радіуса `r` (r = 0 — копія).
+/// A separable box blur of radius `r` (r = 0 — a copy).
 pub fn box_blur(l: &[f32], w: u32, h: u32, r: u32) -> Vec<f32> {
     if r == 0 {
         return l.to_vec();
@@ -227,7 +227,7 @@ pub fn box_blur(l: &[f32], w: u32, h: u32, r: u32) -> Vec<f32> {
     pass(&pass(l, true), false)
 }
 
-/// Радіуси трьох box-фільтрів, що разом наближають гаусс із σ (Kutskir).
+/// The radii of three box filters that together approximate a Gaussian with σ (Kutskir).
 pub fn gauss_box_radii(sigma: f32) -> [usize; 3] {
     let n = 3.0;
     let w_ideal = (12.0 * sigma * sigma / n + 1.0).sqrt();
@@ -242,7 +242,7 @@ pub fn gauss_box_radii(sigma: f32) -> [usize; 3] {
     [0, 1, 2].map(|i| (((if i < m { wl } else { wu }) - 1) / 2).max(0) as usize)
 }
 
-/// Ковзне середнє по рядках з «продовженням» країв (однотонне лишається однотонним).
+/// A running average along rows with "extended" edges (a flat colour stays flat).
 fn box_rows(buf: &mut [[f32; 3]], w: usize, r: usize) {
     if r == 0 {
         return;
@@ -278,7 +278,7 @@ fn transpose(buf: &[[f32; 3]], w: usize, h: usize) -> Vec<[f32; 3]> {
     out
 }
 
-/// Гаусове розмиття RGB-буфера (3 проходи box-фільтра), σ у пікселях.
+/// A Gaussian blur of an RGB buffer (3 box filter passes), σ in pixels.
 pub fn gaussian_rgb(buf: &[[f32; 3]], w: u32, h: u32, sigma: f32) -> Vec<[f32; 3]> {
     let (w, h) = (w as usize, h as usize);
     if sigma <= 0.0 || w == 0 || h == 0 {

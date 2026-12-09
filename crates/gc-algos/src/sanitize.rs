@@ -1,5 +1,5 @@
-//! Санітизація завантажених шарів за схемами ефектів: невідомі алгоритми прибираються,
-//! параметри затискаються в межі, невідомі ключі відкидаються.
+//! Sanitising loaded layers against the effect schemas: unknown algorithms are removed,
+//! parameters are clamped to their bounds, unknown keys are dropped.
 use crate::registry::get;
 use gc_core::{Layer, LayerKind, params::sanitize};
 

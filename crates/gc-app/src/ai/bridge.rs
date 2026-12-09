@@ -1,7 +1,7 @@
-//! Живий місток: програма слухає `127.0.0.1` на випадковому порту, MCP-сервер надсилає
-//! інструменти JSON-рядками з токеном; програма виконує їх у своєму кадрі.
+//! Live bridge: the app listens on `127.0.0.1` on a random port, the MCP server sends
+//! tools as JSON lines with a token; the app runs them in its own frame.
 //!
-//! Файл `ai-bridge.json` у теці налаштувань: `{port, token, pid}`.
+//! The `ai-bridge.json` file in the settings folder: `{port, token, pid}`.
 use super::engine::Reply;
 use base64::Engine as _;
 use serde_json::{Value, json};
@@ -16,7 +16,7 @@ use std::time::Duration;
 
 pub const FILE: &str = "ai-bridge.json";
 
-/// Запит, що чекає виконання в кадрі програми.
+/// A request waiting to be run in the app frame.
 pub struct Job {
     pub tool: String,
     pub args: Value,
@@ -38,7 +38,7 @@ pub struct Bridge {
     stop: Arc<AtomicBool>,
 }
 
-/// 256 біт із ключів SipHash, які std бере з генератора ОС.
+/// 256 bits from SipHash keys, which std takes from the OS generator.
 fn random_token() -> String {
     (0..4)
         .map(|i| {
@@ -119,7 +119,7 @@ fn serve(
 }
 
 impl Bridge {
-    /// Почати слухати; файл моста пишеться в `dir` (якщо є).
+    /// Start listening; the bridge file is written to `dir` (if any).
     pub fn start(dir: Option<&Path>, repaint: Option<egui::Context>) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let port = listener.local_addr()?.port();
@@ -170,12 +170,12 @@ impl Bridge {
         })
     }
 
-    /// Скільки MCP-серверів зараз підключено.
+    /// How many MCP servers are connected now.
     pub fn clients(&self) -> usize {
         self.clients.load(Ordering::Relaxed)
     }
 
-    /// Наступний запит (не блокує).
+    /// The next request (non-blocking).
     pub fn try_job(&self) -> Option<Job> {
         self.jobs.try_recv().ok()
     }
@@ -184,9 +184,9 @@ impl Bridge {
 impl Drop for Bridge {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        // Розбудити `accept`, щоб потік завершився.
+        // Wake `accept` so the thread finishes.
         let _ = TcpStream::connect((Ipv4Addr::LOCALHOST, self.port));
-        // Файл міг уже переписати інший запущений екземпляр — видаляємо лише свій.
+        // Another running instance may already have rewritten the file — remove only our own.
         if let Some(f) = &self.file
             && std::fs::read_to_string(f).is_ok_and(|s| s.contains(&self.token))
         {
@@ -195,7 +195,7 @@ impl Drop for Bridge {
     }
 }
 
-/// Клієнт моста (у MCP-сервері): з'єднання з запущеною програмою.
+/// The bridge client (in the MCP server): a connection to the running app.
 pub struct Client {
     token: String,
     stream: TcpStream,
@@ -203,7 +203,7 @@ pub struct Client {
 }
 
 impl Client {
-    /// Прочитати файл моста в `dir` і підключитися.
+    /// Read the bridge file in `dir` and connect.
     pub fn connect(dir: &Path) -> io::Result<Self> {
         let body = std::fs::read_to_string(dir.join(FILE))?;
         let v: Value = serde_json::from_str(&body)?;
@@ -225,7 +225,7 @@ impl Client {
         })
     }
 
-    /// Виконати інструмент у програмі. Зовнішня помилка — зв'язок, внутрішня — інструмента.
+    /// Run a tool in the app. The outer error is the connection, the inner one — the tool's.
     pub fn call(&mut self, tool: &str, args: &Value) -> io::Result<Result<Reply, String>> {
         let req = json!({ "token": self.token, "tool": tool, "args": args });
         write_line(&mut self.stream, &req)?;
@@ -248,7 +248,7 @@ mod tests {
         d
     }
 
-    /// «Фіктивна програма»: кадр обробляє запити, поки клієнт чекає.
+    /// A "fake app": the frame handles requests while the client waits.
     #[test]
     fn fake_app_serves_jobs_and_checks_token() {
         let dir = temp_dir("serve");
@@ -285,7 +285,7 @@ mod tests {
         assert_eq!(ok.png, Some(vec![1, 2, 3]));
         assert_eq!(err.unwrap_err(), "nope");
 
-        // Чужий токен — відмова без виконання.
+        // A wrong token — refused without running.
         let mut s = TcpStream::connect((Ipv4Addr::LOCALHOST, bridge.port)).unwrap();
         write_line(&mut s, &json!({ "token": "x", "tool": "ping" })).unwrap();
         let mut line = String::new();

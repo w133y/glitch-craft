@@ -1,6 +1,6 @@
-//! Дисковий кеш готових кадрів: стиснуті кадри повної роздільності у файлах
-//! `<тека>/<ключ ефектів>/<кадр>.gcf`. Переживає перезапуск програми; межа — байти на диску,
-//! витісняються найдавніші. Запис — у фоновому потоці.
+//! The disk cache of ready frames: compressed full-resolution frames in files
+//! `<folder>/<effect key>/<frame>.gcf`. It survives an app restart; the limit is bytes on disk,
+//! the oldest are evicted. Writing happens on a background thread.
 use crate::cache::{FxKey, Packed};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 const EXT: &str = "gcf";
 
-/// Кадр у черзі на запис.
+/// A frame queued for writing.
 type Job = (FxKey, u64, Arc<Packed>);
 
 #[derive(Default)]
@@ -37,7 +37,7 @@ impl Shared {
         self.dir.join(hex(fx)).join(format!("{frame}.{EXT}"))
     }
 
-    /// Прибрати найдавніші, поки не вкладемося в межу.
+    /// Remove the oldest until we fit the limit.
     fn evict(&self, g: &mut State) {
         while g.used > g.limit {
             let Some((k, (bytes, _))) = g
@@ -96,15 +96,15 @@ fn unhex(s: &str) -> Option<FxKey> {
     Some(k)
 }
 
-/// Кеш кадрів на диску.
+/// The frame cache on disk.
 pub struct DiskCache {
     shared: Arc<Shared>,
     tx: Mutex<Option<Sender<Job>>>,
 }
 
 impl DiskCache {
-    /// Кеш у теці `dir` (створюється за першого запису) з межею `limit` байт. Наявні файли
-    /// підхоплюються; давніші за часом зміни витісняються першими.
+    /// A cache in folder `dir` (created on the first write) with a `limit` byte limit. Existing files
+    /// are picked up; the ones with the oldest modification time are evicted first.
     pub fn open(dir: impl Into<PathBuf>, limit: u64) -> Self {
         let dir = dir.into();
         let mut files = Vec::new();
@@ -123,7 +123,7 @@ impl DiskCache {
                     (Some(frame), Some(m)) => {
                         files.push((m.modified().ok(), fx, frame, m.len()));
                     }
-                    // Недописані тимчасові файли попереднього запуску.
+                    // Unfinished temporary files of the previous run.
                     _ if p.extension().is_some_and(|e| e == "tmp") => {
                         let _ = std::fs::remove_file(&p);
                     }
@@ -164,7 +164,7 @@ impl DiskCache {
         self.shared.lock().index.contains_key(&(*fx, frame))
     }
 
-    /// Кадри стеку `fx`, що є на диску.
+    /// The frames of stack `fx` that are on disk.
     pub fn frames(&self, fx: &FxKey) -> Vec<u64> {
         let mut v: Vec<u64> = self
             .shared
@@ -178,7 +178,7 @@ impl DiskCache {
         v
     }
 
-    /// Прочитати кадр (пошкоджений файл прибирається з кешу).
+    /// Read a frame (a corrupt file is removed from the cache).
     pub fn get(&self, fx: &FxKey, frame: u64) -> Option<Packed> {
         {
             let mut g = self.shared.lock();
@@ -198,7 +198,7 @@ impl DiskCache {
         p
     }
 
-    /// Записати кадр у фоні (якщо його ще немає).
+    /// Write a frame in the background (if it is not there yet).
     pub fn put(&self, fx: FxKey, frame: u64, packed: Arc<Packed>) {
         {
             let mut g = self.shared.lock();
@@ -235,7 +235,7 @@ impl DiskCache {
         }
     }
 
-    /// Дочекатися запису всіх кадрів у черзі.
+    /// Wait until all queued frames are written.
     pub fn flush(&self) {
         while self.shared.queued.load(Ordering::Acquire) > 0 {
             std::thread::sleep(std::time::Duration::from_millis(2));
@@ -256,7 +256,7 @@ impl DiskCache {
         self.shared.evict(&mut g);
     }
 
-    /// Видалити всі кадри з диска.
+    /// Delete all frames from the disk.
     pub fn clear(&self) {
         self.flush();
         let mut g = self.shared.lock();
@@ -310,7 +310,7 @@ mod tests {
         assert_eq!(c.frames(&fx).len(), 2);
         c.clear();
         assert!(c.frames(&fx).is_empty() && c.used() == 0);
-        // Пошкоджений файл не ламає кеш.
+        // A corrupt file does not break the cache.
         c.set_limit(1 << 30);
         c.put(fx, 5, Arc::new(pack(&img(5))));
         c.flush();

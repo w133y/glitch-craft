@@ -1,7 +1,7 @@
-//! Панель «Інспектор»: усе про вибраний шар — шапка (значок, назва, 👁, 🔒) і розділи
-//! «Шар», «Ефект» / «Корекція» / «Зображення», «Параметри», «Перед ефектом», «Постобробка»,
-//! «Розподіл». UI редагує копії даних шару; якщо щось змінилося — `begin_edit` (один крок
-//! історії на серію) і запис у документ.
+//! The "Inspector" panel: everything about the selected layer — the header (icon, name, 👁, 🔒) and the
+//! "Layer", "Effect" / "Adjustment" / "Image", "Parameters", "Before effect", "Post-processing",
+//! "Blend" sections. The UI edits copies of the layer data; if something changed — `begin_edit` (one history
+//! step per series) and a write into the document.
 use super::widgets::{self, CATEGORIES, category_key, grid, section, section_with};
 use crate::i18n::I18n;
 use crate::state::default_params;
@@ -9,13 +9,13 @@ use crate::{Shell, theme};
 use eframe::egui::{self, RichText};
 use gc_core::{Adjustments, BlendMode, Control, EffectInstance, LayerKind, ParamValue, PostFx};
 
-/// Що попросив Інспектор, крім змін самого шару.
+/// What the Inspector asked for besides changes to the layer itself.
 #[derive(Default)]
 struct Requests {
     edit_palette: bool,
-    /// «🎲» — нові випадкові параметри (ефект) або варіація (група).
+    /// "🎲" — new random parameters (effect) or a variation (group).
     vary: bool,
-    /// Експорт ASCII-шару в текст.
+    /// Export an ASCII layer to text.
     export_ascii: bool,
     toggle_visible: bool,
     toggle_lock: bool,
@@ -40,7 +40,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     let mut blend = layer.blend;
     let mut opacity = layer.opacity;
     let mut falloff = layer.falloff.clone();
-    // Растр і дітей групи не копіюємо: їх тут не редагують.
+    // The raster and a group's children are not copied: they are not edited here.
     let mut kind = match &layer.kind {
         LayerKind::Effect(e) => Some(LayerKind::Effect(e.clone())),
         LayerKind::Adjustment(a) => Some(LayerKind::Adjustment(a.clone())),
@@ -162,7 +162,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     apply(s, id, replace, req);
 }
 
-/// Виконати прохання, які не є простою зміною полів шару.
+/// Carry out the requests that are not a simple change of layer fields.
 fn apply(s: &mut Shell, id: gc_core::LayerId, replace: Option<&'static str>, req: Requests) {
     if let Some(algo) = replace {
         s.with_tab(|t| t.replace_algorithm(algo));
@@ -210,7 +210,7 @@ fn apply(s: &mut Shell, id: gc_core::LayerId, replace: Option<&'static str>, req
     }
 }
 
-/// Порожній стан: що робити далі.
+/// The empty state: what to do next.
 fn empty(ui: &mut egui::Ui, s: &mut Shell, size: Option<(u32, u32)>) {
     ui.add_space(12.0);
     ui.vertical_centered(|ui| {
@@ -234,7 +234,7 @@ fn empty(ui: &mut egui::Ui, s: &mut Shell, size: Option<(u32, u32)>) {
     });
 }
 
-/// Заливка, обведення й форма шару-контуру.
+/// The fill, stroke and shape of a path layer.
 fn path_controls(ui: &mut egui::Ui, t: &I18n, p: &mut gc_core::PathLayer) {
     let color = |ui: &mut egui::Ui, label: String, c: &mut Option<gc_palette::Rgb>, def| {
         ui.horizontal(|ui| {
@@ -288,7 +288,7 @@ fn path_controls(ui: &mut egui::Ui, t: &I18n, p: &mut gc_core::PathLayer) {
     );
 }
 
-/// Значок типу шару (як у панелі «Шари»).
+/// The layer type icon (as in the "Layers" panel).
 pub fn kind_icon(k: &LayerKind) -> &'static str {
     match k {
         LayerKind::Effect(_) => "✨",
@@ -329,7 +329,7 @@ fn header(
     });
 }
 
-/// «Шар»: режим накладання й непрозорість; для групи — «Сила» і «🎲 Варіація».
+/// "Layer": blend mode and opacity; for a group — "Strength" and "🎲 Variation".
 #[allow(clippy::too_many_arguments)]
 fn layer_section(
     ui: &mut egui::Ui,
@@ -359,7 +359,7 @@ fn layer_section(
                 ui.label(t.tr("layers-blend"));
                 widgets::blend_combo(ui, "layer-blend", t, blend);
                 ui.end_row();
-                // Порівнюємо відсотки, щоб не писати шум округлення.
+                // Compare percentages so rounding noise is not written.
                 let before = (*opacity * 100.0).round();
                 let mut pct = before;
                 let label = if group.is_some() {
@@ -371,7 +371,7 @@ fn layer_section(
                 if pct != before {
                     *opacity = pct / 100.0;
                 }
-                // Стиль шару: кнопка вікна, увімкнені складники, «очистити».
+                // Layer style: the window button, enabled components, "clear".
                 ui.label(t.tr("insp-style"));
                 ui.horizontal(|ui| {
                     req.open_style |= ui
@@ -418,7 +418,7 @@ fn random_seed() -> u64 {
     crate::random::Rng::new(crate::random::fresh_seed()).next_u64() % 1_000_000
 }
 
-/// Діалог вибору файлу для контрола `File`.
+/// The file picker dialog for a `File` control.
 fn pick_file(t: &I18n, kind: gc_core::FileKind) -> Option<std::path::PathBuf> {
     let d = rfd::FileDialog::new();
     match kind {
@@ -430,7 +430,7 @@ fn pick_file(t: &I18n, kind: gc_core::FileKind) -> Option<std::path::PathBuf> {
     .pick_file()
 }
 
-/// Розділи шару-ефекту. Повертає новий алгоритм, якщо його вибрано в списку.
+/// Effect layer sections. Returns the new algorithm if one was chosen in the list.
 fn effect_sections(
     ui: &mut egui::Ui,
     t: &I18n,
@@ -524,7 +524,7 @@ fn effect_sections(
     replace
 }
 
-/// Алгоритм, палітра, глибина кольору, розмір пікселя, поріг і seed.
+/// Algorithm, palette, colour depth, pixel size, threshold and seed.
 fn effect_head(
     ui: &mut egui::Ui,
     t: &I18n,
@@ -660,7 +660,7 @@ fn palette_combo(
         });
 }
 
-/// Контроли алгоритму.
+/// The algorithm's controls.
 fn params(
     ui: &mut egui::Ui,
     t: &I18n,
@@ -689,7 +689,7 @@ fn params(
     }
 }
 
-/// Сітка іконок форм для сегментованих ефектів (замість довгого списку назв).
+/// A grid of shape icons for segmented effects (instead of a long list of names).
 fn shape_grid(ui: &mut egui::Ui, t: &I18n, options: &[&str], v: &mut String) {
     const PX: u32 = 40;
     ui.set_min_width(6.0 * 40.0);
@@ -796,7 +796,7 @@ fn control(ui: &mut egui::Ui, t: &I18n, c: &gc_core::ControlDef, e: &mut EffectI
             ui.label(&label);
             let mut v = e.params.text(c.id).to_string();
             ui.horizontal(|ui| {
-                // Шрифт — зі встановлених у системі або з файлу.
+                // A font — from those installed in the system or from a file.
                 let sys = v
                     .strip_prefix(gc_algos::text::SYSTEM_FONT)
                     .map(str::to_string);

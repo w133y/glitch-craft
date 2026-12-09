@@ -1,8 +1,8 @@
-//! CPU-рендер стеку шарів із кешем.
+//! CPU rendering of the layer stack with a cache.
 //!
-//! Ключі ланцюжкові: `acc₀ = H(source)`, для шару `out = H(acc_in ‖ content)`,
-//! `acc_out = H(out ‖ blend ‖ opacity ‖ mask)`. Тому зміна шару N інвалідує лише N і вище,
-//! а зміна opacity / blend / маски — лише перезмішування (вихід ефекту береться з кешу).
+//! The keys are chained: `acc₀ = H(source)`, for a layer `out = H(acc_in ‖ content)`,
+//! `acc_out = H(out ‖ blend ‖ opacity ‖ mask)`. So a change to layer N invalidates only N and above,
+//! and a change to opacity / blend / mask — only re-mixing (the effect output comes from the cache).
 use crate::Accel;
 use crate::adjust::apply_adjustments_with;
 use crate::blend::{mix_layer, source_over};
@@ -18,12 +18,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 type Key = [u8; 32];
 
-/// Застосувати шар-ефект: pre-корекції → алгоритм (з пайплайном) → post-FX.
+/// Apply an effect layer: pre adjustments → algorithm (with the pipeline) → post FX.
 pub fn apply_effect_instance(e: &EffectInstance, img: &Image) -> Result<Image, String> {
     apply_effect_instance_with(e, img, None)
 }
 
-/// Те саме з прискорювачем (GPU) для підтримуваних частин.
+/// The same with the accelerator (GPU) for the supported parts.
 pub fn apply_effect_instance_with(
     e: &EffectInstance,
     img: &Image,
@@ -45,14 +45,14 @@ pub fn apply_effect_instance_with(
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RenderStats {
-    /// Скільки разів реально обчислено вихід шару (ефект / корекція).
+    /// How many times a layer output was actually computed (effect / adjustment).
     pub layer_runs: u64,
     pub cache_hits: u64,
 }
 
 pub struct Rendered {
     pub image: Arc<Image>,
-    /// Шари, які не вдалося застосувати (пропущені), з причиною.
+    /// Layers that failed to apply (skipped), with the reason.
     pub errors: Vec<(LayerId, String)>,
 }
 
@@ -62,10 +62,10 @@ struct Entry {
     tick: u64,
 }
 
-/// Растри текстових шарів за ключем вмісту (і розміром документа).
+/// Text layer rasters by content key (and document size).
 type TextCache = HashMap<Key, Option<Arc<crate::typeset::Raster>>>;
 
-/// Пікселі шару з власною альфою: картинка (позичена) або растр тексту.
+/// Pixels of a layer with its own alpha: a picture (borrowed) or a text raster.
 enum Pix<'a> {
     Image(&'a gc_core::ImageLayer),
     Text(Arc<crate::typeset::Raster>),
@@ -80,7 +80,7 @@ impl Pix<'_> {
     }
 }
 
-/// Альфа `img` у позиції (x, y) — у маску (максимум із тим, що вже є).
+/// The alpha of `img` at position (x, y) into the mask (maximum with what is already there).
 fn stamp_alpha(m: &mut Mask, img: &Image, x: i32, y: i32) {
     let (w, h) = (m.width as i64, m.height as i64);
     for (ix, iy, p) in img.enumerate_pixels() {
@@ -92,7 +92,7 @@ fn stamp_alpha(m: &mut Mask, img: &Image, x: i32, y: i32) {
     }
 }
 
-/// Добуток двох масок однакового розміру.
+/// The product of two masks of the same size.
 fn multiply(a: &Mask, b: &Mask) -> Mask {
     let mut out = a.clone();
     for (o, v) in out.data.iter_mut().zip(b.data.iter()) {
@@ -101,11 +101,11 @@ fn multiply(a: &Mask, b: &Mask) -> Mask {
     out
 }
 
-/// Основа обтравочної маски — найближчий нижчий необтравлений шар.
+/// The clipping mask base is the nearest lower unclipped layer.
 enum Base {
-    /// Основа діє на весь кадр (ефект / корекція без маски).
+    /// The base acts on the whole frame (an effect / adjustment without a mask).
     Full,
-    /// Основа прихована — обтравлені шари теж не видно.
+    /// The base is hidden — the clipped layers are not visible either.
     Hidden,
     Alpha(Mask),
 }
@@ -134,7 +134,7 @@ fn hash_parts(parts: &[&[u8]]) -> Key {
     *h.finalize().as_bytes()
 }
 
-/// Вміст шару без його власних blend/opacity/маски: параметри + пікселі вкладених шарів.
+/// The layer content without its own blend/opacity/mask: parameters + pixels of nested layers.
 fn content_key(l: &Layer) -> Key {
     let json = serde_json::to_vec(&l.kind).expect("layer serializes");
     let mut h = blake3::Hasher::new();
@@ -205,7 +205,7 @@ impl Renderer {
         }
     }
 
-    /// Рендер із прискорювачем (GPU); непідтримувані операції йдуть CPU-шляхом.
+    /// Render with the accelerator (GPU); unsupported operations take the CPU path.
     pub fn with_accel(limit_bytes: usize, accel: Arc<dyn Accel>) -> Self {
         Self {
             accel: Some(accel),
@@ -213,8 +213,8 @@ impl Renderer {
         }
     }
 
-    /// Увімкнути/вимкнути прискорювач; кеш очищується, бо GPU- і CPU-результати можуть
-    /// відрізнятися на ±1.
+    /// Turn the accelerator on/off; the cache is cleared because GPU and CPU results may
+    /// differ by ±1.
     pub fn set_accel(&mut self, accel: Option<Arc<dyn Accel>>) {
         self.accel = accel;
         self.clear();
@@ -237,13 +237,13 @@ impl Renderer {
         self.evict(0);
     }
 
-    /// Лічильник звернень до кешу (для [`Renderer::forget_before`]).
+    /// Cache access counter (for [`Renderer::forget_before`]).
     pub fn tick(&self) -> u64 {
         self.tick
     }
 
-    /// Забути записи, яких не торкалися після `tick`: кадри відео не повторюються, тож
-    /// проміжні результати попереднього кадру лише займали б пам'ять.
+    /// Forget the entries not touched since `tick`: video frames do not repeat, so
+    /// the previous frame's intermediate results would only take memory.
     pub fn forget_before(&mut self, tick: u64) {
         self.cache.retain(|_, e| e.tick > tick);
         self.used = self.cache.values().map(|e| e.bytes).sum();
@@ -256,7 +256,7 @@ impl Renderer {
         self.used = 0;
     }
 
-    /// Растр текстового шару (кеш за вмістом і розміром документа).
+    /// The raster of a text layer (cached by content and document size).
     fn text_raster(
         &mut self,
         l: &Layer,
@@ -274,7 +274,7 @@ impl Renderer {
             .clone()
     }
 
-    /// Пікселі шару з власною альфою (картинка, текст).
+    /// Pixels of a layer with its own alpha (picture, text).
     fn placed<'a>(&mut self, l: &'a Layer, w: u32, h: u32) -> Option<Pix<'a>> {
         match &l.kind {
             LayerKind::Image(im) => Some(Pix::Image(im)),
@@ -294,7 +294,7 @@ impl Renderer {
         }
     }
 
-    /// Альфа шару як основи обтравки (без урахування видимості).
+    /// The layer's alpha as a clipping base (ignoring visibility).
     fn base_alpha(&mut self, l: &Layer, w: u32, h: u32) -> Option<Mask> {
         let own = match &l.kind {
             LayerKind::Image(_) | LayerKind::Text(_) | LayerKind::Path(_) => {
@@ -306,7 +306,7 @@ impl Renderer {
                 Some(m)
             }
             LayerKind::Group { children } => {
-                // Об'єднання альф картинок і текстів усередині (якщо їх немає — увесь кадр).
+                // The union of the alphas of pictures and texts inside (if there are none — the whole frame).
                 let mut m: Option<Mask> = None;
                 let mut stack: Vec<&Layer> = children.iter().collect();
                 while let Some(c) = stack.pop() {
@@ -333,8 +333,8 @@ impl Renderer {
         }
     }
 
-    /// Вихід шару-ефекту на вході `acc` (з кешу або порахований). `None` — ефект упав
-    /// (помилку записано).
+    /// The output of an effect layer for input `acc` (from the cache or computed). `None` — the effect failed
+    /// (the error is recorded).
     fn effect_out(
         &mut self,
         l: &Layer,
@@ -368,8 +368,8 @@ impl Renderer {
         }
     }
 
-    /// Форма шару для стилю: картинка / текст — їх альфа × маска (з обтравкою);
-    /// ефект / корекція / група — маска або весь кадр.
+    /// The layer shape for the style: picture / text — their alpha × mask (with clipping);
+    /// effect / adjustment / group — the mask or the whole frame.
     fn style_shape(
         &mut self,
         l: &Layer,
@@ -394,8 +394,8 @@ impl Renderer {
         }
     }
 
-    /// Ефективна маска шару `layers[i]` (намальована × розподіл × основа обтравки).
-    /// `None` — основа прихована, шар не діє; `Some(None)` — діє скрізь.
+    /// The effective mask of layer `layers[i]` (painted × falloff × clipping base).
+    /// `None` — the base is hidden, the layer has no effect; `Some(None)` — applies everywhere.
     fn layer_mask<'a>(
         &mut self,
         layers: &'a [Layer],
@@ -479,7 +479,7 @@ impl Renderer {
             .expect("not cancelled")
     }
 
-    /// `None`, якщо `cancel` встановлено (перевіряється між шарами).
+    /// `None` if `cancel` is set (checked between layers).
     pub fn render_cancellable(&mut self, doc: &Document, cancel: &AtomicBool) -> Option<Rendered> {
         let src = &doc.source;
         let key = hash_parts(&[
@@ -500,10 +500,10 @@ impl Renderer {
         errors: &mut Vec<(LayerId, String)>,
         cancel: &AtomicBool,
     ) -> Option<(Arc<Image>, Key)> {
-        // Прямий прохід: ключі після кожного шару.
+        // Forward pass: the keys after each layer.
         let mut keys = Vec::with_capacity(layers.len());
         let mut k = input_key;
-        // Ключ основи обтравки: вміст, маска, розподіл і видимість нижчого необтравленого.
+        // The clipping base key: content, mask, blend and visibility of the lower unclipped layer.
         let mut base_key: Option<Key> = None;
         for l in layers {
             let ck = content_key(l);
@@ -526,7 +526,7 @@ impl Renderer {
                 keys.push(None);
             }
         }
-        // Найвищий шар, чий результат уже в кеші.
+        // The topmost layer whose result is already cached.
         let mut start = 0;
         let mut acc = input;
         let mut acc_key = input_key;
@@ -555,16 +555,16 @@ impl Renderer {
                 continue;
             };
             let (w, h) = (acc.width(), acc.height());
-            // Маска шару з урахуванням обтравки; прихована основа — шар пропускається.
+            // The layer mask with clipping applied; a hidden base — the layer is skipped.
             let Some(mask) = self.layer_mask(layers, i, w, h) else {
                 acc_key = next_key;
                 self.store(acc_key, &acc);
                 continue;
             };
-            // Стиль: форма шару, зовнішні складники — у підкладку під вмістом.
+            // Style: the layer shape; outer components go under the content.
             let style = l.style.as_deref().filter(|s| s.is_active());
-            // Ефект, що малює поверх фото, зі стилем чи режимом накладання: спершу вихід,
-            // бо форма шару — намальоване (різниця виходу й входу), а не весь кадр.
+            // An effect that draws over the photo, with a style or blend mode: the output first,
+            // because the layer shape is what was drawn (output minus input), not the whole frame.
             let over = match &l.kind {
                 LayerKind::Effect(e)
                     if crate::motion::draws_over(&e.algo_id)
@@ -665,7 +665,7 @@ impl Renderer {
                             }
                         }
                     };
-                    // Колір за відстанню — на вихід шару, до змішування.
+                    // Colour by distance — on the layer output, before mixing.
                     let out = match &l.falloff {
                         Some(f) if crate::falloff::has_color(l) => {
                             Arc::new(crate::falloff::apply_color(&out, f))
@@ -750,7 +750,7 @@ mod tests {
         );
         assert_eq!(img.get_pixel(0, 0), s.get_pixel(0, 0), "corner untouched");
         let runs = r.stats().layer_runs;
-        // Інший центр: вихід шару з кешу, але результат інший.
+        // A different centre: the layer output comes from the cache, but the result differs.
         let mut d2 = d.clone();
         d2.layers[0].falloff.as_mut().unwrap().center = [0.1, 0.1];
         let img2 = r.render(&d2).image;
@@ -822,7 +822,7 @@ mod tests {
             }
         }
         assert!(inside > 20 && outside > 20);
-        // Без обтравки — інвертується весь кадр.
+        // Without clipping, the whole frame is inverted.
         let mut free = clipped.clone();
         free.clip = false;
         let all = r.render(&doc(vec![text(1), free])).image;
@@ -830,12 +830,12 @@ mod tests {
             all.enumerate_pixels()
                 .all(|(x, y, p)| *p == inv(plain.get_pixel(x, y)))
         );
-        // Прихована основа — обтравлений шар не діє.
+        // A hidden base — the clipped layer has no effect.
         let mut hidden = text(1);
         hidden.visible = false;
         let d = doc(vec![hidden, clipped.clone()]);
         assert_eq!(*r.render(&d).image, *d.source);
-        // Обтравлений найнижчий шар діє як звичайний.
+        // A clipped bottom layer acts as a normal one.
         let d = doc(vec![clipped]);
         let out = r.render(&d).image;
         assert_eq!(*out.get_pixel(3, 3), inv(d.source.get_pixel(3, 3)));
@@ -851,19 +851,19 @@ mod tests {
             d
         };
         let plain = Renderer::new(1 << 30).render(&mk(fx(1, "confetti"))).image;
-        // Пікселі без частинок і з ними.
+        // Pixels without particles and with them.
         let free: Vec<usize> = (0..(200 * 150))
             .filter(|&i| plain.as_raw()[i * 4..i * 4 + 3] == [128, 128, 128])
             .collect();
         let drawn = 200 * 150 - free.len();
         assert!(drawn > 50 && free.len() > 1000, "drawn {drawn}");
-        // «Множення» діє лише на конфеті: фото поза ними не темнішає (раніше — весь кадр).
+        // "Multiply" acts only on the confetti: the photo outside them does not darken (it used to be the whole frame).
         let mut l = fx(1, "confetti");
         l.blend = BlendMode::Multiply;
         let mul = Renderer::new(1 << 30).render(&mk(l)).image;
         assert!(free.iter().all(|&i| mul.as_raw()[i * 4] == 128));
         assert_ne!(*mul, *plain);
-        // Тінь — від конфеті: частина вільних пікселів темнішає, а не жоден.
+        // The shadow comes from the confetti: some free pixels darken, not none.
         let mut l = fx(1, "confetti");
         let mut st = gc_core::LayerStyle::default();
         st.shadow.enabled = true;
@@ -882,7 +882,7 @@ mod tests {
     #[test]
     fn layer_style_renders_and_caches() {
         let plain = Renderer::new(1 << 30).render(&doc(vec![text(1)])).image;
-        // Тінь змінює пікселі поза літерами.
+        // The shadow changes pixels outside the letters.
         let mut t = text(1);
         let mut st = gc_core::LayerStyle::default();
         st.shadow.enabled = true;
@@ -896,7 +896,7 @@ mod tests {
             .filter(|(a, b)| (b[0] as i32) + 10 < a[0] as i32)
             .count();
         assert!(darker > 20, "shadow pixels {darker}");
-        // Непрозорість заливки 0 + обведення: усередині — фон, на краю — обведення.
+        // Fill opacity 0 + stroke: the background inside, the stroke at the edge.
         let mut st0 = gc_core::LayerStyle {
             fill_opacity: 0.0,
             ..Default::default()
@@ -915,7 +915,7 @@ mod tests {
             out.pixels().all(|p| p.0 != [255, 255, 255, 255]),
             "no white fill"
         );
-        // Зміна стилю ефекту не перераховує сам ефект.
+        // Changing an effect's style does not recompute the effect itself.
         let mut e = fx(2, "atkinson");
         let mut es = gc_core::LayerStyle::default();
         es.stroke.enabled = true;
@@ -949,11 +949,11 @@ mod tests {
         assert_eq!(r.stats().layer_runs, 3);
         assert_eq!(r.render(&d).image, first);
         assert_eq!(r.stats().layer_runs, 3, "fully cached");
-        // Opacity верхнього шару: лише перезмішування.
+        // Top layer opacity: only re-mixing.
         d.layers[2].opacity = 0.5;
         r.render(&d);
         assert_eq!(r.stats().layer_runs, 3);
-        // Параметр шару 2 → перерахунок шарів 2 і 3.
+        // Layer 2 parameter → layers 2 and 3 are recomputed.
         if let LayerKind::Effect(e) = &mut d.layers[1].kind {
             e.params = ParamMap::new().with("errorReduction", 1.5);
         }
@@ -1011,7 +1011,7 @@ mod tests {
         assert_eq!(res.errors[0].0, 1);
         let only_invert = doc(vec![adj(2, |a| a.invert = true)]);
         assert_eq!(res.image, Renderer::new(1 << 30).render(&only_invert).image);
-        // Помилка повідомляється й при повністю кешованому рендері.
+        // The error is reported even with a fully cached render.
         assert_eq!(r.render(&d).errors.len(), 1);
     }
 

@@ -1,4 +1,4 @@
-//! Модель документа: джерело + дерево шарів (ефекти, корекції, зображення, групи) з масками.
+//! The document model: a source + a layer tree (effects, adjustments, images, groups) with masks.
 use crate::anim::{Animation, Motion};
 use crate::fx::{Adjustments, BlendMode, PostFx};
 use crate::{Image, ParamMap};
@@ -19,8 +19,8 @@ pub enum DocError {
     BadIndex,
 }
 
-/// Маска шару, 8 біт: 255 — шар видно повністю, 0 — не видно.
-/// Пікселі не серіалізуються в JSON (у `.gcraft` вони лежать окремим PNG).
+/// A layer mask, 8 bits: 255 — the layer is fully visible, 0 — not visible.
+/// The pixels are not serialised to JSON (in `.gcraft` they are a separate PNG).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Mask {
     pub width: u32,
@@ -38,7 +38,7 @@ impl Mask {
         }
     }
 
-    /// Значення в (x, y); за межами або без даних — 255.
+    /// The value at (x, y); outside the bounds or without data — 255.
     pub fn get(&self, x: u32, y: u32) -> u8 {
         if x < self.width && y < self.height {
             self.data
@@ -57,7 +57,7 @@ impl Mask {
     }
 }
 
-/// Екземпляр алгоритму в шарі з усіма налаштуваннями пайплайна.
+/// An algorithm instance in a layer with all pipeline settings.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EffectInstance {
@@ -73,11 +73,11 @@ pub struct EffectInstance {
     pub seed: u64,
     pub pre: Adjustments,
     pub post: PostFx,
-    /// Рух у анімації (кипіння, коливання параметрів).
+    /// Motion in the animation (boiling, parameter oscillation).
     #[serde(skip_serializing_if = "Motion::is_off")]
     pub motion: Motion,
-    /// Фаза циклу анімації 0…1 для цього кадру (ставить знімок кадру; у збереженому
-    /// документі — 0).
+    /// The animation cycle phase 0…1 for this frame (set by the frame snapshot; in a saved
+    /// document — 0).
     #[serde(skip_serializing_if = "is_zero")]
     pub phase: f32,
 }
@@ -113,7 +113,7 @@ impl EffectInstance {
     }
 }
 
-/// Растровий шар; пікселі не серіалізуються в JSON.
+/// A raster layer; the pixels are not serialised to JSON.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ImageLayer {
@@ -133,7 +133,7 @@ pub enum LayerKind {
         children: Vec<Layer>,
     },
     Text(Box<crate::text::TextLayer>),
-    /// Контур пера із заливкою / обведенням.
+    /// A pen path with fill / stroke.
     Path(Box<crate::path::PathLayer>),
 }
 
@@ -151,16 +151,16 @@ pub struct Layer {
     pub visible: bool,
     #[serde(default)]
     pub mask: Option<Mask>,
-    /// Заблокований шар не змінюється, не переміщується й не видаляється (видимість — можна).
+    /// A locked layer is not changed, moved or deleted (visibility can change).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub locked: bool,
-    /// Розподіл по картинці (центр, розмір, розсіяння, колір за відстанню).
+    /// The blend over the picture (centre, size, spread, colour by distance).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub falloff: Option<crate::falloff::Falloff>,
-    /// Обтравочна маска: вихід шару обмежено альфою найближчого необтравленого шару під ним.
+    /// A clipping mask: the layer output is limited by the alpha of the nearest unclipped layer below it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub clip: bool,
-    /// Стиль шару (тіні, світіння, обведення…).
+    /// Layer style (shadows, glows, stroke…).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<Box<crate::style::LayerStyle>>,
 }
@@ -203,7 +203,7 @@ impl Layer {
         }
     }
 
-    /// Обхід шару і всіх вкладених (у глибину, знизу вгору).
+    /// Walk a layer and all nested ones (depth-first, bottom to top).
     pub fn walk<'a>(&'a self, f: &mut dyn FnMut(&'a Layer)) {
         f(self);
         if let Some(ch) = self.children() {
@@ -223,7 +223,7 @@ impl Layer {
     }
 }
 
-/// Документ. `layers[0]` — найнижчий шар.
+/// A document. `layers[0]` is the bottom layer.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Document {
     pub width: u32,
@@ -232,7 +232,7 @@ pub struct Document {
     pub source: crate::Shared<Image>,
     pub layers: Vec<Layer>,
     pub next_id: LayerId,
-    /// Тривалість і частота кадрів анімації.
+    /// The animation duration and frame rate.
     #[serde(default, skip_serializing_if = "Animation::is_default")]
     pub anim: Animation,
 }
@@ -249,9 +249,9 @@ impl Document {
         }
     }
 
-    /// Документ, чий рендер — накопичене зображення одразу після шару `id` у його списку.
-    /// Вхід групи — те, що під нею, тож рівні вкладеності зводяться в один список:
-    /// шари під кожною батьківською групою, далі сусіди під `id` і сам `id`.
+    /// A document whose render is the accumulated image right after layer `id` in its list.
+    /// A group's input is what is below it, so the nesting levels flatten into one list:
+    /// the layers under each parent group, then the siblings under `id`, and `id` itself.
     pub fn upto(&self, id: LayerId) -> Option<Document> {
         self.upto_layers(id).map(|layers| Document {
             width: self.width,
@@ -263,7 +263,7 @@ impl Document {
         })
     }
 
-    /// Шари документа `upto(id)` (без копіювання джерела).
+    /// The layers of document `upto(id)` (without copying the source).
     pub fn upto_layers(&self, id: LayerId) -> Option<Vec<Layer>> {
         fn go(ls: &[Layer], id: LayerId, out: &mut Vec<Layer>) -> bool {
             for l in ls {
@@ -331,7 +331,7 @@ impl Document {
         go(&mut self.layers, id)
     }
 
-    /// Батьківська група (`None` — корінь) і індекс шару в ній.
+    /// The parent group (`None` — the root) and the layer's index in it.
     pub fn locate(&self, id: LayerId) -> Option<(Option<LayerId>, usize)> {
         fn go(
             ls: &[Layer],
@@ -385,7 +385,7 @@ impl Document {
     }
 }
 
-/// Розібрати шари по одному: шар, що не парситься, пропускається з попередженням.
+/// Parse layers one by one: a layer that does not parse is skipped with a warning.
 pub fn parse_layers(values: Vec<serde_json::Value>, warnings: &mut Vec<String>) -> Vec<Layer> {
     values
         .into_iter()
@@ -402,7 +402,7 @@ pub fn parse_layers(values: Vec<serde_json::Value>, warnings: &mut Vec<String>) 
         .collect()
 }
 
-/// Видати нові id усім шарам (напр. для вставленого пресета).
+/// Give new ids to all layers (e.g. for a pasted preset).
 pub fn reassign_ids(layers: &mut [Layer], alloc: &mut dyn FnMut() -> LayerId) {
     for l in layers {
         l.walk_mut(&mut |x| x.id = alloc());
@@ -463,7 +463,7 @@ mod tests {
         let back: Document = serde_json::from_str(&json).unwrap();
         assert_eq!(back.layers.len(), 2);
         assert_eq!(back.next_id, d.next_id);
-        // Маска повертається з розмірами, але без пікселів.
+        // The mask comes back with dimensions but without pixels.
         let m = back.find(2).unwrap().mask.as_ref().unwrap();
         assert_eq!((m.width, m.height, m.data.len()), (4, 3, 0));
         assert_eq!(back.find(1), d.find(1));
@@ -500,7 +500,7 @@ mod tests {
         assert_eq!(l.opacity, 1.0);
         assert!(l.visible);
         assert!(!l.locked);
-        // Незаблокований шар не пише поле; заблокований — пише й читає назад.
+        // An unlocked layer does not write the field; a locked one writes it and reads it back.
         assert!(!serde_json::to_string(&l).unwrap().contains("locked"));
         let mut lk = l.clone();
         lk.locked = true;

@@ -1,24 +1,24 @@
-//! Розподіл шару по картинці: центр, розмір, розсіяння й колір за відстанню.
-//! Відстань `r`: 0 — центр, 1 — край форми. Сила шару `1 − smoothstep(1 − f, 1, r)`.
+//! A layer's blend over the picture: centre, size, spread and colour by distance.
+//! Distance `r`: 0 — the centre, 1 — the edge of the shape. Layer strength `1 − smoothstep(1 − f, 1, r)`.
 use crate::fx::BlendMode;
 use gc_palette::Rgb;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Shape {
-    /// Коло / овал.
+    /// Circle / oval.
     #[default]
     Radial,
-    /// Перехід уздовж напрямку (дзеркально — смуга).
+    /// A transition along a direction (mirrored — a band).
     Linear,
 }
 
-/// Колір, що змінюється з відстанню, поверх виходу шару.
+/// A colour that changes with distance, over the layer output.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ColorRamp {
     pub enabled: bool,
-    /// Позиція 0–1 і колір; 2–5 зупинок, за зростанням позиції.
+    /// Position 0–1 and colour; 2–5 stops, by ascending position.
     pub stops: Vec<(f32, Rgb)>,
     pub blend: BlendMode,
     /// 0–100.
@@ -39,7 +39,7 @@ impl Default for ColorRamp {
 pub const MAX_STOPS: usize = 5;
 
 impl ColorRamp {
-    /// Колір у точці `t` (0–1), лінійно між зупинками.
+    /// The colour at point `t` (0–1), linear between stops.
     pub fn at(&self, t: f32) -> [f32; 3] {
         let c = |r: Rgb| [r.0 as f32 / 255.0, r.1 as f32 / 255.0, r.2 as f32 / 255.0];
         let s = &self.stops;
@@ -86,21 +86,21 @@ impl ColorRamp {
 pub struct Falloff {
     pub enabled: bool,
     pub shape: Shape,
-    /// Центр у частках ширини й висоти (може бути за межами 0–1).
+    /// The centre in fractions of width and height (may be outside 0–1).
     pub center: [f32; 2],
-    /// Радіус (або половина довжини переходу) у частках половини діагоналі, 0.01–2.
+    /// The radius (or half the transition length) in fractions of half the diagonal, 0.01–2.
     pub radius: f32,
-    /// Розсіяння 0–100: ширина м'якого краю (100 — плавно від самого центру).
+    /// Spread 0–100: the soft edge width (100 — smooth from the very centre).
     pub spread: f32,
-    /// Сплющення овалу 0.2–5 (1 — коло; більше — ширше).
+    /// Oval flattening 0.2–5 (1 — a circle; more — wider).
     pub aspect: f32,
-    /// Кут 0–360°.
+    /// Angle 0–360°.
     pub angle: f32,
-    /// Лінійна: симетрично в обидва боки (смуга).
+    /// Linear: symmetric in both directions (a band).
     pub mirror: bool,
-    /// Шар діє зовні, а не всередині.
+    /// The layer acts outside, not inside.
     pub invert: bool,
-    /// Форма керує силою шару (вимкнено — лише колір за відстанню).
+    /// The shape drives the layer strength (off — only colour by distance).
     pub affects_strength: bool,
     pub color: ColorRamp,
 }
@@ -128,7 +128,7 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Попередньо пораховані величини для пікселів одного розміру.
+/// Precomputed values for pixels of one size.
 pub struct Geometry {
     cx: f32,
     cy: f32,
@@ -143,10 +143,10 @@ pub struct Geometry {
 }
 
 impl Geometry {
-    /// Відстань `r` для центру пікселя (x, y): 0 — центр, 1 — край.
+    /// Distance `r` for the pixel centre (x, y): 0 — the centre, 1 — the edge.
     pub fn distance(&self, x: u32, y: u32) -> f32 {
         let (dx, dy) = (x as f32 + 0.5 - self.cx, y as f32 + 0.5 - self.cy);
-        // Координати вздовж кута (u) і поперек (v).
+        // Coordinates along the angle (u) and across (v).
         let u = dx * self.cos + dy * self.sin;
         let v = -dx * self.sin + dy * self.cos;
         match self.shape {
@@ -156,7 +156,7 @@ impl Geometry {
         }
     }
 
-    /// Сила шару 0–1 для відстані `r`.
+    /// Layer strength 0–1 for distance `r`.
     pub fn strength(&self, r: f32) -> f32 {
         let s = 1.0 - smoothstep(1.0 - self.feather, 1.0, r);
         if self.invert { 1.0 - s } else { s }
@@ -182,7 +182,7 @@ impl Falloff {
         }
     }
 
-    /// Чи змінює щось у рендері.
+    /// Whether it changes anything in the render.
     pub fn is_active(&self) -> bool {
         self.enabled && (self.affects_strength || self.color.enabled)
     }
@@ -228,7 +228,7 @@ mod tests {
             ..f.clone()
         };
         assert!(s(&inv, 100, 50) < 0.01 && s(&inv, 2, 2) > 0.99);
-        // Плавно спадає від центру назовні.
+        // Falls off smoothly from the centre outwards.
         let mut prev = 2.0;
         for x in (100..200).step_by(5) {
             let v = s(&f, x, 50);
@@ -239,14 +239,14 @@ mod tests {
 
     #[test]
     fn oval_and_angle() {
-        // Широкий овал: по горизонталі сила більша, ніж на тій самій відстані по вертикалі.
+        // A wide oval: horizontally the strength is greater than at the same distance vertically.
         let f = Falloff {
             radius: 0.4,
             aspect: 3.0,
             ..Falloff::default()
         };
         assert!(s(&f, 140, 50) > s(&f, 100, 90));
-        // Поворот на 90° міняє осі.
+        // A 90° rotation swaps the axes.
         let r = Falloff { angle: 90.0, ..f };
         assert!(s(&r, 140, 50) < s(&r, 100, 90));
     }
@@ -259,7 +259,7 @@ mod tests {
             spread: 100.0,
             ..Falloff::default()
         };
-        // Кут 0: сила спадає зліва направо.
+        // Angle 0: the strength falls off from left to right.
         assert!(s(&f, 5, 50) > 0.95 && s(&f, 195, 50) < 0.05);
         assert!((s(&f, 100, 10) - s(&f, 100, 90)).abs() < 1e-5);
         let band = Falloff {
@@ -268,7 +268,7 @@ mod tests {
             radius: 0.2,
             ..f
         };
-        // Горизонтальна смуга: центр сильний, верх і низ — слабкі й однакові.
+        // A horizontal band: the centre is strong, the top and bottom are weak and equal.
         assert!(s(&band, 100, 50) > 0.95);
         assert!((s(&band, 100, 20) - s(&band, 100, 80)).abs() < 0.02);
         assert!(s(&band, 100, 1) < 0.05);

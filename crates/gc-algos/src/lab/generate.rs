@@ -1,12 +1,12 @@
-//! Генератори: малюють власне зображення поверх фото (або на тлі) і змішуються
-//! як звичайні шари. Перший — гілки дерев.
+//! Generators: draw their own picture over the photo (or on a background) and blend
+//! like regular layers. The first one is tree branches.
 use super::{Src, TAU, mix3, pct, ramp_colors, render, smoothstep};
 use crate::{Category, Effect, EffectCtx, EffectMeta, Features};
 use gc_core::params::{dropdown, slider};
 use gc_core::{Image, ParamMap};
 use std::f32::consts::PI;
 
-/// Простий детермінований генератор (xorshift).
+/// A simple deterministic generator (xorshift).
 struct Rng(u64);
 
 impl Rng {
@@ -21,13 +21,13 @@ impl Rng {
     }
 }
 
-/// Растр із покриттям і «тегом» (що там намальовано) для кожного пікселя.
+/// A raster with coverage and a "tag" (what is drawn there) for each pixel.
 struct Canvas {
     w: usize,
     h: usize,
     cov: Vec<f32>,
     tag: Vec<f32>,
-    /// Скільки відрізків уже намальовано (запобіжник від надто густих дерев).
+    /// How many segments are already drawn (a guard against too dense trees).
     count: usize,
 }
 
@@ -42,7 +42,7 @@ impl Canvas {
         }
     }
 
-    /// Відрізок-капсула з радіусами `r0`→`r1`; тонші за піксель — напівпрозорі.
+    /// A capsule segment with radii `r0`→`r1`; thinner than a pixel — semi-transparent.
     #[allow(clippy::too_many_arguments)]
     fn capsule(&mut self, x0: f32, y0: f32, r0: f32, x1: f32, y1: f32, r1: f32, tag: f32) {
         let rm = r0.max(r1).max(0.5);
@@ -74,7 +74,7 @@ impl Canvas {
         }
     }
 
-    /// Листок: загострений еліпс уздовж кута `a`.
+    /// A leaf: a pointed ellipse along angle `a`.
     fn leaf(&mut self, x: f32, y: f32, a: f32, len: f32, tag: f32) {
         let (c, s) = (a.cos(), a.sin());
         let n = 5;
@@ -95,7 +95,7 @@ impl Canvas {
     }
 }
 
-// ---------- Гілки дерев ----------
+// ---------- Tree branches ----------
 
 pub struct TreeBranches;
 
@@ -160,14 +160,14 @@ static TREE_META: EffectMeta = EffectMeta {
     ],
 };
 
-/// Параметри росту, спільні для всіх гілок.
+/// Growth parameters shared by all branches.
 struct Grow {
     levels: u32,
     branches: f32,
     density: f32,
     side: u8,
     spread: f32,
-    /// Зсув напряму тяжіння від осі стовбура (0 — ростуть «від кореня»).
+    /// Offset of the attraction direction from the trunk axis (0 — they grow "from the root").
     dir: f32,
     pull: f32,
     ratio: f32,
@@ -181,7 +181,7 @@ struct Grow {
     budget: usize,
 }
 
-/// Повернути кут `a` до `b` на частку `k` найкоротшим шляхом.
+/// Turn angle `a` towards `b` by fraction `k` along the shortest way.
 fn turn_to(a: f32, b: f32, k: f32) -> f32 {
     let d = (b - a + PI).rem_euclid(TAU) - PI;
     a + d * k
@@ -206,7 +206,7 @@ fn grow(
     }
     let steps = 7;
     let step = len / steps as f32;
-    // Коливання: кінчики (глибші рівні) гойдаються сильніше; цикл безшовний.
+    // Sway: the tips (deeper levels) sway more; the cycle is seamless.
     let off = rng.f() * TAU;
     let sway =
         g.sway * (0.25 + level as f32 * 0.35) * (TAU * g.phase + off + level as f32 * 0.6).sin();
@@ -238,7 +238,7 @@ fn grow(
         }
         return;
     }
-    // Бічні гілки вздовж гілки.
+    // Side branches along a branch.
     let n = g.branches.round() as usize;
     for k in 0..n {
         if rng.f() > g.density {
@@ -266,7 +266,7 @@ fn grow(
         let cl = len * g.ratio * rng.r(0.6, 0.95) * (1.0 - t * 0.35);
         grow(cv, g, rng, bx, by, ca, cl, bw * 0.8, level + 1, home, flip);
     }
-    // Вершина продовжується лідером і, якщо густо, розвилкою.
+    // The tip continues with a leader and, if dense, a fork.
     let (tx, ty, ta, tw) = pts[steps];
     let fork = rng.f() < g.density * 0.6;
     if fork {
@@ -327,7 +327,7 @@ fn leaves_on(cv: &mut Canvas, g: &Grow, rng: &mut Rng, pts: &[(f32, f32, f32, f3
         match g.leaves {
             3 => cv.capsule(x, y, len * 0.22, x, y, len * 0.22, 2.0),
             2 => {
-                // Квітка: п'ять пелюсток навколо точки.
+                // A flower: five petals around a point.
                 let r0 = rng.r(0.0, TAU);
                 for k in 0..5 {
                     let pa = r0 + k as f32 * TAU / 5.0;
@@ -365,11 +365,11 @@ impl Effect for TreeBranches {
                 _ => 0,
             },
             spread: (p.num("spread") as f32).to_radians(),
-            // 0° — уздовж стовбура, додатні — за годинниковою стрілкою.
+            // 0° — along the trunk, positive — clockwise.
             dir: (p.num("direction") as f32).to_radians(),
             pull: pct(p, "tropism"),
             ratio: pct(p, "ratio"),
-            // Потовщення: на кожному рівні гілка тоншає сильніше.
+            // Thickening: at each level a branch gets thinner faster.
             wratio: 0.85 - 0.45 * thick,
             wiggle: pct(p, "wiggle"),
             leaves: match p.text("leaves") {
@@ -413,7 +413,7 @@ impl Effect for TreeBranches {
             let mut flip = rng.f() < 0.5;
             grow(&mut cv, &g, &mut rng, x, y, a, len0, w0, 0, a, &mut flip);
         }
-        // Кольори.
+        // Colours.
         let cols = ramp_colors(ctx.palette);
         let n = cols.len();
         let (dark, light) = (cols[0], cols[n - 1]);
@@ -454,12 +454,12 @@ impl Effect for TreeBranches {
                 return base;
             }
             let c = if mode == "image" {
-                // Колір фото під гілкою, трохи глибший.
+                // The photo colour under the branch, a little deeper.
                 photo.map(|c| c * 0.8)
             } else {
                 shade(cv.tag[i])
             };
-            // Легкий об'єм: краї гілки темніші.
+            // Light volume: the branch edges are darker.
             let rim = 1.0 - 0.25 * smoothstep(0.6, 1.0, 1.0 - a);
             mix3(base, c.map(|v| v * rim), a)
         })

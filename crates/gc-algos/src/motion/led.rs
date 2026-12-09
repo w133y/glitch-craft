@@ -1,7 +1,7 @@
-//! Світлодіодний екран і сегментовані клітинки: густа сітка світних фігур (крапки, серця,
-//! гарбузи, символи…), кожна світиться кольором фото під нею. Суміш фігур, розкладки
-//! (сітка, цегла, соти), поворот і розкид, ореол, згаслі крапки, смуги розгортки й
-//! анімації клітинок (мерехтіння, хвиля, брижі, пульс, обертання, перемішування).
+//! LED screen and segmented cells: a dense grid of glowing shapes (dots, hearts,
+//! pumpkins, symbols…), each lit with the photo colour under it. A mix of shapes, layouts
+//! (grid, brick, honeycomb), rotation and scatter, bloom, dead dots, scan bands and
+//! cell animations (flicker, wave, ripples, pulse, spin, shuffle).
 use super::shapes::{SHAPES, SHAPES_OR_NONE, shape_sd, shape_set};
 use super::{Src, TAU, luma, mix3, ramp, ramp_colors, render, rgb, rnd, smoothstep};
 use crate::effect::{Category, Effect, EffectCtx, EffectMeta, Features};
@@ -91,7 +91,7 @@ static LED_META: EffectMeta = EffectMeta {
     ],
 };
 
-/// Які контроли показувати (інші не мають сенсу за поточних налаштувань).
+/// Which controls to show (the others make no sense with the current settings).
 pub fn led_control_shown(control: &str, p: &ParamMap) -> bool {
     let mixing = p.text("mix") != "off";
     let custom = p.text("shapeSet") == "custom";
@@ -112,7 +112,7 @@ pub fn led_control_shown(control: &str, p: &ParamMap) -> bool {
     }
 }
 
-/// Фігура клітинки: векторна або символ шрифту.
+/// Cell shape: a vector one or a font symbol.
 enum Glyph<'a> {
     Vector(&'a str),
     Symbol(usize),
@@ -120,7 +120,7 @@ enum Glyph<'a> {
 
 const GLYPH_PX: u32 = 48;
 
-/// Розкладка: зсув рядка (у клітинках) і висота рядка (у ширинах клітинки).
+/// Layout: row offset (in cells) and row height (in cell widths).
 fn layout(name: &str) -> (f32, f32) {
     match name {
         "brick" => (0.5, 1.0),
@@ -129,7 +129,7 @@ fn layout(name: &str) -> (f32, f32) {
     }
 }
 
-/// Розмиття Гауса по сітці клітинок (окремо по рядках і стовпцях).
+/// Gaussian blur over the cell grid (rows and columns separately).
 pub(crate) fn blur_grid(v: &[[f32; 3]], w: usize, h: usize, sigma: f32) -> Vec<[f32; 3]> {
     let r = (sigma * 2.5).ceil() as i32;
     let k: Vec<f32> = (-r..=r)
@@ -161,7 +161,7 @@ pub(crate) fn blur_grid(v: &[[f32; 3]], w: usize, h: usize, sigma: f32) -> Vec<[
     pass(&pass(v, true), false)
 }
 
-/// Що відомо про клітинку до малювання.
+/// What is known about a cell before drawing.
 #[derive(Clone, Copy)]
 struct Cell {
     col: [f32; 3],
@@ -193,7 +193,7 @@ impl Effect for LedScreen {
         let seed = ctx.seed;
         let phase = ctx.phase;
         let speed = crate::motion::speed_of(p);
-        // Список фігур суміші.
+        // List of the mix's shapes.
         let mixing = p.text("mix") != "off";
         let names: Vec<&str> = if !mixing {
             vec![p.text("shape")]
@@ -273,7 +273,7 @@ impl Effect for LedScreen {
                         [s[0] * k, s[1] * k, s[2] * k]
                     }
                 };
-                // Відстань від центру (у клітинках) — для кілець і брижів.
+                // Distance from the centre (in cells) — for rings and ripples.
                 let dist = ((c as f32 + 0.5 - off - cx0).powi(2)
                     + ((r as f32 + 0.5) * row_k - cy0).powi(2))
                 .sqrt();
@@ -376,7 +376,7 @@ impl Effect for LedScreen {
             let c = ((fx / cs + off) as usize).min(gw - 1);
             let cell = cells[r * gw + c];
             let mut u = (fx / cs + off - c as f32) * 2.0 - 1.0 - cell.dx;
-            // Одиниця по вертикалі — та сама, що й по горизонталі (півклітинки).
+            // The vertical unit is the same as the horizontal one (half a cell).
             let mut v = (1.0 - (fy / ch - r as f32) * 2.0) * row_k - cell.dy;
             if cell.rot != 0.0 {
                 let (s, co) = cell.rot.sin_cos();
@@ -457,7 +457,7 @@ mod tests {
         let sym = custom.with("shape3", "symbol").with("cellAnim", "wave");
         let s = shown(&sym);
         assert!(s.contains(&"symbols") && s.contains(&"animAmount"));
-        // Третя форма-символ не важлива, коли форми не змішуються.
+        // The third symbol shape does not matter when shapes are not mixed.
         assert!(!shown(&base.with("shape3", "symbol")).contains(&"symbols"));
     }
 }

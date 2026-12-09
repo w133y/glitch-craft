@@ -1,8 +1,8 @@
-//! Хвиля 4 — наука й матеріали: розбитий РК-екран, слід люмінофора, поляризоване
-//! світло, кристали вісмуту, анодований титан, електронний мікроскоп, дзеркальний
-//! лід, вулканічний попіл, полярне сяйво, радіоактивний розпад, ртуть, сортування
-//! пікселів, рекурсія «картина в картині», відблиски лінзи, кріотріщини,
-//! бульбашкова плівка, плазмова дуга, феррорідина й поділ клітин.
+//! Wave 4 — science and materials: broken LCD screen, phosphor trail, polarised
+//! light, bismuth crystals, anodised titanium, electron microscope, mirror
+//! ice, volcanic ash, aurora, radioactive decay, mercury, pixel
+//! sorting, "picture in picture" recursion, lens flares, cryo cracks,
+//! bubble wrap, plasma arc, ferrofluid and cell division.
 use super::{
     Rng, Src, TAU, blur1, centre, gradient, hex_center, luma, luma_of, mix3, pct, render, screen,
     smoothstep, stamp_segment, thin_film, voronoi,
@@ -23,8 +23,8 @@ fn rgb3(c: [f32; 4]) -> [f32; 3] {
     [c[0], c[1], c[2]]
 }
 
-/// Інтерференція: частка світла `sin²(πR/λ)` для різниці ходу `r_nm`,
-/// усереднена по трьох довжинах хвиль на кожен канал (кольори Мішеля-Леві).
+/// Interference: the share of light `sin²(πR/λ)` for path difference `r_nm`,
+/// averaged over three wavelengths per channel (Michel-Lévy colours).
 fn spectral(r_nm: f32) -> [f32; 3] {
     const L: [[f32; 3]; 3] = [
         [600.0, 640.0, 680.0],
@@ -39,7 +39,7 @@ fn spectral(r_nm: f32) -> [f32; 3] {
     })
 }
 
-// ---------- Розбитий РК-екран ----------
+// ---------- Broken LCD screen ----------
 
 pub struct BrokenLcd;
 
@@ -99,7 +99,7 @@ impl Effect for BrokenLcd {
             .map(|i| {
                 let vertical = rnd(i, 0, seed) < 0.7;
                 let (along, across) = if vertical { (hf, wf) } else { (wf, hf) };
-                // Лінії тяжіють до місця удару.
+                // Lines gravitate to the impact point.
                 let base = if vertical { cx } else { cy };
                 let pos = (base + (rnd(i, 1, seed) - 0.5) * across * 0.9).clamp(0.0, across);
                 let from = if rnd(i, 4, seed) < 0.5 {
@@ -137,7 +137,7 @@ impl Effect for BrokenLcd {
             let blob_r = radius * (0.5 + 1.0 * n) * (0.4 + bleed);
             let t = d / blob_r.max(1.0);
             let mut ink = 1.0 - smoothstep(0.8, 1.0, t);
-            // Дрібні плями поруч.
+            // Small blots nearby.
             let spots = smoothstep(
                 0.7,
                 0.76,
@@ -146,7 +146,7 @@ impl Effect for BrokenLcd {
             ink = ink.max(spots * bleed);
             let fringe = smoothstep(0.55, 0.9, t) * (1.0 - smoothstep(1.0, 1.4, t)) * bleed;
             let mut c = rgb3(src.at(x as i32, y as i32));
-            // Субпікселі стають видимі біля пошкодження.
+            // Subpixels become visible near the damage.
             let near = 1.0 - smoothstep(radius, radius * 3.0, d);
             let k = subpix * (0.25 + 0.75 * near);
             if k > 0.0 {
@@ -164,7 +164,7 @@ impl Effect for BrokenLcd {
                     (value_noise(px / side * 30.0, py / side * 30.0, seed ^ 3) - 0.5) * 0.05;
                 c = mix3(c, [0.02 + sheen, 0.015 + sheen, 0.03 + sheen], ink);
             }
-            // Тріщини скла — промені від удару.
+            // Glass cracks — rays from the impact.
             let mut crack = 0.0f32;
             for (i, &(a0, len)) in cracks.iter().enumerate() {
                 if d > len {
@@ -194,7 +194,7 @@ impl Effect for BrokenLcd {
     }
 }
 
-// ---------- Слід люмінофора ----------
+// ---------- Phosphor trail ----------
 
 pub struct PhosphorTrail;
 
@@ -287,7 +287,7 @@ impl Effect for PhosphorTrail {
     }
 }
 
-// ---------- Поляризоване світло ----------
+// ---------- Polarised light ----------
 
 pub struct PolarizedLight;
 
@@ -366,7 +366,7 @@ impl Effect for PolarizedLight {
     }
 }
 
-// ---------- Кристали вісмуту ----------
+// ---------- Bismuth crystals ----------
 
 pub struct BismuthCrystals;
 
@@ -419,7 +419,7 @@ impl Effect for BismuthCrystals {
             let ph = rgb3(src.at(x as i32, y as i32));
             let lm = luma(ph);
             let film = thin_film(level * 0.21 + id * 0.6 + hue + lm * photo * 0.5);
-            // Сходинки: світлий край тераси, темніша западина.
+            // Steps: a light terrace edge, a darker hollow.
             let rim = 1.0 - smoothstep(0.0, 0.14, fr);
             let side_light = if lx.abs() > ly.abs() {
                 0.85 + 0.15 * lx.signum()
@@ -438,7 +438,7 @@ impl Effect for BismuthCrystals {
     }
 }
 
-// ---------- Анодований титан ----------
+// ---------- Anodised titanium ----------
 
 pub struct AnodizedTitanium;
 
@@ -486,7 +486,7 @@ impl Effect for AnodizedTitanium {
             if bands >= 1.0 {
                 lm = (lm * bands).round() / bands;
             }
-            // Різниця ходу в плівці TiO₂ (n ≈ 2.4), туди й назад.
+            // Path difference in a TiO₂ film (n ≈ 2.4), there and back.
             let opd = 2.0 * 2.4 * (off + lm * range) * 0.5;
             let film = spectral(opd).map(|v| 1.0 - v);
             let (u, v) = (px * ca + py * sa, -px * sa + py * ca);
@@ -501,7 +501,7 @@ impl Effect for AnodizedTitanium {
     }
 }
 
-// ---------- Електронний мікроскоп (напилення золота) ----------
+// ---------- Electron microscope (gold sputtering) ----------
 
 pub struct GoldSputter;
 
@@ -562,7 +562,7 @@ impl Effect for GoldSputter {
         let noise = pct(p, "noise");
         let grain = pct(p, "grain");
         let seed = ctx.seed;
-        // Заряджання: світлі ділянки «тягнуть» смуги праворуч.
+        // Charging: light areas "drag" bands to the right.
         let charging = pct(p, "charging");
         let mut streak = vec![0.0f32; w * h];
         streak.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
@@ -584,7 +584,7 @@ impl Effect for GoldSputter {
         render(img, |x, y| {
             let (xf, yf) = (x as f32 + 0.5, y as f32 + 0.5);
             if yf > bar_top {
-                // Інформаційна смуга з масштабною лінійкою.
+                // An info bar with a scale bar.
                 let (bx0, bx1) = (w as f32 * 0.72, w as f32 * 0.95);
                 let by = bar_top + bar_h * 0.5;
                 let th = (bar_h * 0.08).max(1.0);
@@ -620,7 +620,7 @@ impl Effect for GoldSputter {
     }
 }
 
-// ---------- Дзеркальний лід ----------
+// ---------- Mirror ice ----------
 
 pub struct MirrorIce;
 
@@ -640,7 +640,7 @@ static ICE_META: EffectMeta = EffectMeta {
     ],
 };
 
-/// Холодний відтінок: трохи знебарвити й зсунути в синє.
+/// Cold tint: desaturate a bit and shift to blue.
 #[inline]
 fn chill(c: [f32; 3], k: f32) -> [f32; 3] {
     let l = luma(c);
@@ -671,7 +671,7 @@ impl Effect for MirrorIce {
         let frost = pct(p, "frost");
         let tint = pct(p, "tint");
         let ns = (pct(p, "scratches") * 22.0).round() as u32;
-        // Подряпини: (точка, напрям, довжина, кривина).
+        // Scratches: (point, direction, length, curvature).
         let scratches: Vec<[f32; 6]> = (0..ns)
             .map(|k| {
                 let a = rnd(k, 1, seed) * TAU;
@@ -689,7 +689,7 @@ impl Effect for MirrorIce {
         let bcell = side * 0.05;
         render(img, |x, y| {
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-            // Тріщини: дві шкали Вороного, плити трохи зсунуті.
+            // Cracks: two Voronoi scales, the plates slightly shifted.
             let ((sx, sy), d1, d2) = voronoi(px, py, cell, seed ^ 0x1CE);
             let (_, e1, e2) = voronoi(px, py, cell * 0.38, seed ^ 0x2CE);
             let edge = (d2 - d1).min((e2 - e1) * 1.6);
@@ -699,7 +699,7 @@ impl Effect for MirrorIce {
             let oy = (hash2(sy.to_bits(), sx.to_bits(), seed) - 0.5) * sh;
             let mut c = rgb3(src.sample(px + ox, py + oy));
             c = chill(c, tint);
-            // Відбиття: перевернутий кадр, сильніше донизу.
+            // Reflection: a flipped frame, stronger towards the bottom.
             if refl > 0.0 {
                 let r = rgb3(src.sample(px + ox * 3.0, hf - py));
                 let f = refl * (0.15 + 0.6 * (py / hf).powf(1.5));
@@ -708,11 +708,11 @@ impl Effect for MirrorIce {
                     chill(r, 0.5).map(|v| v * f * 0.8),
                 );
             }
-            // Глянцевий відблиск по діагоналі.
+            // A glossy diagonal sheen.
             let sheen = smoothstep(0.35, 0.0, ((px / wf - py / hf) - 0.15).abs()) * 0.06;
             c = c.map(|v| v + sheen);
             c = mix3(c, [0.88, 0.95, 1.0], line * 0.75);
-            // Бульбашки повітря.
+            // Air bubbles.
             if bubbles > 0.0 {
                 let (gx, gy) = ((px / bcell).floor(), (py / bcell).floor());
                 let (hx, hy) = (gx as i32 as u32, gy as i32 as u32);
@@ -748,7 +748,7 @@ impl Effect for MirrorIce {
     }
 }
 
-// ---------- Вулканічний попіл ----------
+// ---------- Volcanic ash ----------
 
 pub struct VolcanicAsh;
 
@@ -800,7 +800,7 @@ impl Effect for VolcanicAsh {
         render(img, |x, y| {
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
             let ph = rgb3(src.at(x as i32, y as i32));
-            // Попелясте небо: знебарвлення, затемнення вгорі, жар унизу.
+            // Ashen sky: desaturated, darkened at the top, glowing at the bottom.
             let l = luma(ph);
             let grey = [l * 0.95 + 0.02, l * 0.92 + 0.02, l * 0.9 + 0.02];
             let mut c = mix3(ph, grey, 0.4 + amount * 0.45);
@@ -809,7 +809,7 @@ impl Effect for VolcanicAsh {
             let g = smoothstep(0.45, 1.0, py / hf) * glow * (0.75 + 0.5 * flick);
             c = screen(c, [g * 0.9, g * 0.32, g * 0.06]);
             if haze > 0.0 {
-                // Серпанок пливе вниз; зсув за цикл — рівно період шуму.
+                // The haze drifts down; the shift per cycle is exactly one noise period.
                 let n = pnoise(
                     px / side * 2.5 - py / side * wind,
                     py / side * 2.5 - t * 6.0,
@@ -850,7 +850,7 @@ impl Effect for VolcanicAsh {
     }
 }
 
-// ---------- Полярне сяйво ----------
+// ---------- Aurora ----------
 
 pub struct AuroraShimmer;
 
@@ -905,7 +905,7 @@ impl Effect for AuroraShimmer {
             "blue" => ([0.3, 0.75, 1.0], [0.4, 0.3, 1.0]),
             _ => ([0.25, 1.0, 0.5], [0.75, 0.25, 0.85]),
         };
-        // Нижній край кожної завіси та яскравість променів — по стовпцях.
+        // The lower edge of each curtain and the ray brightness — per column.
         let cols: Vec<Vec<(f32, f32)>> = (0..nb)
             .map(|b| {
                 let bs = seed ^ (b as u64 * 0xA11);
@@ -926,7 +926,7 @@ impl Effect for AuroraShimmer {
         render(img, |x, y| {
             let py = y as f32 + 0.5;
             let ph = rgb3(src.at(x as i32, y as i32));
-            // Ніч: темніше й синіше, особливо вгорі.
+            // Night: darker and bluer, especially at the top.
             let nk = night * (0.75 - 0.35 * py / hf);
             let ph = mix3(ph, [ph[0] * 0.15, ph[1] * 0.2, ph[2] * 0.35 + 0.02], nk);
             let mut add = [0.0f32; 3];
@@ -946,14 +946,14 @@ impl Effect for AuroraShimmer {
                     add[j] += c[j] * a;
                 }
             }
-            // Сяйво помітніше на темному.
+            // The aurora shows more on dark areas.
             let dark = 1.0 - luma(ph) * 0.6;
             screen(ph, add.map(|v| (v * inten * dark).min(1.0)))
         })
     }
 }
 
-// ---------- Радіоактивний розпад ----------
+// ---------- Radioactive decay ----------
 
 pub struct RadioactiveDecay;
 
@@ -1019,7 +1019,7 @@ impl Effect for RadioactiveDecay {
                 let stat = tint.map(|t| t * n * (0.25 + 0.45 * (1.0 - fade)));
                 let k = 0.55 + 0.45 * smoothstep(0.0, 0.25, fade);
                 c = mix3(c, stat, k);
-                // Спалах у мить розпаду.
+                // A flash at the moment of decay.
                 let flash = 1.0 - smoothstep(0.0, 0.06, fade);
                 c = screen(c, tint.map(|t| t * flash));
             }
@@ -1034,7 +1034,7 @@ impl Effect for RadioactiveDecay {
     }
 }
 
-// ---------- Рідка ртуть ----------
+// ---------- Liquid mercury ----------
 
 pub struct LiquidMercury;
 
@@ -1058,7 +1058,7 @@ static MERCURY_META: EffectMeta = EffectMeta {
     ],
 };
 
-/// Студійне оточення для відбиття: світле небо, темна лінія горизонту, сірий низ.
+/// A studio environment for the reflection: light sky, dark horizon line, grey ground.
 fn studio(rx: f32, ry: f32) -> f32 {
     let t = 0.3 - ry;
     let mut v = if t > 0.0 {
@@ -1067,7 +1067,7 @@ fn studio(rx: f32, ry: f32) -> f32 {
         0.2 - 0.15 * (-t).min(1.0).sqrt()
     };
     v *= 1.0 - 0.6 * (1.0 - smoothstep(0.0, 0.08, t.abs()));
-    // Софтбокс.
+    // Softbox.
     if rx > 0.15 && rx < 0.55 && ry > -0.75 && ry < -0.3 {
         v += 0.6;
     }
@@ -1097,8 +1097,8 @@ impl Effect for LiquidMercury {
             });
         }
         let g = gradient(&hgt, w, h);
-        // Нахил нормуємо на «типовий» градієнт (95-й перцентиль), тож рельєф
-        // виразний і на м'яких фото.
+        // The slope is normalised to a "typical" gradient (95th percentile), so the relief
+        // is pronounced on soft photos too.
         let mut mags: Vec<f32> = g.iter().map(|&(a, b)| a.hypot(b)).collect();
         let k95 = mags.len() * 95 / 100;
         let g95 = *mags.select_nth_unstable_by(k95, f32::total_cmp).1;
@@ -1114,14 +1114,14 @@ impl Effect for LiquidMercury {
         render(img, |x, y| {
             let i = y as usize * w + x as usize;
             let (gx, gy) = g[i];
-            // Легка опуклість усієї поверхні, щоб пласкі місця теж віддзеркалювали.
+            // A slight bulge of the whole surface so flat areas reflect as well.
             let (u, v) = (x as f32 / wf - 0.5, y as f32 / hf - 0.5);
             let (nx, ny, nz) = (-gx * depth + u * 0.9, -gy * depth + v * 0.9, 1.0f32);
             let nl = (nx * nx + ny * ny + nz * nz).sqrt();
             let (nx, ny, nz) = (nx / nl, ny / nl, nz / nl);
             let (rx, ry) = (2.0 * nz * nx, 2.0 * nz * ny);
             let mut v = studio(rx, ry);
-            // Різкий блік.
+            // A sharp highlight.
             let spec = (1.0 - ((nx + 0.35).powi(2) + (ny + 0.45).powi(2)).sqrt() * 5.0).max(0.0);
             v += spec.powi(3) * 0.8;
             let c = tint.map(|t| (v * t).min(1.0));
@@ -1130,7 +1130,7 @@ impl Effect for LiquidMercury {
     }
 }
 
-// ---------- Сортування пікселів ----------
+// ---------- Pixel sorting ----------
 
 pub struct PixelSort;
 
@@ -1253,7 +1253,7 @@ impl Effect for PixelSort {
         out.par_chunks_mut(w * 4).enumerate().for_each(|(y, row)| {
             for x in 0..w {
                 let c = if vertical { lines[x][y] } else { lines[y][x] };
-                // Альфа лишається на місці — сортуються тільки кольори.
+                // Alpha stays in place — only colours are sorted.
                 row[x * 4..x * 4 + 3].copy_from_slice(&c[..3]);
             }
         });
@@ -1261,7 +1261,7 @@ impl Effect for PixelSort {
     }
 }
 
-// ---------- Картина в картині ----------
+// ---------- Picture in picture ----------
 
 pub struct Droste;
 
@@ -1313,7 +1313,7 @@ impl Effect for Droste {
             let rx = dx / if dx > 0.0 { wf - cx } else { cx };
             let ry = dy / if dy > 0.0 { hf - cy } else { cy };
             let rho = rx.abs().max(ry.abs()).max(1e-6);
-            // Запас 1e-4: точки рівно на межі рівня не «перескакують» на шві петлі.
+            // A 1e-4 margin: points exactly on a level boundary do not "jump" at the loop seam.
             let k = (rho.ln() / ls + 1e-4).floor();
             let sc = s.powf(-k);
             let (mut ux, mut uy) = (dx * sc, dy * sc);
@@ -1323,14 +1323,14 @@ impl Effect for Droste {
                 (ux, uy) = (ux * ca - uy * sa, ux * sa + uy * ca);
             }
             if tw != 0.0 && z != 0.0 {
-                // Загальний поворот, щоб петля із закрученням замикалась.
+                // A global rotation so the loop with a twist closes.
                 let a = -tw * z;
                 let (ca, sa) = (a.cos(), a.sin());
                 (ux, uy) = (ux * ca - uy * sa, ux * sa + uy * ca);
             }
             let mut c = rgb3(src.sample(cx + ux, cy + uy));
             if fw > 0.0 {
-                // Рамка на межі кожного рівня: відстань до неї у пікселях кадру.
+                // A frame on the boundary of each level: the distance to it in frame pixels.
                 let ext = if rx.abs() >= ry.abs() {
                     if dx > 0.0 { wf - cx } else { cx }
                 } else if dy > 0.0 {
@@ -1349,7 +1349,7 @@ impl Effect for Droste {
     }
 }
 
-// ---------- Відблиски лінзи ----------
+// ---------- Lens flares ----------
 
 pub struct LensFlare;
 
@@ -1412,7 +1412,7 @@ impl Effect for LensFlare {
         };
         let ng = (pct(p, "ghosts") * 9.0).round() as u32;
         let (ax, ay) = (wf * 0.5 - lx, hf * 0.5 - ly);
-        // Привиди: (x, y, радіус, колір, шестикутник?).
+        // Ghosts: (x, y, radius, colour, hexagon?).
         let ghosts: Vec<(f32, f32, f32, [f32; 3], bool)> = (0..ng)
             .map(|i| {
                 let t = 0.35 + 1.75 * rnd(i, 0, seed);
@@ -1492,7 +1492,7 @@ impl Effect for LensFlare {
     }
 }
 
-// ---------- Кріотріщини ----------
+// ---------- Cryo cracks ----------
 
 pub struct CryoCracks;
 
@@ -1533,7 +1533,7 @@ impl Effect for CryoCracks {
         let seed = ctx.seed;
         render(img, |x, y| {
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-            // Нерівний край: зсув координат шумом.
+            // A ragged edge: coordinates shifted by noise.
             let jx = (fbm(px / side * 18.0, py / side * 18.0, seed ^ 1, 3) - 0.5) * side * 0.02;
             let jy = (fbm(px / side * 18.0, py / side * 18.0, seed ^ 2, 3) - 0.5) * side * 0.02;
             let (qx, qy) = (px + jx, py + jy);
@@ -1574,7 +1574,7 @@ impl Effect for CryoCracks {
     }
 }
 
-// ---------- Бульбашкова плівка ----------
+// ---------- Bubble wrap ----------
 
 pub struct BubbleWrap;
 
@@ -1621,7 +1621,7 @@ impl Effect for BubbleWrap {
             if d < r {
                 let u = d / r;
                 if id < popped {
-                    // Лопнута: пласка, зі зморшками.
+                    // Popped: flat, with wrinkles.
                     c = rgb3(src.at(x as i32, y as i32));
                     let n = value_noise(px / a * 4.0, py / a * 4.0, seed ^ id.to_bits() as u64);
                     let wr = 1.0 - smoothstep(0.0, 0.06, (n - 0.5).abs());
@@ -1647,7 +1647,7 @@ impl Effect for BubbleWrap {
     }
 }
 
-// ---------- Плазмова дуга ----------
+// ---------- Plasma arc ----------
 
 pub struct PlasmaArc;
 
@@ -1674,7 +1674,7 @@ static PLASMA_META: EffectMeta = EffectMeta {
     ],
 };
 
-/// Зламана лінія між точками: рекурсивне зміщення середин.
+/// A broken line between points: recursive midpoint displacement.
 fn bolt(a: (f32, f32), b: (f32, f32), jit: f32, rng: &mut Rng, levels: u32) -> Vec<(f32, f32)> {
     let mut pts = vec![a, b];
     let mut amp = ((b.0 - a.0).hypot(b.1 - a.1)) * 0.22 * jit;
@@ -1711,7 +1711,7 @@ impl Effect for PlasmaArc {
         let src = Src::new(img);
         let seed = ctx.seed;
         let n_arcs = p.num("arcs").clamp(1.0, 12.0) as usize;
-        // Кандидати-кінці: найсвітліші точки грубої сітки (або випадкові).
+        // End candidates: the brightest points of a coarse grid (or random).
         let step = (side * 0.04).max(2.0) as usize;
         let mut cands: Vec<(f32, f32, f32)> = Vec::new();
         for gy in (step / 2..h).step_by(step) {
@@ -1728,7 +1728,7 @@ impl Effect for PlasmaArc {
         }
         cands.sort_by(|a, b| b.2.total_cmp(&a.2));
         cands.truncate((n_arcs * 3).max(4).min(cands.len()));
-        // Кадр анімації: 24 різні візерунки на цикл, петля замикається.
+        // Animation frame: 24 different patterns per cycle, the loop closes.
         let tick = ((ctx.phase * speed_of(p)).rem_euclid(1.0) * 24.0).floor() as u64;
         let mut rng = Rng::new(seed ^ (tick + 1).wrapping_mul(0xD1B5));
         let jit = 0.2 + 0.8 * pct(p, "jitter");
@@ -1746,7 +1746,7 @@ impl Effect for PlasmaArc {
             }
             let b = cands[j];
             let pts = bolt((a.0, a.1), (b.0, b.1), jit, &mut rng, 7);
-            // Відгалуження.
+            // Branches.
             let nb = (branches * 4.0 * rng.f()).round() as usize;
             for _ in 0..nb {
                 let k = (rng.f() * (pts.len() - 1) as f32) as usize;
@@ -1787,7 +1787,7 @@ impl Effect for PlasmaArc {
     }
 }
 
-// ---------- Феррорідина ----------
+// ---------- Ferrofluid ----------
 
 pub struct Ferrofluid;
 
@@ -1866,7 +1866,7 @@ impl Effect for Ferrofluid {
             let (nx, ny, nz) = (-gx * sc, -gy * sc, 1.0f32);
             let nl = (nx * nx + ny * ny + nz * nz).sqrt();
             let (nx, ny, nz) = (nx / nl, ny / nl, nz / nl);
-            // Світло зліва згори; півкутовий вектор до глядача.
+            // Light from the top left; the half vector towards the viewer.
             let (lx, ly, lz) = (-0.45f32, -0.6f32, 0.66f32);
             let diff = (nx * lx + ny * ly + nz * lz).max(0.0);
             let (hx, hy, hz) = (lx, ly, lz + 1.0);
@@ -1880,7 +1880,7 @@ impl Effect for Ferrofluid {
     }
 }
 
-// ---------- Поділ клітин ----------
+// ---------- Cell division ----------
 
 pub struct CellDivision;
 
@@ -1906,7 +1906,7 @@ static CELL_META: EffectMeta = EffectMeta {
     ],
 };
 
-/// Найближча й друга клітини з рухомими центрами: (центр, id, d1, d2).
+/// The nearest and second cells with moving centres: (centre, id, d1, d2).
 fn cells(px: f32, py: f32, cell: f32, seed: u64, ph: f32) -> ((f32, f32), (u32, u32), f32, f32) {
     let (gx, gy) = ((px / cell).floor() as i64, (py / cell).floor() as i64);
     let mut best = ((0.0, 0.0), (0, 0), f32::MAX);
@@ -1983,14 +1983,14 @@ impl Effect for CellDivision {
             if photo > 0.0 && stain != "phase" {
                 c = mix3(c, mix3(c, photo_c, 0.5), photo * 0.4);
             }
-            // Між клітинами — фон.
+            // Background between the cells.
             let gap = 1.0 - smoothstep(0.0, cell * 0.04, edge);
             c = mix3(c, bg, gap * 0.6);
             let mw = cell * (0.01 + 0.04 * mem);
             let mline =
                 (1.0 - smoothstep(mw * 0.5, mw * 1.5, edge - cell * 0.03)).min(1.0) * (1.0 - gap);
             c = mix3(c, memc, mline * (0.3 + 0.6 * mem));
-            // Ядро або два ядра під час поділу.
+            // A nucleus, or two nuclei during division.
             let (dx, dy) = (px - sx, py - sy);
             let rn = cell * (0.08 + 0.14 * nuc);
             let wob =
@@ -2005,7 +2005,7 @@ impl Effect for CellDivision {
                 let n1 = ((dx - ux * sep).powi(2) + (dy - uy * sep).powi(2)).sqrt();
                 let n2 = ((dx + ux * sep).powi(2) + (dy + uy * sep).powi(2)).sqrt();
                 nd = n1.min(n2) / (rn * 0.8 * wob);
-                // Борозна поділу.
+                // The division furrow.
                 let furrow = (1.0 - smoothstep(0.0, mw * 1.5 + 0.5, along.abs()))
                     * smoothstep(0.4, 1.0, prog);
                 c = mix3(c, memc, furrow * 0.8);
@@ -2017,7 +2017,7 @@ impl Effect for CellDivision {
                 c = mix3(c, ncol, inside * (0.5 + 0.5 * nuc));
             }
             if stain == "phase" {
-                // Світлий ореол навколо клітин.
+                // A light halo around the cells.
                 let halo = (1.0 - smoothstep(0.0, cell * 0.08, edge)) * 0.3;
                 c = c.map(|v| v + halo);
             }

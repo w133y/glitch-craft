@@ -1,4 +1,4 @@
-//! Перелік інструментів MCP: назва, опис (англійською — для ШІ) і JSON-схема аргументів.
+//! The list of MCP tools: name, description (in English — for the AI) and the JSON argument schema.
 use serde_json::{Value, json};
 
 pub struct ToolSpec {
@@ -21,7 +21,7 @@ fn tool(name: &'static str, description: &'static str, schema: Value) -> ToolSpe
 
 const LAYER: &str = "Layer id (from get_document).";
 
-/// Усі інструменти в порядку показу.
+/// All tools in display order.
 pub fn specs() -> Vec<ToolSpec> {
     let layer = json!({ "type": "integer", "description": LAYER });
     let path = |d: &str| json!({ "type": "string", "description": d });
@@ -321,7 +321,7 @@ pub fn specs() -> Vec<ToolSpec> {
     ]
 }
 
-/// Інструменти, що не змінюють документів (для них не потрібен крок історії).
+/// Tools that do not change documents (they need no history step).
 pub fn is_read_only(name: &str) -> bool {
     matches!(
         name,

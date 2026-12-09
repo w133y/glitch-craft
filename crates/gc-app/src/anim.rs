@@ -1,14 +1,14 @@
-//! Відтворення анімації фото: поточний кадр і годинник.
+//! Photo animation playback: the current frame and the clock.
 use gc_core::Animation;
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
 pub struct AnimPlayer {
-    /// Показаний кадр циклу.
+    /// The shown frame of the cycle.
     pub frame: u32,
-    /// Початок відліку: (момент, кадр на цей момент).
+    /// The reference point: (instant, frame at that instant).
     clock: Option<(Instant, u32)>,
-    /// Документ уже ставав анімованим: панель «Таймлайн» показано й відтворення запущено.
+    /// The document has already become animated: the "Timeline" panel is shown and playback started.
     pub introduced: bool,
 }
 
@@ -35,7 +35,7 @@ impl AnimPlayer {
         }
     }
 
-    /// Перейти на кадр (відтворення продовжується з нього).
+    /// Go to a frame (playback continues from it).
     pub fn seek(&mut self, a: &Animation, k: u32) {
         self.frame = k % a.frames();
         if self.clock.is_some() {
@@ -48,7 +48,7 @@ impl AnimPlayer {
         self.seek(a, (self.frame as i64 + d).rem_euclid(n) as u32);
     }
 
-    /// Кадр, який має бути зараз за годинником (без відтворення — поточний).
+    /// The frame that should be shown now by the clock (without playback — the current one).
     pub fn due(&self, a: &Animation) -> u32 {
         match self.clock {
             Some((t, k0)) => {
@@ -59,7 +59,7 @@ impl AnimPlayer {
         }
     }
 
-    /// Час до наступного кадру.
+    /// Time until the next frame.
     pub fn frame_interval(a: &Animation) -> Duration {
         Duration::from_secs_f64(1.0 / a.fps() as f64)
     }

@@ -1,5 +1,5 @@
-//! Швидкість рендеру: `cargo run --release -p gc-app --example render_bench -- <фото>`.
-//! Усі вбудовані пресети на кадрі 1920×1080 (без кешу), найкращий з трьох проходів.
+//! Render speed: `cargo run --release -p gc-app --example render_bench -- <photo>`.
+//! All built-in presets on a 1920×1080 frame (no cache), the best of three passes.
 use std::time::Instant;
 
 #[global_allocator]

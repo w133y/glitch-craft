@@ -1,7 +1,7 @@
-//! Ручна перевірка шарів і пост-ефектів.
-//! `stack <out.png> [src=<файл>]` — демонстраційний стек шарів;
-//! `fx <out.png> [src=<файл>] block.key=value ...` — PostFx (блоки adjust/tint/chromatic/jpeg/glow
-//! вмикаються автоматично, якщо згадані), `adj <out.png> key=value ...` — шар Adjustments.
+//! Manual check of layers and post effects.
+//! `stack <out.png> [src=<file>]` — a demo layer stack;
+//! `fx <out.png> [src=<file>] block.key=value ...` — PostFx (the adjust/tint/chromatic/jpeg/glow blocks
+//! turn on automatically when mentioned), `adj <out.png> key=value ...` — an Adjustments layer.
 use gc_algos::Renderer;
 use gc_algos::postfx::apply_post;
 use gc_core::{

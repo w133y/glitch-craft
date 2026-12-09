@@ -1,4 +1,4 @@
-//! Експорт результату як картинки: PNG / JPEG / WebP / BMP / TIFF / GIF, з масштабом.
+//! Exporting the result as an image: PNG / JPEG / WebP / BMP / TIFF / GIF, with a scale.
 use gc_core::Image;
 use image::imageops::{FilterType, resize};
 use std::path::Path;
@@ -45,7 +45,7 @@ impl ImageFormat {
         }
     }
 
-    /// Ключ підказки у вікні експорту.
+    /// The hint key in the export window.
     pub fn hint_key(self) -> &'static str {
         match self {
             ImageFormat::Png => "exp-hint-png",
@@ -61,9 +61,9 @@ impl ImageFormat {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ImageOptions {
     pub format: ImageFormat,
-    /// Якість JPEG, 1–100.
+    /// JPEG quality, 1–100.
     pub quality: u8,
-    /// 0,05–8 (розмір файлу = розмір документа × масштаб).
+    /// 0.05–8 (file size = document size × scale).
     pub scale: f32,
 }
 
@@ -77,13 +77,13 @@ impl Default for ImageOptions {
     }
 }
 
-/// Розмір після масштабу (не менше 1 px).
+/// The size after scaling (at least 1 px).
 pub fn scaled_size(w: u32, h: u32, scale: f32) -> (u32, u32) {
     let f = |v: u32| ((v as f32 * scale).round() as u32).max(1);
     (f(w), f(h))
 }
 
-/// Масштабувати: збільшення — найближчим сусідом (чіткі пікселі дизерингу), зменшення — плавно.
+/// Scale: upscaling — nearest neighbour (crisp dithering pixels), downscaling — smooth.
 pub fn scale_image(img: &Image, scale: f32) -> Image {
     let (w, h) = scaled_size(img.width(), img.height(), scale);
     if (w, h) == img.dimensions() {
@@ -97,7 +97,7 @@ pub fn scale_image(img: &Image, scale: f32) -> Image {
     resize(img, w, h, filter)
 }
 
-/// Зберегти зображення у файл у вибраному форматі (JPEG — без альфи, на білому тлі).
+/// Save the image to a file in the chosen format (JPEG — no alpha, on a white background).
 pub fn save(img: &Image, path: &Path, opts: &ImageOptions) -> Result<(), String> {
     let img = scale_image(img, opts.scale);
     let f = std::fs::File::create(path).map_err(|e| e.to_string())?;
@@ -105,7 +105,7 @@ pub fn save(img: &Image, path: &Path, opts: &ImageOptions) -> Result<(), String>
     let res = match opts.format {
         ImageFormat::Png => img.write_to(&mut w, image::ImageFormat::Png),
         ImageFormat::Tiff => img.write_to(&mut w, image::ImageFormat::Tiff),
-        // BMP і GIF — без напівпрозорості: прозоре на білому тлі (GIF — до 256 кольорів).
+        // BMP and GIF — no semi-transparency: transparent areas go on white (GIF — up to 256 colours).
         ImageFormat::Bmp => on_white(&img).write_to(&mut w, image::ImageFormat::Bmp),
         ImageFormat::Gif => image::DynamicImage::ImageRgb8(on_white(&img))
             .to_rgba8()
@@ -124,7 +124,7 @@ pub fn save(img: &Image, path: &Path, opts: &ImageOptions) -> Result<(), String>
     res.map_err(|e| e.to_string())
 }
 
-/// RGB без альфи: прозоре — на білому тлі.
+/// RGB without alpha: transparent areas go on white.
 fn on_white(img: &Image) -> image::RgbImage {
     image::RgbImage::from_fn(img.width(), img.height(), |x, y| {
         let p = img.get_pixel(x, y).0;
@@ -172,12 +172,12 @@ mod tests {
                 image::guess_format(&std::fs::read(&path).unwrap()).unwrap()
             );
         }
-        // PNG зберігає альфу; JPEG — прозоре стає білим.
+        // PNG keeps alpha; JPEG — transparent becomes white.
         let png = image::open(dir.join("out.png")).unwrap().to_rgba8();
         assert_eq!(png.get_pixel(9, 0).0[3], 0);
         let jpg = image::open(dir.join("out.jpg")).unwrap().to_rgb8();
         assert!(jpg.get_pixel(19, 0).0.iter().all(|&v| v > 240));
-        // Збільшення — без розмиття: сусідні пікселі пари однакові.
+        // Upscaling — without blur: neighbouring pixels of a pair are equal.
         let up = scale_image(&img, 2.0);
         assert_eq!(up.get_pixel(0, 0), up.get_pixel(1, 1));
         std::fs::remove_dir_all(&dir).ok();

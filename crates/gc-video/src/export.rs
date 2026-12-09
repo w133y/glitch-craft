@@ -1,4 +1,4 @@
-//! Експорт: кадри джерела → стек шарів документа → кодер.
+//! Export: source frames → the document's layer stack → the encoder.
 use crate::cache::{FrameCache, FxKey};
 use crate::encode::{AudioSource, Encoder, ExportOptions};
 use crate::ffmpeg::{Tools, VideoInfo};
@@ -13,19 +13,19 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 pub struct Progress {
     pub done: AtomicU64,
     pub total: AtomicU64,
-    /// Кадри, де якийсь шар не застосувався.
+    /// Frames where some layer failed to apply.
     pub frames_with_errors: AtomicU64,
 }
 
 pub struct ExportJob<'a> {
     pub source: &'a Path,
     pub info: &'a VideoInfo,
-    /// Кадри [in, out).
+    /// Frames [in, out).
     pub range: (u64, u64),
     pub layers: &'a [Layer],
     pub opts: &'a ExportOptions,
     pub out: &'a Path,
-    /// Готові кадри: беруться звідси, нові — кладуться сюди.
+    /// Ready frames: taken from here, new ones are put here.
     pub cache: Option<(&'a FrameCache, FxKey)>,
 }
 
@@ -80,7 +80,7 @@ pub fn export_video(
             progress.done.fetch_add(1, Ordering::Relaxed);
             continue;
         }
-        // Коротше, ніж обіцяв контейнер — просто завершуємо.
+        // Shorter than the container promised — just finish.
         let Some(frame) = reader.next_frame() else {
             break;
         };
@@ -95,19 +95,19 @@ pub fn export_video(
             c.insert(*fx, k, &out.image, true);
         }
         enc.write_frame(&out.image)?;
-        // Кадри не повторюються — кеш лише заважає.
+        // Frames do not repeat — the cache only gets in the way.
         r.clear();
         progress.done.fetch_add(1, Ordering::Relaxed);
     }
     enc.finish()
 }
 
-/// Підготувати кадри [in, out) у кеш (уже наявні пропускаються). `progress.done` — скільки
-/// кадрів пройдено. Повертає `false`, якщо скасовано.
+/// Prepare frames [in, out) into the cache (existing ones are skipped). `progress.done` — how many
+/// frames are done. Returns `false` if cancelled.
 pub struct PrecacheJob<'a> {
     pub source: &'a Path,
     pub info: &'a VideoInfo,
-    /// Кадри [in, out).
+    /// Frames [in, out).
     pub range: (u64, u64),
     pub layers: &'a [Layer],
     pub cache: (&'a FrameCache, FxKey),
@@ -176,16 +176,16 @@ pub fn precache(
     true
 }
 
-/// Анімація фото для експорту.
+/// A photo animation for export.
 pub struct AnimJob<'a> {
     pub doc: &'a Document,
-    /// Скільки разів поспіль записати цикл.
+    /// How many times in a row to write the cycle.
     pub repeat: u32,
     pub opts: &'a ExportOptions,
     pub out: &'a Path,
 }
 
-/// Експорт анімації фото: кадри циклу документа (`repeat` разів поспіль) → кодер.
+/// Photo animation export: the document's cycle frames (`repeat` times in a row) → the encoder.
 pub fn export_animation(
     tools: &Tools,
     job: &AnimJob,

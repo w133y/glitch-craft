@@ -1,11 +1,11 @@
-//! Прискорювач (GPU) для найдорожчих операцій. Кожен метод повертає `None`, якщо операція
-//! не підтримується або не вдалася — тоді викликач виконує CPU-еталон.
+//! Accelerator (GPU) for the most expensive operations. Each method returns `None` if the operation
+//! is not supported or failed — the caller then runs the CPU reference.
 use gc_core::{Adjustments, BlendMode, Chromatic, EpsilonGlow, Image, Mask, Tint};
 use gc_palette::Palette;
 
 #[allow(unused_variables)]
 pub trait Accel: Send + Sync {
-    /// Патерн-дизеринг Knoll: для кожного пікселя 16 кандидатів з палітри, вибір за `t[y·w+x]`.
+    /// Knoll pattern dithering: 16 palette candidates per pixel, picked by `t[y·w+x]`.
     fn pattern_dither(&self, img: &Image, pal: &Palette, t: &[f32]) -> Option<Image> {
         None
     }

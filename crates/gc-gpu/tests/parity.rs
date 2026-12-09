@@ -1,4 +1,4 @@
-//! GPU ≡ CPU: кожна операція прискорювача порівнюється з CPU-еталоном.
+//! GPU ≡ CPU: each accelerator operation is compared with the CPU reference.
 #[path = "../../gc-algos/tests/common/mod.rs"]
 mod common;
 
@@ -8,7 +8,7 @@ use gc_gpu::{Gpu, GpuAccel};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// Обгортка, що рахує успішні GPU-виклики (щоб тест не пройшов «тихим» CPU-фолбеком).
+/// A wrapper that counts successful GPU calls (so the test does not pass on a "silent" CPU fallback).
 struct Counting(GpuAccel, AtomicUsize);
 
 impl gc_algos::Accel for Counting {
@@ -31,7 +31,7 @@ fn accel() -> Option<GpuAccel> {
     }
 }
 
-/// Частка ідентичних пікселів.
+/// The fraction of identical pixels.
 fn same_fraction(a: &Image, b: &Image) -> f64 {
     assert_eq!(a.dimensions(), b.dimensions());
     let same = a.pixels().zip(b.pixels()).filter(|(p, q)| p == q).count();
@@ -78,7 +78,7 @@ fn every_effect_matches_cpu() {
     );
 }
 
-/// Максимальна різниця на канал (RGBA).
+/// The maximum difference per channel (RGBA).
 fn max_diff(a: &Image, b: &Image) -> u8 {
     assert_eq!(a.dimensions(), b.dimensions());
     a.as_raw()
@@ -259,7 +259,7 @@ fn post_fx_match_cpu() {
     }
 }
 
-/// Демо-стек з усіма типами шарів.
+/// A demo stack with all layer types.
 fn demo_doc() -> gc_core::Document {
     use gc_core::{
         Adjustments, BlendMode, Document, EffectInstance, ImageLayer, Layer, LayerKind, Mask,
@@ -299,7 +299,7 @@ fn demo_doc() -> gc_core::Document {
             ..Default::default()
         }),
     );
-    // Розподіл із кольором за відстанню й намальована маска разом.
+    // A blend with colour by distance and a painted mask together.
     let mut fo = gc_core::Falloff {
         radius: 0.4,
         aspect: 1.6,

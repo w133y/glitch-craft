@@ -1,4 +1,4 @@
-//! Живий режим у програмі: стан ШІ, налаштування `ai.json`, виконання запитів моста в кадрі.
+//! Live mode in the app: AI state, `ai.json` settings, running bridge requests in the frame.
 use super::bridge::Bridge;
 use super::engine::{Host, VideoJob};
 use crate::Shell;
@@ -12,19 +12,19 @@ use std::sync::Arc;
 
 #[derive(Default)]
 pub struct AiState {
-    /// «Дозволити ШІ керувати програмою».
+    /// "Allow AI to control the app".
     pub enabled: bool,
     pub bridge: Option<Bridge>,
-    /// Тека налаштувань (файл моста й `ai.json`); `None` — тести без диска.
+    /// Settings folder (the bridge file and `ai.json`); `None` — tests without a disk.
     pub dir: Option<PathBuf>,
     pub dialog: bool,
-    /// Помилка запуску моста (показується в діалозі).
+    /// Bridge start error (shown in the dialog).
     pub error: Option<String>,
     pub videos: Vec<VideoJob>,
 }
 
 impl AiState {
-    /// Прочитати налаштування з `dir` (типово ввімкнено) і, якщо дозволено, запустити міст.
+    /// Read the settings from `dir` (on by default) and, if allowed, start the bridge.
     pub fn load(dir: Option<PathBuf>, repaint: Option<egui::Context>) -> Self {
         let enabled = dir
             .as_ref()
@@ -65,7 +65,7 @@ impl AiState {
     }
 }
 
-/// Шлях до MCP-сервера поряд із програмою.
+/// The path to the MCP server next to the app.
 pub fn server_path() -> PathBuf {
     let name = if cfg!(windows) {
         "glitch-craft-mcp.exe"
@@ -78,7 +78,7 @@ pub fn server_path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(name))
 }
 
-/// Фрагмент конфігурації Claude Desktop.
+/// A Claude Desktop config snippet.
 pub fn desktop_config(server: &Path) -> String {
     let v = serde_json::json!({
         "mcpServers": { "glitch-craft": { "command": server.display().to_string() } }
@@ -86,7 +86,7 @@ pub fn desktop_config(server: &Path) -> String {
     serde_json::to_string_pretty(&v).unwrap_or_default()
 }
 
-/// Команда для Claude Code.
+/// The command for Claude Code.
 pub fn code_command(server: &Path) -> String {
     format!("claude mcp add glitch-craft -- \"{}\"", server.display())
 }
@@ -144,7 +144,7 @@ impl Host for ShellHost<'_> {
 }
 
 impl Shell {
-    /// Виконати запити ШІ, що надійшли з моста (у кадрі, як дії користувача).
+    /// Run the AI requests that came from the bridge (in the frame, like user actions).
     pub fn serve_ai(&mut self) {
         let jobs: Vec<_> = match &self.ai.bridge {
             Some(b) => std::iter::from_fn(|| b.try_job()).collect(),
@@ -155,7 +155,7 @@ impl Shell {
             let before = steps(self);
             let r = super::call(&mut ShellHost(self), &job.tool, &job.args);
             if !super::tools::is_read_only(&job.tool) {
-                // Що зроблено — назвою нового кроку історії, інакше назвою інструмента.
+                // What was done — the name of the new history step, otherwise the tool name.
                 let step = (steps(self) != before)
                     .then(|| {
                         self.tab().and_then(|t| {

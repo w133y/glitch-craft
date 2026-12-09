@@ -1,5 +1,5 @@
-//! Зразкові зображення для «Спробувати на зразку»: власні, процедурні — з плавними
-//! градієнтами й деталями, на яких добре видно дизеринг і глітч.
+//! Sample images for "Try on a sample": our own, procedural — with smooth
+//! gradients and details where dithering and glitch show well.
 use gc_core::Image;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,7 +12,7 @@ pub enum Sample {
 impl Sample {
     pub const ALL: [Sample; 3] = [Sample::Spheres, Sample::Sunset, Sample::Ribbons];
 
-    /// Ключ перекладу назви.
+    /// The name translation key.
     pub fn key(self) -> &'static str {
         match self {
             Sample::Spheres => "sample-spheres",
@@ -21,7 +21,7 @@ impl Sample {
         }
     }
 
-    /// Зображення будь-якого розміру (координати нормовані — мініатюра виглядає так само).
+    /// An image of any size (coordinates are normalised — the thumbnail looks the same).
     pub fn image(self, w: u32, h: u32) -> Image {
         let f = match self {
             Sample::Spheres => spheres,
@@ -30,7 +30,7 @@ impl Sample {
         };
         let aspect = w as f32 / h as f32;
         Image::from_fn(w, h, |x, y| {
-            // u ∈ [0, aspect], v ∈ [0, 1]: кола залишаються колами.
+            // u ∈ [0, aspect], v ∈ [0, 1]: circles stay circles.
             let u = (x as f32 + 0.5) / h as f32;
             let v = (y as f32 + 0.5) / h as f32;
             let [r, g, b] = f(u, v, aspect);
@@ -68,7 +68,7 @@ fn smooth(e0: f32, e1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Три освітлені кулі на шаховій підлозі в перспективі.
+/// Three lit spheres on a checkered floor in perspective.
 fn spheres(u: f32, v: f32, aspect: f32) -> Rgb {
     const HORIZON: f32 = 0.58;
     let balls = [
@@ -81,7 +81,7 @@ fn spheres(u: f32, v: f32, aspect: f32) -> Rgb {
         let n = (l[0] * l[0] + l[1] * l[1] + l[2] * l[2]).sqrt();
         [l[0] / n, l[1] / n, l[2] / n]
     };
-    // Ближчі (нижчі) кулі — поверх.
+    // Nearer (lower) spheres are on top.
     let mut hit: Option<Rgb> = None;
     let mut best = f32::MIN;
     for &(cx, cy, r, col) in &balls {
@@ -91,7 +91,7 @@ fn spheres(u: f32, v: f32, aspect: f32) -> Rgb {
             best = cy;
             let n = [dx, dy, (1.0 - d2).sqrt()];
             let diff = (n[0] * light[0] + n[1] * light[1] + n[2] * light[2]).max(0.0);
-            // Відбитий промінь для бліку.
+            // The reflected ray for the highlight.
             let rz = 2.0 * diff * n[2] - light[2];
             let spec = rz.max(0.0).powf(40.0);
             let rim = (1.0 - n[2]).powi(3) * 0.35;
@@ -106,13 +106,13 @@ fn spheres(u: f32, v: f32, aspect: f32) -> Rgb {
         let t = v / HORIZON;
         return mix(hex(0x14213D), hex(0x9DB4C0), t.powf(1.4));
     }
-    // Підлога: перспективна шахівниця, що тьмяніє до горизонту.
+    // Floor: a perspective checkerboard fading towards the horizon.
     let depth = 0.25 / (v - HORIZON).max(1e-3);
     let fx = (u - aspect * 0.5) * depth;
     let check = ((fx * 2.0).floor() + (depth * 2.0).floor()) as i32 & 1 == 0;
     let tile = if check { hex(0xE9E4D8) } else { hex(0x3B3F4A) };
     let mut c = mix(tile, hex(0x9DB4C0), smooth(2.0, 10.0, depth));
-    // М'які тіні під кулями.
+    // Soft shadows under the spheres.
     for &(cx, cy, r, _) in &balls {
         let sy = cy + r * 0.95;
         let (dx, dy) = ((u - cx - r * 0.35) / (r * 1.1), (v - sy) / (r * 0.28));
@@ -122,7 +122,7 @@ fn spheres(u: f32, v: f32, aspect: f32) -> Rgb {
     c
 }
 
-/// Захід сонця: небо, сонце з ореолом, три шари гір і вода з відблисками.
+/// Sunset: the sky, a sun with a halo, three layers of mountains and water with reflections.
 fn sunset(u: f32, v: f32, aspect: f32) -> Rgb {
     const WATER: f32 = 0.74;
     let sun = (aspect * 0.62, 0.50, 0.10);
@@ -139,7 +139,7 @@ fn sunset(u: f32, v: f32, aspect: f32) -> Rgb {
         let glow = (sun.2 * 2.2 / d.max(1e-3)).min(4.0).powi(2) * 0.06;
         let mut c = mix(sky_at(v), hex(0xFFE7B0), glow);
         if d < sun.2 {
-            // Смуги на сонці — класичний ретро-мотив.
+            // Stripes on the sun — a classic retro motif.
             let band = v > sun.1 && ((v - sun.1) * 70.0).fract() < (v - sun.1) * 9.0;
             c = if band {
                 sky_at(v)
@@ -165,7 +165,7 @@ fn sunset(u: f32, v: f32, aspect: f32) -> Rgb {
         (ridge(u, 0.70, 0.12, 4.7, 2.1), hex(0x3A1C45)),
         (ridge(u, 0.745, 0.10, 7.3, 4.2), hex(0x1E0F2B)),
     ];
-    // Над водою: ближчі шари гір — поверх; далекі розчиняються в серпанку.
+    // Above the water: nearer mountain layers on top; far ones dissolve into the haze.
     let scene = |u: f32, v: f32| {
         for (i, &(top, col)) in layers.iter().enumerate().rev() {
             if v > top {
@@ -178,7 +178,7 @@ fn sunset(u: f32, v: f32, aspect: f32) -> Rgb {
     if v < WATER {
         return scene(u, v);
     }
-    // Вода: дзеркальна сцена з хвилями, доріжка від сонця, темніше до глядача.
+    // Water: a mirrored scene with waves, a path from the sun, darker towards the viewer.
     let d = v - WATER;
     let wave = (d * 260.0 / (d * 8.0 + 0.2)).sin() * 0.010 + (u * 40.0 + d * 90.0).sin() * 0.003;
     let mut c = scale(scene(u + wave, (WATER - d * 1.6 + wave).max(0.0)), 0.8);
@@ -189,7 +189,7 @@ fn sunset(u: f32, v: f32, aspect: f32) -> Rgb {
     mix(c, hex(0x120A24), d * 2.4)
 }
 
-/// Глянцеві хвилясті стрічки на темному тлі.
+/// Glossy wavy ribbons on a dark background.
 fn ribbons(u: f32, v: f32, aspect: f32) -> Rgb {
     let x = u / aspect;
     let r = ((x - 0.5).powi(2) + (v - 0.45).powi(2)).sqrt();
@@ -202,7 +202,7 @@ fn ribbons(u: f32, v: f32, aspect: f32) -> Rgb {
         hex(0x5B8CFF),
         hex(0xA66CFF),
     ];
-    // Від задньої до передньої: кожна наступна — поверх.
+    // From back to front: each next one is on top.
     for (i, &col) in colors.iter().enumerate() {
         let k = i as f32;
         let center =
@@ -210,13 +210,13 @@ fn ribbons(u: f32, v: f32, aspect: f32) -> Rgb {
         let half = 0.028 + 0.018 * (x * 3.0 + k).sin().abs();
         let d = (v - center) / half;
         if d.abs() < 1.0 {
-            // Трубка: світло зверху, блік уздовж, тінь знизу.
+            // A tube: light from above, a highlight along it, shadow below.
             let n = (1.0 - d * d).sqrt();
             let light = 0.25 + 0.75 * (n * 0.8 - d * 0.45).max(0.0);
             let spec = ((-d - 0.35).abs() < 0.12) as i32 as f32 * n * 0.6;
             c = mix(scale(col, light), [1.0; 3], spec);
         } else if d > 1.0 && d < 2.2 {
-            // М'яка тінь на те, що нижче.
+            // A soft shadow on what is below.
             c = scale(c, 0.55 + 0.45 * smooth(1.0, 2.2, d));
         }
     }

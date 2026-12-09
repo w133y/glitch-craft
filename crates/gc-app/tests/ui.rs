@@ -1,4 +1,4 @@
-//! Скриншот-сценарії інтерфейсу (egui_kittest + wgpu) → `target/ui-snapshots/*.png` для огляду.
+//! UI screenshot scenarios (egui_kittest + wgpu) → `target/ui-snapshots/*.png` for review.
 use eframe::egui;
 use egui_kittest::Harness;
 use gc_app::GlitchApp;
@@ -22,13 +22,13 @@ fn harness_with(gpu: Option<Arc<gc_gpu::Gpu>>) -> Harness<'static, GlitchApp> {
     harness_dt(gpu, 0.25)
 }
 
-/// `step_dt` — скільки секунд «минає» за кадр (для подвійного кліку потрібен малий).
+/// `step_dt` — how many seconds "pass" per frame (a double click needs a small one).
 fn harness_dt(gpu: Option<Arc<gc_gpu::Gpu>>, step_dt: f32) -> Harness<'static, GlitchApp> {
     Harness::builder()
         .with_size(egui::vec2(1440.0, 900.0))
         .with_step_dt(step_dt)
         .wgpu()
-        // Роздільники egui_dock не мають доступних назв (сторонній віджет).
+        // egui_dock separators have no accessible names (a third-party widget).
         .with_accessibility_check(false)
         .with_context_setup(gc_app::theme::apply)
         .build_ui_state(
@@ -82,7 +82,7 @@ fn settle(h: &mut Harness<'static, GlitchApp>) {
     h.state_mut()
         .shell
         .wait_render(&ctx, Duration::from_secs(120));
-    // Мініатюри: кадри запитують, потік рахує, наступні кадри завантажують текстури.
+    // Thumbnails: frames request them, the thread computes, the next frames load the textures.
     let t0 = std::time::Instant::now();
     loop {
         h.run_steps(1);
@@ -94,7 +94,7 @@ fn settle(h: &mut Harness<'static, GlitchApp>) {
     h.run_steps(3);
 }
 
-/// Прокручувати панель під `at`, доки вузол із підписом не стане видно (низ ≤ `max_y`).
+/// Scroll the panel under `at` until the node with the label is visible (bottom ≤ `max_y`).
 fn scroll_to(h: &mut Harness<'static, GlitchApp>, label: &str, at: egui::Pos2, max_y: f32) {
     use egui_kittest::kittest::Queryable;
     for _ in 0..30 {
@@ -166,7 +166,7 @@ fn gpu_4k_stack() {
     assert!(r.errors.is_empty(), "{:?}", r.errors);
     assert_eq!(r.shown_generation, tab.generation);
     assert!(!r.preview);
-    // Ліміт текстури в тестовому середовищі — 2048: показ із рівня ½.
+    // The texture limit in the test environment is 2048: display from level ½.
     let max = h.ctx.input(|i| i.max_texture_side);
     assert!(r.textures[0].resolution()[0] <= max);
     eprintln!("4K stack on GPU: {:?}", r.elapsed);
@@ -190,7 +190,7 @@ fn effects_gallery_and_area_effect() {
     use gc_app::selection::{Selection, Shape};
     let mut h = harness();
     let mut tab = sample_tab();
-    // Ефект лише в овальній області + активне прямокутне виділення («мурахи»).
+    // An effect only in an oval area + an active rectangular selection ("marching ants").
     tab.selection = Some(Selection::new(
         Shape::Ellipse {
             a: [80.0, 60.0],
@@ -214,7 +214,7 @@ fn effects_gallery_and_area_effect() {
         .open_library(gc_app::ui::library::LibTab::Effects);
     settle(&mut h);
     snap(&mut h, "06-gallery-area");
-    // Esc закриває шухляду. Кисть: червоним — де ефект прихований маскою.
+    // Esc closes the drawer. Brush: red where the effect is hidden by the mask.
     h.key_press(egui::Key::Escape);
     h.run_steps(2);
     assert!(!h.state().shell.library_open);
@@ -269,7 +269,7 @@ fn mouse_selection_then_brush() {
         .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("canvas-rect")))
         .expect("canvas");
     let c = rect.center();
-    // Прямокутне виділення мишею → клік по ефекту створює шар з маскою.
+    // A rectangular selection with the mouse → a click on an effect creates a layer with a mask.
     h.state_mut().shell.tool = gc_app::Tool::RectSelect;
     drag(
         &mut h,
@@ -291,7 +291,7 @@ fn mouse_selection_then_brush() {
     });
     let id = h.state().shell.tab().unwrap().selected.unwrap();
     let steps = h.state().shell.tab().unwrap().history.position();
-    // Кисть: мазок поза виділенням відкриває ефект і там — один крок історії.
+    // Brush: a stroke outside the selection reveals the effect there too — one history step.
     h.state_mut().shell.tool = gc_app::Tool::Brush;
     drag(
         &mut h,
@@ -339,7 +339,7 @@ fn pen_path_masks_new_effect() {
     h.key_press(egui::Key::P);
     h.run_steps(1);
     assert_eq!(h.state().shell.tool, gc_app::Tool::Pen);
-    // Кути кліками, один гладкий вузол перетягуванням, Backspace прибирає зайву точку.
+    // Corners by clicks, one smooth node by dragging, Backspace removes the extra point.
     click(&mut h, c + egui::vec2(-120.0, 90.0));
     click(&mut h, c + egui::vec2(120.0, 90.0));
     drag(
@@ -352,12 +352,12 @@ fn pen_path_masks_new_effect() {
     h.key_press(egui::Key::Backspace);
     h.run_steps(1);
     assert_eq!(h.state().shell.pen.as_ref().unwrap().nodes.len(), 4);
-    // Delete з чернеткою прибирає точку, а не шар.
+    // Delete with a draft removes a point, not the layer.
     let layers = h.state().shell.tab().unwrap().doc.layers.len();
     h.key_press(egui::Key::Delete);
     h.run_steps(1);
     assert_eq!(h.state().shell.pen.as_ref().unwrap().nodes.len(), 3);
-    // Клік у перший вузол замикає контур у виділення.
+    // A click on the first node closes the path into a selection.
     click(&mut h, c + egui::vec2(-120.0, 90.0));
     assert!(h.state().shell.pen.is_none());
     let tab = h.state().shell.tab().unwrap();
@@ -371,7 +371,7 @@ fn pen_path_masks_new_effect() {
     assert_eq!(nodes.len(), 3);
     assert!(nodes[0].is_corner() && !nodes[2].is_corner());
     snap(&mut h, "35-pen-path");
-    // Ефект лягає лише всередину контуру.
+    // The effect goes only inside the path.
     h.state_mut().shell.with_tab(|t| {
         t.apply_effect("bayer-matrix");
     });
@@ -393,7 +393,7 @@ fn pen_path_masks_new_effect() {
     assert_eq!(at(c + egui::vec2(-200.0, -120.0)), 0);
 }
 
-/// Тестове відео 320×240, 10 кадрів/с, 3 с, зі звуком (або `None` без FFmpeg).
+/// A test video 320×240, 10 fps, 3 s, with sound (or `None` without FFmpeg).
 fn test_video(name: &str) -> Option<(Arc<gc_video::Tools>, std::path::PathBuf)> {
     let Some(t) = gc_video::Tools::locate() else {
         eprintln!("ffmpeg not found — skipping");
@@ -412,7 +412,7 @@ fn test_video(name: &str) -> Option<(Arc<gc_video::Tools>, std::path::PathBuf)> 
     Some((Arc::new(t), out))
 }
 
-/// Крутити кадри, доки умова не справдиться.
+/// Spin frames until the condition holds.
 fn run_until(
     h: &mut Harness<'static, GlitchApp>,
     secs: u64,
@@ -448,7 +448,7 @@ fn video_seek_play_and_trim() {
         t.add_effect("atkinson");
     });
 
-    // Кадр 10: джерело документа = 10-й кадр файлу, без позначки «змінено» від кадру.
+    // Frame 10: the document source = the file's 10th frame, without a "modified" mark from the frame.
     h.state_mut()
         .shell
         .with_tab(|t| t.video.as_mut().unwrap().seek(10));
@@ -456,7 +456,7 @@ fn video_seek_play_and_trim() {
     let want = gc_video::reader::read_frame(&tools, &path, &info, 10).unwrap();
     assert!(h.state().shell.tab().unwrap().doc.source == want.into());
 
-    // Клавіші: → +1, Shift+→ +10, I / O — обрізка.
+    // Keys: → +1, Shift+→ +10, I / O — trim.
     h.key_press(egui::Key::ArrowRight);
     assert!(run_until(&mut h, 20, |a| video(a).frame == 11));
     h.key_press(egui::Key::I);
@@ -469,7 +469,7 @@ fn video_seek_play_and_trim() {
         (11, 21)
     );
 
-    // Пробіл — відтворення; кадри йдуть у межах обрізки (з повтором).
+    // Space — playback; frames run within the trim (with repeat).
     h.key_press(egui::Key::Space);
     h.run_steps(1);
     assert!(video(h.state()).playing());
@@ -480,7 +480,7 @@ fn video_seek_play_and_trim() {
     });
     assert!(seen.len() >= 5, "{seen:?}");
     assert!(seen.iter().all(|k| (11..=21).contains(k)), "{seen:?}");
-    // Примірка ефекту під час відтворення відео не злітає з новими кадрами.
+    // An effect try-on during video playback does not drop off with new frames.
     h.state_mut().shell.set_try_on(
         "fx/bayer",
         "Bayer".into(),
@@ -525,7 +525,7 @@ fn video_frame_cache_precache_and_reuse() {
     let active = h.state().shell.active;
     let fx = h.state_mut().shell.video_fx(active).unwrap();
 
-    // «Кешувати»: усі 30 кадрів обрізки потрапляють у кеш.
+    // "Cache": all 30 trim frames get into the cache.
     h.state_mut().shell.toggle_precache();
     assert!(run_until(&mut h, 120, |a| {
         a.shell
@@ -540,7 +540,7 @@ fn video_frame_cache_precache_and_reuse() {
     h.run_steps(2);
     snap(&mut h, "36-video-cache");
 
-    // Пошук на готовий кадр показує його одразу, і це той самий результат, що й рендер.
+    // A seek to a ready frame shows it right away, and it is the same result as a render.
     h.state_mut()
         .shell
         .with_tab(|t| t.video.as_mut().unwrap().seek(20));
@@ -558,7 +558,7 @@ fn video_frame_cache_precache_and_reuse() {
     );
     assert_eq!(*shown, *cpu);
 
-    // Зміна ефектів — інший ключ: старі кадри не показуються.
+    // Changing effects — a different key: old frames are not shown.
     h.state_mut().shell.with_tab(|t| {
         t.add_effect("bayer-matrix");
     });
@@ -602,14 +602,14 @@ fn video_export_window_and_file() {
     assert_eq!((i.width, i.height, i.frames), (160, 120, 20));
     assert!(i.has_audio);
 
-    // Перезаписати джерело не можна.
+    // The source cannot be overwritten.
     h.state_mut().shell.start_export(path);
     assert!(h.state().shell.export.running.is_none());
     assert!(h.state().shell.message.as_ref().unwrap().error);
 }
 
-/// Перетягування повзунка на великому документі й відпускання: показане покоління не
-/// зменшується, а перший результат після відпускання — фінальне значення.
+/// Dragging a slider on a large document and releasing: the shown generation does not
+/// decrease, and the first result after release is the final value.
 #[test]
 fn slider_release_shows_final_value() {
     let mut h = harness();
@@ -629,7 +629,7 @@ fn slider_release_shows_final_value() {
         let t = a.shell.tab().unwrap();
         (t.generation, a.shell.renders[&t.uid].shown_generation)
     };
-    // Зменшене прев'ю мало б інший візерунок дизерингу — показується лише повна роздільність.
+    // A reduced preview would have a different dithering pattern — only the full resolution is shown.
     let preview_of = |a: &GlitchApp| a.shell.renders[&a.shell.tab().unwrap().uid].preview;
     let mut previews = false;
     let mut shown = Vec::new();
@@ -671,7 +671,7 @@ fn slider_release_shows_final_value() {
     assert!(!previews, "a reduced preview was shown");
     let all: Vec<u64> = shown.iter().chain(&after).copied().collect();
     assert!(all.windows(2).all(|w| w[0] <= w[1]), "went back: {all:?}");
-    // Перша зміна після відпускання — одразу фінальне значення (або воно вже було показане).
+    // The first change after release is the final value right away (or it was already shown).
     assert_eq!(
         after.get(1).unwrap_or(&after[0]),
         &final_gen,
@@ -691,7 +691,7 @@ fn try_on_then_apply_or_cancel() {
     let layers0 = h.state().shell.tab().unwrap().doc.layers.clone();
     let undo0 = h.state().shell.tab().unwrap().history.can_undo();
 
-    // Примірка: документ та історія без змін, рендер — з добавкою.
+    // Try-on: the document and history are unchanged, the render has the addition.
     h.state_mut().shell.set_try_on(
         "fx/bayer-matrix",
         "Bayer Matrix".into(),
@@ -708,13 +708,13 @@ fn try_on_then_apply_or_cancel() {
     }
     snap(&mut h, "11-try-on");
 
-    // Esc — скасувати.
+    // Esc — cancel.
     h.key_press(egui::Key::Escape);
     h.run_steps(2);
     assert!(h.state().shell.try_on.is_none());
     assert_eq!(h.state().shell.tab().unwrap().doc.layers, layers0);
 
-    // Знову примірка й Enter — новий шар над вибраним; перший ефект не замінено.
+    // A try-on again and Enter — a new layer above the selected one; the first effect is not replaced.
     h.state_mut().shell.set_try_on(
         "fx/bayer-matrix",
         "Bayer Matrix".into(),
@@ -742,7 +742,7 @@ fn try_on_then_apply_or_cancel() {
     );
     assert!(t.dirty);
 
-    // Будь-яка зміна документа знімає примірку.
+    // Any document change removes the try-on.
     h.state_mut()
         .shell
         .set_try_on("preset/x", "X".into(), Addition::Effect("halftone".into()));
@@ -763,10 +763,10 @@ fn postfx_panel() {
     h.state_mut().dock = d;
     h.state_mut().shell.add_tab(sample_tab());
     settle(&mut h);
-    // Розділ Інспектора «Постобробка (1)» розгорнутий, бо одна картка ввімкнена.
+    // The Inspector "Post-processing (1)" section is expanded because one card is on.
     let x = h.get_by_label("Постобробка (1)").rect().center().x;
     scroll_to(&mut h, "Тонування", egui::pos2(x, 450.0), 860.0);
-    // Увімкнути тонування карткою.
+    // Turn toning on with its card.
     h.get_by_label("Тонування").click();
     h.run_steps(2);
     let t = h.state().shell.tab().unwrap();
@@ -779,7 +779,7 @@ fn postfx_panel() {
     snap(&mut h, "12-postfx");
 }
 
-/// Кожен символ перекладів є в шрифтах egui (інакше — паніка під час малювання підказки).
+/// Every character of the translations exists in the egui fonts (otherwise — a panic while drawing a tooltip).
 #[test]
 fn every_translation_glyph_exists() {
     let mut h = harness();
@@ -796,7 +796,7 @@ fn every_translation_glyph_exists() {
             }
         }
     }
-    // Значки в рядкових літералах коду інтерфейсу (не в коментарях).
+    // Icons in string literals of the UI code (not in comments).
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = vec![dir.join("lib.rs"), dir.join("canvas.rs")];
     files.extend(
@@ -832,7 +832,7 @@ fn palette_editor() {
     settle(&mut h);
     h.state_mut().shell.palette_editor.open = true;
     h.run_steps(2);
-    // Кольори з зображення → нова власна палітра, відкрита в редакторі.
+    // Colours from an image → a new custom palette, opened in the editor.
     h.state_mut().shell.palette_editor.extract_n = 6;
     h.get_by_label("Кольори з зображення").click();
     h.run_steps(2);
@@ -841,14 +841,14 @@ fn palette_editor() {
     let p = s.palettes.custom[0].palette.clone();
     assert_eq!(p.colors.len(), 6);
     assert_eq!(p.name, "З «sample»");
-    // Піпетка додає колір результату.
+    // The eyedropper adds a result colour.
     h.get_by_label("Піпетка").click();
     h.run_steps(1);
     assert!(h.state().shell.palette_editor.eyedropper);
     h.state_mut().shell.eyedrop([10.0, 10.0]);
     assert_eq!(h.state().shell.palettes.custom[0].palette.colors.len(), 7);
     assert!(!h.state().shell.palette_editor.eyedropper);
-    // Застосувати до вибраного ефекту — один крок історії.
+    // Apply to the selected effect — one history step.
     h.get_by_label("Застосувати до вибраного ефекту").click();
     h.run_steps(2);
     let t = h.state().shell.tab().unwrap();
@@ -864,7 +864,7 @@ fn palette_editor() {
 #[test]
 fn workspace_layout_toggle_and_persist() {
     use gc_app::ui::{self, Panel};
-    // Серіалізація у обидва боки; зіпсоване або без полотна — відкидається.
+    // Serialisation both ways; corrupt or without a canvas — rejected.
     let d = ui::default_dock();
     let json = ui::layout_to_json(&d);
     let back = ui::layout_from_json(&json).expect("roundtrip");
@@ -880,7 +880,7 @@ fn workspace_layout_toggle_and_persist() {
     h.state_mut().shell.set_lang(Lang::Uk);
     h.state_mut().shell.add_tab(sample_tab());
     settle(&mut h);
-    // «Вікно» → сховати Історію, показати Таймлайн; полотно лишається.
+    // "Window" → hide History, show Timeline; the canvas stays.
     h.state_mut().shell.toggle_panel = Some(Panel::History);
     h.run_steps(2);
     assert!(h.state().dock.find_tab(&Panel::History).is_none());
@@ -891,7 +891,7 @@ fn workspace_layout_toggle_and_persist() {
     h.state_mut().shell.toggle_panel = Some(Panel::History);
     h.run_steps(2);
     assert!(h.state().dock.find_tab(&Panel::History).is_some());
-    // Інша розкладка: шари окремою колонкою ліворуч від полотна.
+    // A different layout: layers as a separate column to the left of the canvas.
     {
         let dock = &mut h.state_mut().dock;
         ui::close_panel(dock, Panel::Layers);
@@ -906,7 +906,7 @@ fn workspace_layout_toggle_and_persist() {
     );
     settle(&mut h);
     snap(&mut h, "14-custom-layout");
-    // Робочі простори: «Відео» — таймлайн; «Мінімальний» — лише полотно й Інспектор.
+    // Workspaces: "Video" — the timeline; "Minimal" — only the canvas and the Inspector.
     h.state_mut().shell.workspace = Some(ui::Workspace::Video);
     h.run_steps(2);
     assert!(h.state().dock.find_tab(&Panel::Timeline).is_some());
@@ -917,7 +917,7 @@ fn workspace_layout_toggle_and_persist() {
         .map(|(_, t)| t)
         .collect::<Vec<_>>();
     assert_eq!(all, [Panel::Canvas, Panel::Inspector]);
-    // Хрестиків на вкладках панелей немає (закриття — меню «Вікно»).
+    // The panel tabs have no crosses (closing is via the "Window" menu).
     use egui_kittest::kittest::Queryable;
     assert!(h.query_by_label("Інспектор").is_some());
     assert_eq!(
@@ -935,7 +935,7 @@ fn layers_panel_select_drag_menu_rename() {
     let mut h = harness();
     h.state_mut().shell.set_lang(Lang::En);
     let mut t = sample_tab();
-    // Унікальні назви: «Atkinson» є ще й у галереї ефектів.
+    // Unique names: "Atkinson" is also in the effect gallery.
     for (l, n) in t
         .doc
         .layers
@@ -946,7 +946,7 @@ fn layers_panel_select_drag_menu_rename() {
     }
     let [a, b, c] = [0, 1, 2].map(|i| t.doc.layers[i].id);
     h.state_mut().shell.add_tab(t);
-    // Більше місця для шарів: без Інспектора.
+    // More room for layers: without the Inspector.
     gc_app::ui::close_panel(&mut h.state_mut().dock, Panel::Inspector);
     settle(&mut h);
     show_panel(&mut h, Panel::Layers);
@@ -963,7 +963,7 @@ fn layers_panel_select_drag_menu_rename() {
             .collect::<Vec<_>>()
     };
 
-    // Клік, Ctrl+клік — два вибрані; Ctrl+G групує їх на місці верхнього.
+    // Click, Ctrl+click — two selected; Ctrl+G groups them in place of the topmost.
     h.get_by_label("Layer A").click();
     h.run_steps(1);
     h.get_by_label("Layer C")
@@ -976,7 +976,7 @@ fn layers_panel_select_drag_menu_rename() {
     let g = d.layers[1].id;
     assert_eq!((d.layers[0].id, kids(&d, g)), (b, vec![a, c]));
 
-    // Перетягування мишею B на середину рядка групи — всередину, нагору.
+    // Dragging B with the mouse to the middle of a group row — inside, at the top.
     let from = h.get_by_label("Layer B").rect().center();
     let to = h.get_by_label("Group").rect().center();
     h.event(Event::PointerMoved(from));
@@ -1002,7 +1002,7 @@ fn layers_panel_select_drag_menu_rename() {
     assert_eq!(d.layers.len(), 1);
     assert_eq!(kids(&d, g), [a, c, b]);
 
-    // F2 — перейменування на місці; Enter зберігає.
+    // F2 — in-place renaming; Enter saves.
     h.get_by_label("Layer B").click();
     h.run_steps(1);
     h.key_press(Key::F2);
@@ -1014,7 +1014,7 @@ fn layers_panel_select_drag_menu_rename() {
     h.run_steps(2);
     assert_eq!(tab(&h).find(b).unwrap().name, "Glitch");
 
-    // Замок: Ctrl+/; видалення заблокованого — пояснення в рядку стану.
+    // Lock: Ctrl+/; deleting a locked one — an explanation in the status bar.
     h.get_by_label("Layer C").click();
     h.run_steps(1);
     h.key_press_modifiers(Modifiers::COMMAND, Key::Slash);
@@ -1028,7 +1028,7 @@ fn layers_panel_select_drag_menu_rename() {
     settle(&mut h);
     snap(&mut h, "15-layers-panel");
 
-    // Контекстне меню групи → «Ungroup».
+    // The group context menu → "Ungroup".
     h.get_by_label("Group").click_secondary();
     h.run_steps(2);
     h.get_by_label_contains("Ungroup").click();
@@ -1037,7 +1037,7 @@ fn layers_panel_select_drag_menu_rename() {
         tab(&h).layers.iter().map(|l| l.id).collect::<Vec<_>>(),
         [a, c, b]
     );
-    // Ctrl+E — об'єднати з нижнім (нижній заблокований — ні); після розблокування — так.
+    // Ctrl+E — merge with the one below (the lower one locked — no); after unlocking — yes.
     h.get_by_label("Glitch").click();
     h.run_steps(1);
     h.key_press_modifiers(Modifiers::COMMAND, Key::E);
@@ -1052,11 +1052,11 @@ fn layers_panel_select_drag_menu_rename() {
     let d = tab(&h);
     assert_eq!(d.layers.len(), 2);
     assert!(matches!(d.layers[1].kind, gc_core::LayerKind::Image(_)));
-    // Ctrl+Shift+E — звести все.
+    // Ctrl+Shift+E — flatten everything.
     h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::E);
     h.run_steps(2);
     assert_eq!(tab(&h).layers.len(), 1);
-    // Експорт відео тепер Ctrl+Alt+E, і для фото він нічого не відкриває.
+    // Video export is now Ctrl+Alt+E, and for a photo it opens nothing.
     assert!(!h.state().shell.export.open);
 }
 
@@ -1067,7 +1067,7 @@ fn image_layer_place_move_and_nudge() {
     h.state_mut().shell.set_lang(Lang::En);
     h.state_mut().shell.add_tab(sample_tab());
     settle(&mut h);
-    // Зображення-наліпка 200×120 із прозорим кругом.
+    // A 200×120 sticker image with a transparent circle.
     let png = out_dir().join("test-sticker.png");
     Image::from_fn(200, 120, |x, y| {
         let d = ((x as f32 - 100.0).powi(2) + (y as f32 - 60.0).powi(2)).sqrt();
@@ -1088,7 +1088,7 @@ fn image_layer_place_move_and_nudge() {
     };
     assert_eq!(pos(&h), ("test-sticker".into(), 380, 260));
 
-    // «Переміщення»: перетягування мишею — один крок історії.
+    // "Move": dragging with the mouse — one history step.
     h.state_mut().shell.tool = gc_app::Tool::Move;
     h.run_steps(1);
     let rect = h
@@ -1102,7 +1102,7 @@ fn image_layer_place_move_and_nudge() {
     let (_, x, y) = pos(&h);
     assert!((x - 480).abs() <= 1 && (y - 210).abs() <= 1, "{x},{y}");
     assert_eq!(h.state().shell.tab().unwrap().history.position(), steps + 1);
-    // Стрілки: 1 px, з Shift — 10 px.
+    // Arrows: 1 px, with Shift — 10 px.
     h.key_press(Key::ArrowRight);
     h.key_press_modifiers(Modifiers::SHIFT, Key::ArrowDown);
     h.run_steps(2);
@@ -1110,8 +1110,8 @@ fn image_layer_place_move_and_nudge() {
     settle(&mut h);
     snap(&mut h, "16-image-layer");
 
-    // Перетягування файлу — ще один шар у той самий документ, без нової вкладки;
-    // з Alt — окрема вкладка.
+    // Dropping a file — one more layer in the same document, without a new tab;
+    // with Alt — a separate tab.
     let n = h.state().shell.tab().unwrap().doc.layers.len();
     #[derive(Debug)]
     struct Dropped(std::path::PathBuf);
@@ -1166,7 +1166,7 @@ fn image_export_window_and_file() {
 #[test]
 fn image_export_picks_size_and_frame() {
     use gc_app::image_export::ImageFormat;
-    // Анімоване фото: картинка з вибраного кадру відрізняється від іншого кадру.
+    // An animated photo: a picture from the chosen frame differs from another frame.
     let mut h = harness();
     h.state_mut().shell.add_tab(sample_tab());
     settle(&mut h);
@@ -1174,7 +1174,7 @@ fn image_export_picks_size_and_frame() {
         t.add_effect("confetti");
     });
     h.run_steps(2);
-    // Кадр у вікні — активний зараз; перемотали таймлайн — кадр іде за ним.
+    // The frame in the window is the active one now; the timeline was scrubbed — the frame follows it.
     h.state_mut().shell.with_tab(|t| {
         t.anim.pause();
         t.seek_anim(5);
@@ -1204,7 +1204,7 @@ fn image_export_picks_size_and_frame() {
     assert_ne!(frames[0], frames[1], "frame 7 differs from frame 0");
     assert_eq!(frames[0], frames[2], "same frame, same picture");
 
-    // Відео: кадр картинкою — саме той кадр файлу, а не показаний.
+    // Video: a frame as a picture is exactly that frame of the file, not the shown one.
     let Some((tools, path)) = test_video("test-video-still.mp4") else {
         return;
     };
@@ -1231,7 +1231,7 @@ fn image_export_picks_size_and_frame() {
 #[test]
 fn paste_image_makes_document_or_layer() {
     let mut h = harness();
-    // Без документа — новий документ; з документом — шар у нього.
+    // Without a document — a new document; with a document — a layer in it.
     h.state_mut().shell.paste_image(Image::new(30, 20), None);
     assert_eq!(h.state().shell.tabs.len(), 1);
     assert_eq!(h.state().shell.tab().unwrap().doc.width, 30);
@@ -1253,7 +1253,7 @@ fn compare_curtain_and_hold() {
     h.get_by_label_contains("Compare").click();
     h.run_steps(2);
     assert_eq!(h.state().shell.compare, Some(0.5));
-    // Ручка шторки тягнеться мишею.
+    // The curtain handle is dragged with the mouse.
     let rect = h
         .ctx
         .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("canvas-rect")))
@@ -1268,7 +1268,7 @@ fn compare_curtain_and_hold() {
     assert!((split - 0.25).abs() < 0.03, "{split}");
     settle(&mut h);
     snap(&mut h, "18-compare");
-    // Повторний клік вимикає.
+    // A second click turns it off.
     h.get_by_label_contains("Compare").click();
     h.run_steps(2);
     assert_eq!(h.state().shell.compare, None);
@@ -1281,9 +1281,9 @@ fn random_style_and_random_params() {
     h.state_mut().shell.set_lang(Lang::En);
     h.state_mut().shell.add_tab(sample_tab());
     settle(&mut h);
-    // «🎲 Random» на панелі параметрів — новий крок історії для вибраного ефекту.
-    // Кілька разів: випадкові значення не повинні давати зайвий крок «Edit» від
-    // округлення слайдерів (1.7 → 1.7000000000000002).
+    // "🎲 Random" on the options bar — a new history step for the selected effect.
+    // Several times: random values must not create an extra "Edit" step from
+    // slider rounding (1.7 → 1.7000000000000002).
     for i in 1..=6 {
         let steps = h.state().shell.tab().unwrap().history.position();
         h.get_by_label_contains("Random").click();
@@ -1296,7 +1296,7 @@ fn random_style_and_random_params() {
             tab.history.labels()
         );
     }
-    // «Випадковий стиль» у пресетах — примірка; повторний клік — інша.
+    // "Random style" in presets — a try-on; a second click — a different one.
     h.state_mut()
         .shell
         .open_library(gc_app::ui::library::LibTab::Presets);
@@ -1312,8 +1312,8 @@ fn random_style_and_random_params() {
     assert_ne!(first, second);
     settle(&mut h);
     snap(&mut h, "19-random-style");
-    // Застосувати (Enter): шухляда закривається, група вибрана; в Інспекторі —
-    // «Сила» і «🎲 Варіація».
+    // Apply (Enter): the drawer closes, the group is selected; in the Inspector —
+    // "Strength" and "🎲 Variation".
     h.key_press(egui::Key::Enter);
     h.run_steps(2);
     assert!(!h.state().shell.library_open);
@@ -1327,7 +1327,7 @@ fn random_style_and_random_params() {
     ));
     let before = tab.doc.find(group).unwrap().clone();
     let steps = tab.history.position();
-    // «Сила» — і в контекстній панелі.
+    // "Strength" — in the context bar too.
     assert!(h.query_all_by_label_contains("Strength").count() >= 2);
     h.query_all_by_label_contains("Variation")
         .next()
@@ -1365,7 +1365,7 @@ fn start_screen_samples_recent_and_shortcuts() {
     h.state_mut().shell.recent.push(&real);
     h.run_steps(2);
     snap(&mut h, "20-start");
-    // Зниклий файл — прибирається зі списку з повідомленням про помилку.
+    // A missing file is removed from the list with an error message.
     h.get_by_label_contains("gone.png").click();
     h.run_steps(2);
     assert_eq!(h.state().shell.recent.items().len(), 1);
@@ -1376,7 +1376,7 @@ fn start_screen_samples_recent_and_shortcuts() {
     assert_eq!(h.state().shell.tabs.len(), 1);
     h.state_mut().shell.close_tab(0);
     h.run_steps(2);
-    // Зразок: новий документ і відкриті «Пресети».
+    // A sample: a new document and "Presets" open.
     h.get_by_role_and_label(egui::Role::Button, "Sunset")
         .click();
     h.run_steps(3);
@@ -1390,7 +1390,7 @@ fn start_screen_samples_recent_and_shortcuts() {
     );
     h.key_press(egui::Key::Escape);
     h.run_steps(2);
-    // F1 — вікно гарячих клавіш; ще раз — закрити.
+    // F1 — the shortcuts window; again — close.
     h.key_press(egui::Key::F1);
     h.run_steps(2);
     assert!(h.state().shell.show_shortcuts);
@@ -1438,7 +1438,7 @@ fn curves_editor_points_and_presets() {
         .rect()
         .shrink(4.0);
     let at = |x: f32, y: f32| egui::pos2(r.left() + x * r.width(), r.bottom() - y * r.height());
-    // Годинник harness між кадрами йде швидше за 0.3 с подвійного кліку — розширюємо вікно.
+    // The harness clock between frames runs faster than the 0.3 s double click — widen the window.
     h.ctx
         .options_mut(|o| o.input_options.max_double_click_delay = 10.0);
     let clicks = |h: &mut Harness<'static, GlitchApp>, p: egui::Pos2, n: usize| {
@@ -1453,7 +1453,7 @@ fn curves_editor_points_and_presets() {
         }
         h.run_steps(1);
     };
-    // Клік — нова точка (один крок).
+    // Click — a new point (one step).
     let click = |h: &mut Harness<'static, GlitchApp>, p: egui::Pos2| clicks(h, p, 1);
     let s0 = steps(&h);
     click(&mut h, at(0.5, 0.75));
@@ -1462,7 +1462,7 @@ fn curves_editor_points_and_presets() {
     assert_eq!(c.0.len(), 3, "{c:?}");
     assert!((c.0[1][0] - 0.5).abs() < 0.02 && (c.0[1][1] - 0.75).abs() < 0.02);
     assert_eq!(steps(&h), s0 + 1);
-    // Перетягування точки — ще один крок.
+    // Dragging a point — one more step.
     drag(&mut h, at(0.5, 0.75), at(0.4, 0.9));
     h.run_steps(3);
     let c = master(&h).master;
@@ -1472,12 +1472,12 @@ fn curves_editor_points_and_presets() {
         "{c:?}"
     );
     assert_eq!(steps(&h), s0 + 2);
-    // Подвійний клік по точці — видалити.
+    // A double click on a point — delete.
     clicks(&mut h, at(0.4, 0.9), 2);
     h.run_steps(3);
     assert!(master(&h).master.is_identity(), "{:?}", master(&h).master);
     assert_eq!(steps(&h), s0 + 3);
-    // Заготовка.
+    // A preset.
     h.get_by_label("Presets").click();
     h.run_steps(2);
     h.get_by_label("Cross-process").click();
@@ -1487,7 +1487,7 @@ fn curves_editor_points_and_presets() {
         gc_core::Curves::preset(gc_core::CurvePreset::CrossProcess)
     );
     assert_eq!(steps(&h), s0 + 4);
-    // Канал R: видно його криву, клік додає точку саме в R.
+    // Channel R: its curve is visible, a click adds a point in R.
     h.get_by_label("R").click();
     h.run_steps(2);
     let before = master(&h).r.0.len();
@@ -1513,8 +1513,8 @@ fn lens_tool_and_falloff_handles() {
     settle(&mut h);
     let steps = |h: &Harness<'static, GlitchApp>| h.state().shell.tab().unwrap().history.position();
     let s0 = steps(&h);
-    // Шар ⏵ Лінза й світло ⏵ Віньєтка — один крок, шар вибрано, розподіл є.
-    // «Layer» — і меню, і розділ Інспектора; меню — найвище.
+    // Layer ⏵ Lens and light ⏵ Vignette — one step, the layer is selected, it has a blend.
+    // "Layer" — both the menu and an Inspector section; the menu is the topmost.
     h.query_all_by_label("Layer")
         .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
         .unwrap()
@@ -1537,7 +1537,7 @@ fn lens_tool_and_falloff_handles() {
     let f0 = falloff(&h);
     assert!(f0.invert && f0.enabled);
     settle(&mut h);
-    // Екранні координати точки документа.
+    // Screen coordinates of a document point.
     let screen = |h: &Harness<'static, GlitchApp>, p: [f32; 2]| {
         let canvas = h
             .ctx
@@ -1549,7 +1549,7 @@ fn lens_tool_and_falloff_handles() {
         egui::pos2(r.min.x + p[0] * t.view.zoom, r.min.y + p[1] * t.view.zoom)
     };
     let (w, hgt) = (960.0f32, 640.0f32);
-    // Центр: тягнемо ручку — центр зсувається, один крок «Falloff».
+    // Centre: we drag the handle — the centre moves, one "Falloff" step.
     let c = screen(&h, [w * 0.5, hgt * 0.5]);
     drag(&mut h, c, c + egui::vec2(-120.0, -60.0));
     h.run_steps(3);
@@ -1571,7 +1571,7 @@ fn lens_tool_and_falloff_handles() {
             .unwrap(),
         "Falloff"
     );
-    // Ручка розміру (кут 0 — праворуч від центру): ближче — менший розмір, і кут.
+    // The size handle (angle 0 — right of the centre): closer — a smaller size, and the angle.
     let half_diag = (w * w + hgt * hgt).sqrt() / 2.0;
     let cx = [f1.center[0] * w, f1.center[1] * hgt];
     let rh = screen(&h, [cx[0] + f1.radius * half_diag * f1.aspect, cx[1]]);
@@ -1588,14 +1588,14 @@ fn lens_tool_and_falloff_handles() {
     assert!(f2.angle > 1.0 && f2.angle < 90.0, "{}", f2.angle);
     assert_eq!(f2.center, f1.center);
     assert_eq!(steps(&h), s0 + 3);
-    // Undo повертає попередній розмір.
+    // Undo restores the previous size.
     h.state_mut().shell.tab_mut().unwrap().undo();
     assert_eq!(falloff(&h).radius, f1.radius);
     h.state_mut().shell.tab_mut().unwrap().redo();
     settle(&mut h);
     snap(&mut h, "24-falloff-handles");
-    // Кольоровий градієнт — шар із кольором за відстанню, розділ «Розподіл» відкритий.
-    // «Layer» — і меню, і розділ Інспектора; меню — найвище.
+    // Colour gradient — a layer with colour by distance, the "Blend" section open.
+    // "Layer" — both the menu and an Inspector section; the menu is the topmost.
     h.query_all_by_label("Layer")
         .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
         .unwrap()
@@ -1606,7 +1606,7 @@ fn lens_tool_and_falloff_handles() {
     h.get_by_label("Colour gradient").click();
     h.run_steps(3);
     assert!(falloff(&h).color.enabled && !falloff(&h).affects_strength);
-    // Прокрутити Властивості до розділу «Розподіл» (він розгорнутий для нового шару).
+    // Scroll Properties to the "Blend" section (it is expanded for a new layer).
     h.get_by_label("Colour by distance");
     h.event(egui::Event::PointerMoved(egui::pos2(1200.0, 500.0)));
     h.event(egui::Event::MouseWheel {
@@ -1639,7 +1639,7 @@ fn ascii_layer_text_controls_and_export() {
     show_panel(&mut h, gc_app::ui::Panel::Inspector);
     h.run_steps(3);
     assert_eq!(h.state().shell.ascii_layer(), Some(id));
-    // Текстове поле фрази й кнопка експорту — у властивостях шару.
+    // The phrase text field and the export button are in the layer properties.
     h.get_by_label("Експорт ASCII…");
     h.get_by_value("ГЛІТЧ\nКРАФТ");
     h.event(egui::Event::PointerMoved(egui::pos2(1200.0, 560.0)));
@@ -1658,14 +1658,14 @@ fn ascii_layer_text_controls_and_export() {
     assert!(h.state_mut().shell.write_ascii(id, &txt));
     assert!(h.state_mut().shell.write_ascii(id, &html));
     let t = std::fs::read_to_string(&txt).unwrap();
-    // Фраза лягає на світлі клітинки по черзі (з пропусками).
+    // The phrase goes onto light cells in turn (with gaps).
     let letters: String = t.chars().filter(|c| !c.is_whitespace()).take(10).collect();
     assert_eq!(letters, "ГЛІТЧКРАФТ");
     let html_s = std::fs::read_to_string(&html).unwrap();
     assert!(html_s.starts_with("<!DOCTYPE html>") && html_s.contains("<span style=\"color:#"));
     std::fs::remove_file(&txt).ok();
     std::fs::remove_file(&html).ok();
-    // Інший шар вибрано — експорт недоступний.
+    // A different layer selected — export is unavailable.
     h.state_mut().shell.with_tab(|t| t.selected = None);
     assert_eq!(h.state().shell.ascii_layer(), None);
 }
@@ -1683,7 +1683,7 @@ fn presets_gallery_filter_apply_strength() {
     h.state_mut().shell.add_tab(sample_tab());
     h.state_mut().shell.library_tab = gc_app::ui::library::LibTab::Presets;
     settle(&mut h);
-    // Категорії з лічильниками; «Друк» лишає лише його плитки.
+    // Categories with counters; "Print" leaves only its tiles.
     let count = |cat| {
         gc_app::presets::BUILTIN
             .iter()
@@ -1701,14 +1701,14 @@ fn presets_gallery_filter_apply_strength() {
     assert!(h.query_by_label(&video_tile).is_none());
     settle(&mut h);
     snap(&mut h, "27-presets-print");
-    // Пошук: нічого не знайдено.
+    // Search: nothing found.
     h.state_mut().shell.presets_filter = "zzzz".into();
     h.run_steps(2);
     h.get_by_label("Нічого не знайдено.");
     h.state_mut().shell.presets_filter.clear();
     h.state_mut().shell.presets_cat = None;
 
-    // Застосувати «Нуар» → «Сила» в контекстній панелі; повзунок — один крок історії.
+    // Apply "Noir" → "Strength" in the context bar; the slider — one history step.
     let noir = gc_app::presets::BUILTIN
         .iter()
         .find(|p| p.key == "noir")
@@ -1747,7 +1747,7 @@ fn context_bar_opacity_is_one_history_step() {
     let tab = h.state().shell.tab().unwrap();
     let id = tab.selected.unwrap();
     let steps = tab.history.position();
-    // Повзунок непрозорості в контекстній панелі — найвищий на екрані.
+    // The opacity slider in the context bar is the topmost on screen.
     let r = h
         .query_all_by_role(egui::accesskit::Role::Slider)
         .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
@@ -1786,7 +1786,7 @@ fn layers_add_menu_opens_library_and_adds_lens() {
     let s = &h.state().shell;
     assert!(s.library_open);
     assert_eq!(s.library_tab, gc_app::ui::library::LibTab::Effects);
-    // Вкладка «Лінзи»: клік по плитці — шар корекції з розподілом, шухляда закрита.
+    // The "Lenses" tab: a click on a tile — an adjustment layer with a blend, the drawer is closed.
     settle(&mut h);
     h.get_by_label_contains("Lenses").click();
     h.run_steps(2);
@@ -1809,7 +1809,7 @@ fn command_palette_search_and_run() {
     h.state_mut().shell.set_lang(Lang::En);
     h.state_mut().shell.add_tab(sample_tab());
     settle(&mut h);
-    // Ctrl+K, «noir», Enter — примірка пресета.
+    // Ctrl+K, "noir", Enter — a preset try-on.
     h.key_press_modifiers(Modifiers::COMMAND, Key::K);
     h.run_steps(2);
     assert!(h.state().shell.command.is_some());
@@ -1824,7 +1824,7 @@ fn command_palette_search_and_run() {
         s.try_on.as_ref().map(|t| t.key.as_str()),
         Some("preset/noir")
     );
-    // Esc закриває палітру й нічого не робить.
+    // Esc closes the palette and does nothing.
     h.key_press(Key::Escape);
     h.run_steps(2);
     h.key_press_modifiers(Modifiers::COMMAND, Key::K);
@@ -1834,7 +1834,7 @@ fn command_palette_search_and_run() {
     h.key_press(Key::Escape);
     h.run_steps(2);
     assert!(h.state().shell.command.is_none());
-    // Дія меню: «Duplicate» додає шар.
+    // A menu action: "Duplicate" adds a layer.
     let n = h.state().shell.tab().unwrap().doc.layers.len();
     h.key_press_modifiers(Modifiers::COMMAND, Key::K);
     h.run_steps(2);
@@ -1845,7 +1845,7 @@ fn command_palette_search_and_run() {
     assert_eq!(h.state().shell.tab().unwrap().doc.layers.len(), n + 1);
 }
 
-/// Таблиця відповідності: усе, що було в старих панелях, досяжне в новому каркасі.
+/// A mapping table: everything that was in the old panels is reachable in the new skeleton.
 #[test]
 fn old_features_are_reachable() {
     use egui_kittest::kittest::Queryable;
@@ -1855,17 +1855,17 @@ fn old_features_are_reachable() {
     h.state_mut().shell.set_lang(Lang::En);
     h.state_mut().shell.add_tab(sample_tab());
     settle(&mut h);
-    // Властивості й постобробка — розділи Інспектора.
+    // Properties and post-processing are Inspector sections.
     for label in ["Algorithm", "Palette", "Parameters", "Post-processing (1)"] {
         assert!(h.query_by_label(label).is_some(), "Inspector: {label}");
     }
-    // Шари, Історія — у доку; Таймлайн і Бібліотека — у меню «Вікно».
+    // Layers, History — in the dock; Timeline and Library — in the "Window" menu.
     let open = &h.state().shell.open_panels;
     assert!(open.contains(&Panel::Layers) && open.contains(&Panel::History));
-    // Ефекти й пресети — вкладки Бібліотеки; примірка й Esc скасовує її.
+    // Effects and presets are Library tabs; a try-on, and Esc cancels it.
     h.state_mut().shell.open_library(LibTab::Effects);
     settle(&mut h);
-    // Плитка має бути видимою: клік іде в центр її прямокутника.
+    // The tile must be visible: the click goes to the centre of its rectangle.
     scroll_to(&mut h, "Burkes", egui::pos2(640.0, 400.0), 570.0);
     h.get_by_label("Burkes").click();
     h.run_steps(2);
@@ -1904,7 +1904,7 @@ fn double_click_label_resets_slider() {
     h.state_mut().shell.add_tab(t);
     settle(&mut h);
     let steps = h.state().shell.tab().unwrap().history.position();
-    // «Opacity» Інспектора — нижче за підпис у контекстній панелі.
+    // The Inspector's "Opacity" is below the label in the context bar.
     let at = h
         .query_all_by_label("Opacity")
         .max_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
@@ -1951,12 +1951,12 @@ fn text_layer_inspector_and_warp() {
     assert_eq!(text(&h).text, "Text");
     settle(&mut h);
     snap(&mut h, "32-text-layer");
-    // «Деформація ⏵ По колу»: радіус підбирається під ширину тексту.
+    // "Warp ⏵ Circle": the radius is fitted to the text width.
     scroll_to(&mut h, "Warp", egui::pos2(1240.0, 400.0), 530.0);
     h.get_by_label("Warp").click();
     h.run_steps(2);
     scroll_to(&mut h, "Type", egui::pos2(1240.0, 400.0), 530.0);
-    // Комбо типу — найнижчий список Інспектора.
+    // The type combo is the lowest list in the Inspector.
     h.query_all_by_role(egui::accesskit::Role::ComboBox)
         .filter(|n| n.rect().left() > 1100.0)
         .max_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
@@ -2019,7 +2019,7 @@ fn text_tool_types_and_transforms() {
     };
     let steps = |h: &Harness<'static, GlitchApp>| h.state().shell.tab().unwrap().history.position();
     let n0 = h.state().shell.tab().unwrap().doc.layers.len();
-    // Клік по порожньому — новий текст у точці й поле вводу з виділеним текстом.
+    // A click on empty space — new text at the point and an input field with the text selected.
     let p = canvas_screen(&h, [200.0, 150.0]);
     click_at(&mut h, p);
     assert!(h.state().shell.text_session.is_some());
@@ -2034,7 +2034,7 @@ fn text_tool_types_and_transforms() {
     assert_eq!(text(&h).unwrap().text, "Glitch\nCraft");
     settle(&mut h);
     snap(&mut h, "34-text-tool");
-    // Esc — сеанс завершено одним кроком історії.
+    // Esc — the session ends with one history step.
     h.key_press(Key::Escape);
     h.run_steps(3);
     assert!(h.state().shell.text_session.is_none());
@@ -2051,7 +2051,7 @@ fn text_tool_types_and_transforms() {
         "Edit text"
     );
     assert_eq!(h.state().shell.tab().unwrap().doc.layers.len(), n0 + 1);
-    // Кутова ручка — більший кегль (один крок).
+    // A corner handle — a larger font size (one step).
     let tx = text(&h).unwrap();
     let c = gc_algos::typeset::corners(&tx);
     let from = canvas_screen(&h, c[2]);
@@ -2061,7 +2061,7 @@ fn text_tool_types_and_transforms() {
     let big = text(&h).unwrap();
     assert!(big.size > tx.size * 1.6, "{} -> {}", tx.size, big.size);
     assert_eq!(steps(&h), s2 + 1);
-    // Ручка повороту: тягнемо вправо від центру — поворот ≈ 90°.
+    // The rotation handle: drag to the right of the centre — rotation ≈ 90°.
     let c = gc_algos::typeset::corners(&big);
     let top = [(c[0][0] + c[1][0]) / 2.0, (c[0][1] + c[1][1]) / 2.0];
     let rot = canvas_screen(&h, top) + egui::vec2(0.0, -22.0);
@@ -2071,7 +2071,7 @@ fn text_tool_types_and_transforms() {
     assert!((r - 90.0).abs() < 8.0, "rotation {r}");
     settle(&mut h);
     snap(&mut h, "35-text-handles");
-    // Клік по тексту відкриває його для редагування.
+    // A click on text opens it for editing.
     let at = canvas_screen(&h, [big.x, big.y]);
     h.state_mut().shell.with_tab(|t| t.selected = None);
     click_at(&mut h, at);
@@ -2087,7 +2087,7 @@ fn clipping_mask_from_context_bar_keys_and_alt_click() {
     h.state_mut().shell.set_lang(Lang::En);
     h.state_mut().shell.add_tab(sample_tab());
     settle(&mut h);
-    // Текст, над ним — корекція «Інверсія».
+    // Text, with an "Invert" adjustment above it.
     h.state_mut().shell.add_text_layer(None);
     h.state_mut().shell.with_tab(|t| {
         let id = t.add_adjustment("Clip me");
@@ -2117,11 +2117,11 @@ fn clipping_mask_from_context_bar_keys_and_alt_click() {
     assert_eq!(last(&h), "Clipping mask");
     settle(&mut h);
     snap(&mut h, "36-clipping-mask");
-    // Ctrl+Alt+G — знову без обтравки.
+    // Ctrl+Alt+G — unclipped again.
     h.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::G);
     h.run_steps(2);
     assert!(!clip(&h));
-    // Alt+клік по нижній межі рядка «Clip me».
+    // Alt+click on the bottom edge of the "Clip me" row.
     let row = h.get_by_label("Clip me").rect();
     let p = egui::pos2(row.center().x, row.bottom() - 2.0);
     h.event(egui::Event::ModifiersChanged(Modifiers::ALT));
@@ -2167,7 +2167,7 @@ fn layer_style_window_ok_and_cancel() {
     };
     let s0 = steps(&h);
     open(&mut h);
-    // Клік по назві — складник увімкнено, видно одразу.
+    // A click on the name — the component is on, visible right away.
     h.get_by_label("Drop shadow").click();
     h.run_steps(3);
     assert!(style(&h).is_some_and(|s| s.shadow.enabled));
@@ -2178,7 +2178,7 @@ fn layer_style_window_ok_and_cancel() {
     assert!(h.state().shell.style_dialog.is_none());
     assert!(style(&h).is_none());
     assert_eq!(steps(&h), s0);
-    // Обведення + ОК — один крок історії, «fx» у рядку шару.
+    // Stroke + OK — one history step, "fx" in the layer row.
     open(&mut h);
     h.get_by_label("Stroke").click();
     h.run_steps(3);
@@ -2252,13 +2252,13 @@ fn ai_dialog_toggle_and_live_call() {
     h.get_by_label("Connect AI…").click();
     h.run_steps(3);
     assert!(h.state().shell.ai.dialog);
-    // Вимкнено (тести) → увімкнути: міст слухає, файл моста в теці налаштувань.
+    // Off (tests) → turn on: the bridge listens, the bridge file is in the settings folder.
     h.get_by_label("Allow AI to control the app").click();
     h.run_steps(3);
     assert!(h.state().shell.ai.bridge.is_some());
     assert!(dir.join("ai-bridge.json").is_file());
 
-    // Фіктивний MCP-сервер: виклик виконується в кадрі програми одним кроком «ШІ: …».
+    // A fake MCP server: the call runs in the app frame as one "AI: …" step.
     let client = std::thread::spawn({
         let dir = dir.clone();
         move || {
@@ -2296,8 +2296,8 @@ fn ai_dialog_toggle_and_live_call() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Ctrl+C / Ctrl+X / Ctrl+V приходять від egui-winit подіями Copy / Cut / Paste, а не Key;
-/// решта гарячих клавіш працює й після кліку по рядку шару (фокус на кнопці).
+/// Ctrl+C / Ctrl+X / Ctrl+V come from egui-winit as Copy / Cut / Paste events, not Key;
+/// the other shortcuts work even after a click on a layer row (the focus is on a button).
 #[test]
 fn clipboard_events_and_hotkeys_after_ui_click() {
     use egui::{Event, Key, Modifiers};
@@ -2355,7 +2355,7 @@ fn clipboard_events_and_hotkeys_after_ui_click() {
     h.run_steps(2);
     assert_eq!(names(&h).len(), 3);
 
-    // Вирізати B і вставити над C.
+    // Cut B and paste above C.
     h.get_by_label("Layer B").click();
     h.run_steps(2);
     step(&mut h, Event::Cut);
@@ -2366,7 +2366,7 @@ fn clipboard_events_and_hotkeys_after_ui_click() {
     step(&mut h, Event::Paste(mark));
     assert_eq!(names(&h), ["Layer A", "Layer C", "Layer B"]);
 
-    // Space / Enter не «натискають» рядок шару, на якому залишився фокус.
+    // Space / Enter do not "press" the layer row that kept the focus.
     let before = (
         names(&h),
         h.state().shell.tab().unwrap().history.labels().len(),
@@ -2380,7 +2380,7 @@ fn clipboard_events_and_hotkeys_after_ui_click() {
     );
     assert_eq!(before, after);
 
-    // Інструменти.
+    // Tools.
     for (k, tool) in [
         (Key::B, Tool::Brush),
         (Key::E, Tool::Eraser),
@@ -2410,7 +2410,7 @@ fn clipboard_events_and_hotkeys_after_ui_click() {
     h.run_steps(2);
     assert_eq!(names(&h).len(), 3);
 
-    // Масштаб полотна, а не інтерфейсу.
+    // Canvas zoom, not the UI.
     let zoom = |h: &Harness<'static, GlitchApp>| h.state().shell.tab().unwrap().view.zoom;
     let z0 = zoom(&h);
     h.key_press_modifiers(Modifiers::COMMAND, Key::Minus);
@@ -2433,7 +2433,7 @@ fn photo_animation_timeline_keys_motion_and_export_window() {
     settle(&mut h);
     assert!(!h.state().shell.tab().unwrap().is_animated());
 
-    // Перший рухомий ефект: таймлайн відкривається, цикл грає сам.
+    // The first moving effect: the timeline opens, the loop plays by itself.
     let mut fx = 0;
     h.state_mut().shell.with_tab(|t| {
         fx = t.add_effect("floating-dust");
@@ -2447,14 +2447,14 @@ fn photo_animation_timeline_keys_motion_and_export_window() {
     h.run_steps(2);
     h.get_by_label("Export animation…");
     let mut seen = std::collections::BTreeSet::new();
-    // Під навантаженням (паралельні тести) кадри йдуть повільніше — чекаємо до 15 с.
+    // Under load (parallel tests) frames run slower — wait up to 15 s.
     run_until(&mut h, 15, |a| {
         seen.insert(a.shell.tab().unwrap().anim.frame);
         seen.len() >= 3
     });
     assert!(seen.len() >= 3, "{seen:?}");
 
-    // Пробіл — пауза; → / Shift+→ — кадри.
+    // Space — pause; → / Shift+→ — frames.
     h.key_press(egui::Key::Space);
     h.run_steps(1);
     let t = h.state().shell.tab().unwrap();
@@ -2467,7 +2467,7 @@ fn photo_animation_timeline_keys_motion_and_export_window() {
     h.run_steps(1);
     assert_eq!(h.state().shell.tab().unwrap().anim.frame, (f0 + 11) % n);
 
-    // Розділ «Рух» в інспекторі: коливання параметра.
+    // The "Motion" section in the inspector: parameter oscillation.
     h.state_mut().shell.with_tab(|t| t.selected = Some(fx));
     show_panel(&mut h, Panel::Inspector);
     h.run_steps(2);
@@ -2514,7 +2514,7 @@ fn memory_window_sets_frame_cache_limit() {
     h.run_steps(3);
     let auto = h.state().shell.tr("mem-auto");
     let before = h.state().shell.frame_cache.limit();
-    // Друга галочка «Авто» — кеш кадрів: вимкнути авто → фіксовані 512 МБ.
+    // The second "Auto" checkbox — the frame cache: turn auto off → a fixed 512 MB.
     use egui_kittest::kittest::Queryable;
     let boxes = h.get_all_by_label(&auto).collect::<Vec<_>>();
     assert_eq!(boxes.len(), 2);
@@ -2562,13 +2562,13 @@ fn big_video_plays_from_half_size_proxy() {
             .as_ref()
             .is_some_and(|p| p.dimensions() == proxy)
     }));
-    // Рендер іде з проксі: результат у розмірі проксі, документ — повний.
+    // The render runs from the proxy: the result is at proxy size, the document is full.
     let tab = h.state().shell.tab().unwrap();
     assert_eq!((tab.doc.width, tab.doc.height), (2560, 1440));
     h.state_mut()
         .shell
         .with_tab(|t| t.video.as_mut().unwrap().pause());
-    // Після паузи — поточний кадр у повній роздільності.
+    // After a pause — the current frame at full resolution.
     assert!(run_until(&mut h, 30, |a| {
         let t = a.shell.tab().unwrap();
         t.proxy.is_none() && t.doc.source.dimensions() == (2560, 1440) && !video(a).playing()
@@ -2581,7 +2581,7 @@ fn big_video_plays_from_half_size_proxy() {
     assert!(h.state().shell.tab().unwrap().doc.source == want.into());
 }
 
-/// Перетягування з затиснутими модифікаторами (Shift / Alt).
+/// Dragging with modifiers held (Shift / Alt).
 fn drag_mod(
     h: &mut Harness<'static, GlitchApp>,
     m: egui::Modifiers,
@@ -2599,7 +2599,7 @@ fn drag_mod(
 fn selection_add_subtract_wand_and_clipped_brush() {
     use gc_app::selection::Shape;
     let mut h = harness();
-    // Ліва половина червона, права — синя.
+    // The left half is red, the right one blue.
     let img = Image::from_fn(600, 400, |x, _| {
         if x < 300 {
             image::Rgba([220, 30, 30, 255])
@@ -2642,7 +2642,7 @@ fn selection_add_subtract_wand_and_clipped_brush() {
         (m.get(60, 60), m.get(450, 60), m.get(250, 60)),
         (255, 255, 0)
     );
-    // Alt — відняти шматок першого прямокутника.
+    // Alt — subtract a piece of the first rectangle.
     drag_mod(
         &mut h,
         egui::Modifiers::ALT,
@@ -2656,7 +2656,7 @@ fn selection_add_subtract_wand_and_clipped_brush() {
     );
     snap(&mut h, "33-selection-add-subtract");
 
-    // Чарівна паличка: клік по червоному виділяє всю ліву половину.
+    // Magic wand: a click on red selects the whole left half.
     h.state_mut().shell.tool = gc_app::Tool::MagicWand;
     click(&mut h, at(150.0, 300.0));
     let t = h.state().shell.tab().unwrap();
@@ -2667,7 +2667,7 @@ fn selection_add_subtract_wand_and_clipped_brush() {
     let m = mask(&h).unwrap();
     assert_eq!((m.get(0, 0), m.get(299, 399), m.get(300, 0)), (255, 255, 0));
 
-    // По результату: зелений квадрат на шарі над фото виділяється окремо від червоного.
+    // By the result: a green square on a layer above the photo is selected separately from the red.
     h.state_mut().shell.with_tab(|t| {
         let id = t.doc.alloc_id();
         let sq = Image::from_pixel(100, 100, image::Rgba([30, 200, 30, 255]));
@@ -2694,7 +2694,7 @@ fn selection_add_subtract_wand_and_clipped_brush() {
         ),
         (255, 255, 0, 0)
     );
-    // Вимкнено — за початковим фото: квадрат не заважає, виділяється вся ліва половина.
+    // Off — by the original photo: the square does not get in the way, the whole left half is selected.
     h.state_mut().shell.wand_result = false;
     click(&mut h, at(100.0, 100.0));
     let m = mask(&h).unwrap();
@@ -2703,7 +2703,7 @@ fn selection_add_subtract_wand_and_clipped_brush() {
         (255, 255, 0)
     );
 
-    // Кисть маски з виділенням: мазок через межу фарбує лише ліву половину.
+    // A mask brush with a selection: a stroke across the border paints only the left half.
     h.state_mut().shell.with_tab(|t| {
         t.add_effect("atkinson");
     });
@@ -2730,7 +2730,7 @@ fn pen_path_layer_edit_move_and_ornament_guide() {
         .expect("canvas");
     let c = rect.center();
     h.state_mut().shell.tool = gc_app::Tool::Pen;
-    // Трикутник із гладкою вершиною, замкнений кліком у перший вузол.
+    // A triangle with a smooth vertex, closed by a click on the first node.
     click(&mut h, c + egui::vec2(-120.0, 90.0));
     click(&mut h, c + egui::vec2(120.0, 90.0));
     drag(
@@ -2740,7 +2740,7 @@ fn pen_path_layer_edit_move_and_ornament_guide() {
     );
     click(&mut h, c + egui::vec2(-120.0, 90.0));
     assert!(h.state().shell.tab().unwrap().selection.is_some());
-    // Ручку замкненого контуру можна тягнути.
+    // A handle of a closed path can be dragged.
     let handle = c + egui::vec2(-60.0, -110.0);
     drag(&mut h, handle, handle + egui::vec2(-30.0, 0.0));
     let (_, nodes) = gc_app::ui::pen::target(&h.state().shell).unwrap();
@@ -2755,7 +2755,7 @@ fn pen_path_layer_edit_move_and_ornament_guide() {
         "mirrored"
     );
 
-    // Шар-контур: з'являється, рендериться, виділення знімається.
+    // A path layer: appears, renders, the selection is removed.
     assert!(gc_app::ui::pen::to_layer(&mut h.state_mut().shell));
     let t = h.state().shell.tab().unwrap();
     let id = t.selected.unwrap();
@@ -2768,7 +2768,7 @@ fn pen_path_layer_edit_move_and_ornament_guide() {
     settle(&mut h);
     snap(&mut h, "41-path-layer");
 
-    // Вузол шару тягнеться пером; Ctrl — увесь контур. Кожне — один крок історії.
+    // A layer node is dragged with the pen; Ctrl — the whole path. Each is one history step.
     let steps = h.state().shell.tab().unwrap().history.position();
     let n0 = c + egui::vec2(120.0, 90.0);
     drag(&mut h, n0, n0 + egui::vec2(20.0, 0.0));
@@ -2792,7 +2792,7 @@ fn pen_path_layer_edit_move_and_ornament_guide() {
     );
     assert!((moved1[0] - 30.0).abs() < 2.0, "{moved1:?}");
 
-    // Орнамент по контуру: новий шар з напрямною «Контур».
+    // An ornament along a path: a new layer with the "Path" guide.
     assert!(gc_app::ui::pen::to_ornament_guide(&mut h.state_mut().shell));
     let t = h.state().shell.tab().unwrap();
     let LayerKind::Effect(e) = &t.doc.find(t.selected.unwrap()).unwrap().kind else {
@@ -2809,7 +2809,7 @@ fn pen_path_layer_edit_move_and_ornament_guide() {
 fn first_run_tour_walks_five_steps_and_tips_rotate() {
     use egui_kittest::kittest::Queryable;
     let mut h = harness();
-    // Тести не мають файла «тур пройдено» — тур запускаємо самі.
+    // Tests have no "tour completed" file — we start the tour ourselves.
     assert!(h.state().shell.tour.is_none());
     assert!(h.state().shell.tour_file.is_none());
     gc_app::ui::tour::start(&mut h.state_mut().shell);
@@ -2839,7 +2839,7 @@ fn first_run_tour_walks_five_steps_and_tips_rotate() {
     h.get_by_label(&skip).click();
     h.run_steps(2);
     assert!(h.state().shell.tour.is_none());
-    // Порада в рядку стану: клік — наступна.
+    // A tip in the status bar: click — the next one.
     let tip = |h: &Harness<'static, GlitchApp>| {
         let s = &h.state().shell;
         (1..=gc_app::ui::TIPS)
@@ -2853,7 +2853,7 @@ fn first_run_tour_walks_five_steps_and_tips_rotate() {
     assert_ne!(first, second);
 }
 
-/// Екранна точка пікселя документа на полотні.
+/// The screen point of a document pixel on the canvas.
 fn doc_to_screen(h: &Harness<'static, GlitchApp>, p: [f32; 2]) -> egui::Pos2 {
     let canvas = h
         .ctx
@@ -2876,7 +2876,7 @@ fn photo_basics_new_canvas_size_and_crop() {
     let mut h = harness();
     h.state_mut().shell.set_lang(Lang::En);
     h.run_steps(1);
-    // Ctrl+N — вікно «Новий документ», Enter — квадрат 1080 з білим тлом.
+    // Ctrl+N — the "New document" window, Enter — a 1080 square with a white background.
     h.key_press_modifiers(Modifiers::COMMAND, Key::N);
     h.run_steps(2);
     assert!(h.state().shell.new_dialog.is_some());
@@ -2889,7 +2889,7 @@ fn photo_basics_new_canvas_size_and_crop() {
     h.state_mut().shell.add_tab(sample_tab());
     settle(&mut h);
 
-    // Ctrl+Alt+C — розмір полотна, краї продовжено.
+    // Ctrl+Alt+C — canvas size, the edges are extended.
     h.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::C);
     h.run_steps(2);
     {
@@ -2910,7 +2910,7 @@ fn photo_basics_new_canvas_size_and_crop() {
     h.run_steps(2);
     assert_eq!(doc_size(&h), (960, 640));
 
-    // C — кадрування: тягнемо правий нижній кут усередину, Enter.
+    // C — crop: drag the bottom right corner inwards, Enter.
     h.key_press(Key::C);
     h.run_steps(2);
     assert_eq!(h.state().shell.tool, gc_app::Tool::Crop);
@@ -2924,7 +2924,7 @@ fn photo_basics_new_canvas_size_and_crop() {
     let (w, hh) = doc_size(&h);
     assert!(w.abs_diff(760) <= 2 && hh.abs_diff(540) <= 2, "{w}×{hh}");
 
-    // Нахил: рамка зменшується, у результаті немає прозорих кутів.
+    // Straighten: the frame shrinks, the result has no transparent corners.
     h.run_steps(1);
     h.state_mut()
         .shell
@@ -2969,7 +2969,7 @@ fn free_transform_scales_layer_and_cancels() {
     h.key_press_modifiers(Modifiers::COMMAND, Key::T);
     h.run_steps(2);
     assert!(h.state().shell.xform.is_some());
-    // Правий нижній кут (580, 380) → (680, 440): пропорційно ×1,5 від лівого верхнього.
+    // The bottom right corner (580, 380) → (680, 440): proportionally ×1.5 from the top left.
     let from = doc_to_screen(&h, [580.0, 380.0]);
     let to = doc_to_screen(&h, [680.0, 440.0]);
     drag(&mut h, from, to);
@@ -2982,7 +2982,7 @@ fn free_transform_scales_layer_and_cancels() {
     assert!(w.abs_diff(300) <= 2 && hh.abs_diff(180) <= 2, "{w}×{hh}");
     assert!((x - 380).abs() <= 1 && (y - 260).abs() <= 1, "{x},{y}");
     assert_eq!(h.state().shell.tab().unwrap().history.position(), steps + 1);
-    // Ще раз: поворот поза рамкою, Esc — усе як було, без кроку історії.
+    // Once more: a rotation outside the box, Esc — everything as it was, no history step.
     let before = layer(&h);
     h.key_press_modifiers(Modifiers::COMMAND, Key::T);
     h.run_steps(2);
@@ -3004,7 +3004,7 @@ fn composition_guides_and_rulers() {
     h.state_mut().shell.set_lang(Lang::En);
     h.state_mut().shell.add_tab(sample_tab());
     settle(&mut h);
-    // Ctrl+' — сітка (типово 4×4), Ctrl+R — лінійки.
+    // Ctrl+' — the grid (4×4 by default), Ctrl+R — rulers.
     h.key_press_modifiers(Modifiers::COMMAND, Key::Quote);
     h.key_press_modifiers(Modifiers::COMMAND, Key::R);
     h.run_steps(2);
@@ -3021,7 +3021,7 @@ fn composition_guides_and_rulers() {
     h.key_press_modifiers(Modifiers::COMMAND, Key::Quote);
     h.run_steps(1);
     assert_eq!(h.state().shell.guides.overlay, Overlay::None);
-    // У рамці кадрування — золотий перетин.
+    // In the crop frame — the golden ratio.
     h.state_mut().shell.guides.crop = Overlay::Golden;
     h.key_press(Key::C);
     h.run_steps(2);
@@ -3032,7 +3032,7 @@ fn composition_guides_and_rulers() {
 fn zoom_below_100_shows_exact_size_copy() {
     let mut h = harness();
     h.state_mut().shell.set_lang(Lang::En);
-    // Дрібна деталь: шахівниця 1 px і тонкі лінії — розмиття тут видно одразу.
+    // Fine detail: a 1 px checkerboard and thin lines — blur shows here right away.
     let img = Image::from_fn(1000, 700, |x, y| {
         let v = if (x / 4 + y / 4) % 2 == 0 { 230 } else { 30 };
         let line = x % 50 == 0 || y % 50 == 0;
@@ -3068,7 +3068,7 @@ fn zoom_below_100_shows_exact_size_copy() {
     }
     h.run_steps(1);
     snap(&mut h, "48-zoom-90-sharp");
-    // 100 % і більше — копія не потрібна.
+    // 100 % and above — no copy is needed.
     h.state_mut().shell.tabs.last_mut().unwrap().view.zoom = 1.0;
     h.run_steps(1);
     assert_eq!(h.state_mut().shell.want_display(1.0), None);
@@ -3089,7 +3089,7 @@ fn try_on_survives_playback() {
         .unwrap()
         .anim
         .playing()));
-    // Примірка ефекту під час відтворення: кадри йдуть, примірка лишається.
+    // An effect try-on during playback: frames run, the try-on stays.
     h.state_mut().shell.set_try_on(
         "fx/atkinson",
         "Atkinson".into(),
@@ -3106,11 +3106,11 @@ fn try_on_survives_playback() {
         h.state().shell.try_on.is_some(),
         "try-on dropped by playback"
     );
-    // Застосувати — ефект стає шаром.
+    // Apply — the effect becomes a layer.
     let n = h.state().shell.tab().unwrap().doc.layers.len();
     h.state_mut().shell.apply_try_on();
     assert_eq!(h.state().shell.tab().unwrap().doc.layers.len(), n + 1);
-    // Правка документа під час відтворення примірку скасовує.
+    // Editing the document during playback cancels the try-on.
     h.state_mut()
         .shell
         .set_try_on("fx/bayer", "Bayer".into(), Addition::Effect("bayer".into()));
@@ -3132,7 +3132,7 @@ fn english_by_default_and_language_in_settings() {
     assert!(h.state().shell.show_settings);
     h.get_by_label("Settings");
     snap(&mut h, "50-settings");
-    // Вибір у налаштуваннях перемикає мову (у тестах файл налаштувань не пишеться).
+    // The choice in Settings switches the language (in tests the settings file is not written).
     assert!(h.state().shell.settings_file.is_none());
     h.state_mut().shell.choose_lang(Lang::Uk);
     h.run_steps(2);

@@ -1,12 +1,12 @@
-//! Стиль шару («Параметри накладання»): тіні, світіння, обведення, накладання, тиснення,
-//! глітч-зсув. Кожен складник має власне ввімкнення, режим і непрозорість; відстані — у px
-//! документа (превʼю й зміна розміру їх масштабують).
+//! Layer style ("Blending options"): shadows, glows, stroke, overlays, emboss,
+//! glitch shift. Each component has its own enable, mode and opacity; distances are in document
+//! px (the preview and resizing scale them).
 use crate::fx::BlendMode;
 use crate::text::Fill;
 use gc_palette::Rgb;
 use serde::{Deserialize, Serialize};
 
-/// Тінь (зовнішня або внутрішня).
+/// A shadow (outer or inner).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Shadow {
@@ -14,13 +14,13 @@ pub struct Shadow {
     pub blend: BlendMode,
     pub opacity: f32,
     pub color: Rgb,
-    /// Напрям світла в градусах (як у Photoshop: 90 — світло згори, тінь донизу).
+    /// The light direction in degrees (as in Photoshop: 90 — light from above, shadow downwards).
     pub angle: f32,
     pub distance: f32,
-    /// Розмах 0–1: яка частка розміру — тверде розширення, решта — розмиття.
+    /// Spread 0–1: what fraction of the size is a hard grow, the rest is blur.
     pub spread: f32,
     pub size: f32,
-    /// Шум 0–1.
+    /// Noise 0–1.
     pub noise: f32,
 }
 
@@ -40,7 +40,7 @@ impl Default for Shadow {
     }
 }
 
-/// Звідки світить внутрішнє світіння.
+/// Where the inner glow shines from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum GlowSource {
@@ -49,7 +49,7 @@ pub enum GlowSource {
     Center,
 }
 
-/// Світіння (зовнішнє або внутрішнє). Градієнт заливки — від краю форми назовні / всередину.
+/// A glow (outer or inner). The fill gradient goes from the shape's edge outwards / inwards.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Glow {
@@ -78,7 +78,7 @@ impl Default for Glow {
     }
 }
 
-/// Де лежить обведення відносно краю.
+/// Where the stroke lies relative to the edge.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum StrokePosition {
@@ -138,7 +138,7 @@ impl Default for ColorOverlay {
     }
 }
 
-/// Накладання градієнта в межах форми; рамка градієнта — межі форми.
+/// A gradient overlay within the shape; the gradient box is the shape bounds.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GradientOverlay {
@@ -148,7 +148,7 @@ pub struct GradientOverlay {
     pub stops: Vec<(f32, Rgb)>,
     pub angle: f32,
     pub radial: bool,
-    /// Масштаб 0.1–4 (1 — на всю форму).
+    /// Scale 0.1–4 (1 — the whole shape).
     pub scale: f32,
 }
 
@@ -166,19 +166,19 @@ impl Default for GradientOverlay {
     }
 }
 
-/// Тиснення по внутрішньому краю форми.
+/// Emboss along the inner edge of the shape.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bevel {
     pub enabled: bool,
-    /// Глибина 0.01–10 (крутизна схилу).
+    /// Depth 0.01–10 (the slope steepness).
     pub depth: f32,
     pub size: f32,
     pub soften: f32,
-    /// Кут світла (градуси) і висота над площиною (0–90).
+    /// The light angle (degrees) and the altitude above the plane (0–90).
     pub angle: f32,
     pub altitude: f32,
-    /// `false` — «вниз» (вдавлене).
+    /// `false` — "down" (pressed in).
     pub up: bool,
     pub highlight: Rgb,
     pub highlight_blend: BlendMode,
@@ -208,7 +208,7 @@ impl Default for Bevel {
     }
 }
 
-/// Глітч-зсув: кольорові копії форми, розсунуті в боки, і зсунуті горизонтальні смуги.
+/// Glitch shift: coloured copies of the shape pushed to the sides, and shifted horizontal bands.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GlitchShift {
@@ -216,7 +216,7 @@ pub struct GlitchShift {
     pub blend: BlendMode,
     pub opacity: f32,
     pub distance: f32,
-    /// Кількість зсунутих смуг (0 — без смуг).
+    /// The number of shifted bands (0 — no bands).
     pub slices: u32,
     pub seed: u64,
 }
@@ -237,7 +237,7 @@ impl Default for GlitchShift {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LayerStyle {
-    /// Непрозорість вмісту без стилів (0–1); загальна — `Layer.opacity`.
+    /// The content opacity without styles (0–1); the overall one is `Layer.opacity`.
     pub fill_opacity: f32,
     pub shadow: Shadow,
     pub inner_shadow: Shadow,
@@ -271,7 +271,7 @@ impl Default for LayerStyle {
     }
 }
 
-/// Назви складників у порядку вікна «Стиль шару» (ключі перекладів `style-<name>`).
+/// Component names in the "Layer style" window order (translation keys `style-<name>`).
 pub const PARTS: [&str; 9] = [
     "bevel",
     "stroke",
@@ -285,7 +285,7 @@ pub const PARTS: [&str; 9] = [
 ];
 
 impl LayerStyle {
-    /// Чи ввімкнено складник `PARTS[i]`.
+    /// Whether component `PARTS[i]` is on.
     pub fn part_enabled(&self, part: &str) -> bool {
         match part {
             "bevel" => self.bevel.enabled,
@@ -317,12 +317,12 @@ impl LayerStyle {
         *slot = on;
     }
 
-    /// Щось змінює картинку (увімкнений складник або непрозорість заливки < 1).
+    /// Something changes the picture (an enabled component or fill opacity < 1).
     pub fn is_active(&self) -> bool {
         self.fill_opacity < 1.0 || PARTS.iter().any(|p| self.part_enabled(p))
     }
 
-    /// Увімкнені складники.
+    /// The enabled components.
     pub fn enabled_parts(&self) -> Vec<&'static str> {
         PARTS
             .iter()
@@ -331,7 +331,7 @@ impl LayerStyle {
             .collect()
     }
 
-    /// Копія з відстанями й розмірами × `k` (превʼю, зміна розміру документа).
+    /// A copy with distances and sizes × `k` (preview, document resize).
     pub fn scaled(&self, k: f32) -> Self {
         let mut s = self.clone();
         for sh in [&mut s.shadow, &mut s.inner_shadow] {
@@ -348,7 +348,7 @@ impl LayerStyle {
         s
     }
 
-    /// Обмежити значення допустимими межами (з файлів і MCP).
+    /// Clamp values to the allowed bounds (from files and MCP).
     pub fn sanitize(&mut self) {
         let unit = |v: &mut f32| {
             *v = if v.is_finite() {
@@ -460,13 +460,13 @@ mod tests {
         assert!(!LayerStyle::default().is_active());
         let k = s.scaled(0.5);
         assert_eq!((k.stroke.size, k.shadow.distance), (1.5, 5.0));
-        // Порожній JSON — типовий стиль; зіпсовані значення обмежуються.
+        // Empty JSON — the default style; corrupt values are clamped.
         let mut bad: LayerStyle = serde_json::from_str(r#"{"fill_opacity": 7.0}"#).unwrap();
         bad.shadow.size = f32::NAN;
         bad.sanitize();
         assert_eq!((bad.fill_opacity, bad.shadow.size), (1.0, 0.0));
         assert_eq!(s.enabled_parts(), ["shadow"]);
-        // Шар без стилю: поле не пишеться й читається як `None`.
+        // A layer without a style: the field is not written and is read as `None`.
         let l = crate::Layer::new(1, "a", crate::LayerKind::Adjustment(Default::default()));
         let j = serde_json::to_string(&l).unwrap();
         assert!(!j.contains("style"));

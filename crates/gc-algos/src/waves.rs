@@ -1,4 +1,4 @@
-//! Special: порогові поля — хвилі, радіальні кільця, спіралі, муар, шум.
+//! Special: threshold fields — waves, radial rings, spirals, moiré, noise.
 use crate::ordered::threshold;
 use crate::{Category, Effect, EffectCtx, EffectMeta, Features, util};
 use gc_core::params::{dial, slider, toggle};
@@ -103,7 +103,7 @@ effect!(RadialBurst, BURST_META, |img, ctx, p| {
     })
 });
 
-/// Яскраві «ядра»: жадібний пошук на сітці 4×4 (яскравість ≥ `thr`, взаємна відстань ≥ `min_d`).
+/// Bright "cores": a greedy search on a 4×4 grid (brightness ≥ `thr`, mutual distance ≥ `min_d`).
 pub fn find_peaks(img: &Image, thr: f32, min_d: f32, max_n: usize) -> Vec<(f32, f32)> {
     let small = util::downscale_box(img, 4);
     let mut cand: Vec<(f32, f32, f32)> = small

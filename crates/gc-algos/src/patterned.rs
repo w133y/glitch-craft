@@ -1,5 +1,5 @@
-//! Порогові візерунки: кожен ефект задає поріг `t(x, y)` ∈ [0, 1), а
-//! `ordered::threshold` змішує кольори палітри (pattern dithering).
+//! Threshold patterns: each effect sets a threshold `t(x, y)` ∈ [0, 1), and
+//! `ordered::threshold` mixes palette colours (pattern dithering).
 use crate::ordered::{bayer, blue_noise_32, cell_matrix, threshold};
 use crate::{Category, Effect, EffectCtx, EffectMeta, Features, util};
 use gc_core::params::{dropdown, slider};
@@ -165,7 +165,7 @@ static STIPPLING_META: EffectMeta = meta(
     &[slider("dotDensity", "Dot Density", 1.0, 20.0, 1.0, 1.0)],
 );
 effect!(Stippling, STIPPLING_META, |img, ctx, p| {
-    // Гамма порогу: більша щільність → менші пороги → більше темних точок.
+    // Threshold gamma: higher density → lower thresholds → more dark dots.
     let g = 0.5 + p.num("dotDensity") as f32 * 0.1;
     let m = blue_noise_32();
     threshold(img, ctx, |x, y| {

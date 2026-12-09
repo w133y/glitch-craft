@@ -1,25 +1,25 @@
-//! Вільна трансформація (Ctrl+T): рамка з ручками навколо шару-зображення, тексту, контуру
-//! або (без такого шару) самого фото. Кути — масштаб із пропорціями (Shift — без них,
-//! Alt — від центру), сторони — по одній осі, усередині — переміщення, поза рамкою — поворот
-//! (Shift — по 15°). Enter — застосувати (один крок історії), Esc — скасувати.
+//! Free transform (Ctrl+T): a box with handles around an image, text or path layer,
+//! or (without such a layer) the photo itself. Corners — proportional scale (Shift — without,
+//! Alt — from the centre), sides — along one axis, inside — move, outside the box — rotate
+//! (Shift — in 15° steps). Enter — apply (one history step), Esc — cancel.
 use crate::state::DocTab;
 use crate::{Shell, theme};
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, pos2};
 use gc_core::free::{Frame, transform_layer, warp_image};
 use gc_core::{Image, Layer, LayerId, LayerKind, Shared};
 
-/// Що трансформуємо.
+/// What we transform.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
     Layer(LayerId),
-    /// Саме фото документа (полотно не змінюється, поза фото — прозоро).
+    /// The document photo itself (the canvas does not change, transparent outside the photo).
     Source,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Grab {
     Move,
-    /// Ручка: (−1 | 0 | 1, −1 | 0 | 1) — кут або сторона.
+    /// A handle: (−1 | 0 | 1, −1 | 0 | 1) — a corner or a side.
     Scale(i8, i8),
     Rotate,
 }
@@ -34,18 +34,18 @@ struct Drag {
 pub struct Session {
     pub uid: u64,
     pub target: Target,
-    /// Шар до трансформації (для `Target::Layer`).
+    /// The layer before the transform (for `Target::Layer`).
     orig: Option<Layer>,
-    /// Фото до трансформації (для `Target::Source`).
+    /// The photo before the transform (for `Target::Source`).
     source: Option<Shared<Image>>,
     from: Frame,
     pub frame: Frame,
-    /// Рамка, яку вже застосовано до документа.
+    /// The box already applied to the document.
     applied: Frame,
     drag: Option<Drag>,
 }
 
-/// Вибраний шар, який можна трансформувати (зображення, текст, контур).
+/// The selected layer that can be transformed (image, text, path).
 pub fn target_layer(t: &DocTab) -> Option<LayerId> {
     let l = t.doc.find(t.selected?)?;
     matches!(
@@ -55,7 +55,7 @@ pub fn target_layer(t: &DocTab) -> Option<LayerId> {
     .then_some(l.id)
 }
 
-/// Початкова рамка шару.
+/// The layer's initial box.
 fn layer_frame(l: &Layer) -> Option<Frame> {
     match &l.kind {
         LayerKind::Image(im) => Some(Frame::rect(
@@ -86,7 +86,7 @@ fn layer_frame(l: &Layer) -> Option<Frame> {
     }
 }
 
-/// Почати вільну трансформацію у вибраному документі.
+/// Start a free transform in the selected document.
 pub fn begin(s: &mut Shell) {
     if s.xform.is_some() {
         return;
@@ -136,7 +136,7 @@ fn tab_of(s: &mut Shell, uid: u64) -> Option<&mut DocTab> {
     s.tabs.iter_mut().find(|t| t.uid == uid)
 }
 
-/// Застосувати поточну рамку до документа (живий перегляд), якщо вона змінилася.
+/// Apply the current box to the document (a live preview) if it changed.
 pub fn update(s: &mut Shell) {
     let Some(x) = s.xform.as_ref() else { return };
     if x.frame == x.applied {
@@ -155,8 +155,8 @@ pub fn update(s: &mut Shell) {
                 s.xform = None;
                 return;
             }
-            // Без сеансу редагування: його закриває відпускання миші, а трансформація
-            // триває до Enter. Крок історії записує `commit`.
+            // Without an editing session: mouse release closes it, while the transform
+            // lasts until Enter. `commit` records the history step.
             t.commit_edit();
             if let Some(l) = t.doc.find_mut(id) {
                 *l = transform_layer(&orig, &from, &frame);
@@ -176,7 +176,7 @@ pub fn update(s: &mut Shell) {
     }
 }
 
-/// Застосувати трансформацію (один крок історії).
+/// Apply the transform (one history step).
 pub fn commit(s: &mut Shell) {
     update(s);
     let Some(x) = s.xform.take() else { return };
@@ -198,8 +198,8 @@ pub fn commit(s: &mut Shell) {
             if x.frame == x.from {
                 return;
             }
-            // Документ із новим фото — у крок історії; сам документ — назад до старого фото,
-            // щоб push застосував крок обміном.
+            // The document with the new photo goes into the history step; the document itself goes back to the old photo
+            // so that push applies the step by swapping.
             let after = t.doc.clone();
             t.doc.source = before;
             t.push(Box::new(gc_core::transform::ReplaceDocument {
@@ -211,7 +211,7 @@ pub fn commit(s: &mut Shell) {
     }
 }
 
-/// Скасувати трансформацію: повернути шар / фото як було.
+/// Cancel the transform: restore the layer / photo as it was.
 pub fn cancel(s: &mut Shell) {
     let Some(x) = s.xform.take() else { return };
     let Some(t) = tab_of(s, x.uid) else { return };
@@ -263,8 +263,8 @@ fn inside(quad: &[Pos2; 4], p: Pos2) -> bool {
     true
 }
 
-/// Нова рамка для ручки `(hx, hy)` у точці `q` (документ). `free` — без пропорцій,
-/// `centered` — від центру.
+/// A new box for handle `(hx, hy)` at point `q` (document). `free` — without proportions,
+/// `centered` — from the centre.
 fn scaled(start: &Frame, hx: i8, hy: i8, q: [f32; 2], free: bool, centered: bool) -> Frame {
     let (hx, hy) = (hx as f32, hy as f32);
     let [a0, b0] = start.half;
@@ -290,7 +290,7 @@ fn scaled(start: &Frame, hx: i8, hy: i8, q: [f32; 2], free: bool, centered: bool
             half[1] = d[1] * hy / span;
         }
     }
-    // Не даємо рамці схлопнутися (від'ємне значення — віддзеркалення).
+    // Do not let the box collapse (a negative value is a flip).
     for v in &mut half {
         if v.abs() < 0.5 {
             *v = if *v < 0.0 { -0.5 } else { 0.5 };
@@ -320,14 +320,14 @@ fn angle_deg(c: [f32; 2], p: [f32; 2]) -> f32 {
     (p[1] - c[1]).atan2(p[0] - c[0]).to_degrees()
 }
 
-/// Обробка миші на полотні; `true` — сеанс активний (інструменти не обробляються).
+/// Mouse handling on the canvas; `true` — the session is active (tools are not handled).
 pub fn canvas(ui: &egui::Ui, s: &mut Shell, resp: &egui::Response, r: Rect, zoom: f32) -> bool {
     let Some(uid) = s.tab().map(|t| t.uid) else {
         return false;
     };
     match s.xform.as_ref() {
         None => return false,
-        // Перейшли на іншу вкладку — застосувати там.
+        // Switched to another tab — apply there.
         Some(x) if x.uid != uid => {
             commit(s);
             return false;
@@ -397,7 +397,7 @@ pub fn canvas(ui: &egui::Ui, s: &mut Shell, resp: &egui::Response, r: Rect, zoom
         commit(s);
         return true;
     }
-    // Рамка й ручки.
+    // The box and handles.
     let x = s.xform.as_ref().expect("session");
     let painter = ui.painter_at(resp.rect);
     let mut pts = quad.to_vec();
@@ -451,7 +451,7 @@ pub fn canvas(ui: &egui::Ui, s: &mut Shell, resp: &egui::Response, r: Rect, zoom
     true
 }
 
-/// Зсунути рамку стрілками (Shift — на 10 px).
+/// Move the box with the arrows (Shift — by 10 px).
 pub fn nudge(s: &mut Shell, dx: f32, dy: f32) {
     if let Some(x) = s.xform.as_mut() {
         x.frame.center[0] += dx;
@@ -459,7 +459,7 @@ pub fn nudge(s: &mut Shell, dx: f32, dy: f32) {
     }
 }
 
-/// Панель параметрів під час трансформації: ширина / висота у %, кут, віддзеркалення.
+/// The options bar during a transform: width / height in %, angle, flip.
 pub fn options(ui: &mut egui::Ui, s: &mut Shell) {
     let (tw, th, ta, tfh, tfv, tok, tcancel, hint) = (
         s.tr("xf-w"),
@@ -539,12 +539,12 @@ mod tests {
 
     #[test]
     fn corner_scales_proportionally_from_opposite_corner() {
-        // Правий нижній кут тягнуть у (200, 60): пропорційно, лівий верхній — на місці.
+        // The bottom right corner is dragged to (200, 60): proportionally, the top left stays in place.
         let f = scaled(&start(), 1, 1, [200.0, 60.0], false, false);
         assert!((f.half[0] / f.half[1] - 2.0).abs() < 1e-4);
         let tl = f.at(-1.0, -1.0);
         assert!(tl[0].abs() < 1e-3 && tl[1].abs() < 1e-3);
-        // Без пропорцій — точно в точку.
+        // Without proportions — exactly to the point.
         let f = scaled(&start(), 1, 1, [200.0, 60.0], true, false);
         let br = f.at(1.0, 1.0);
         assert!((br[0] - 200.0).abs() < 1e-3 && (br[1] - 60.0).abs() < 1e-3);

@@ -5,14 +5,14 @@ use gc_palette::{Palette, find_builtin};
 #[derive(Clone, Debug)]
 pub struct EffectSettings {
     pub palette: Palette,
-    /// Скільки кольорів палітри використати, 2–256.
+    /// How many palette colours to use, 2–256.
     pub color_depth: usize,
-    /// Розмір «пікселя», 1–16.
+    /// "Pixel" size, 1–16.
     pub dpi_scale: u32,
-    /// Зсув яскравості перед ефектом, −1…1.
+    /// Brightness shift before the effect, −1…1.
     pub lum_threshold: f32,
     pub seed: u64,
-    /// Фаза циклу анімації 0…1.
+    /// Animation cycle phase 0…1.
     pub phase: f32,
 }
 
@@ -33,7 +33,7 @@ pub fn run(effect: &dyn Effect, src: &Image, s: &EffectSettings, params: &ParamM
     run_with(effect, src, s, params, None)
 }
 
-/// Як `run`, але з прискорювачем для дорогих частин ефекту.
+/// Like `run`, but with the accelerator for the effect's expensive parts.
 pub fn run_with(
     effect: &dyn Effect,
     src: &Image,

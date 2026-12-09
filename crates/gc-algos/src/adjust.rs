@@ -1,5 +1,5 @@
-//! Корекції зображення: denoise → blur → sharpen → brightness → contrast → gamma →
-//! shadows/midtones/highlights → криві → saturation → hue → grayscale → threshold → invert.
+//! Image adjustments: denoise → blur → sharpen → brightness → contrast → gamma →
+//! shadows/midtones/highlights → curves → saturation → hue → grayscale → threshold → invert.
 use crate::util::{gaussian_rgb, luma, to_f32_buf};
 use gc_core::{Adjustments, Image};
 use rayon::prelude::*;
@@ -23,7 +23,7 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Білатеральний фільтр 5×5, змішаний з оригіналом на `amount` (0..1).
+/// 5×5 bilateral filter, mixed with the original by `amount` (0..1).
 fn denoise(buf: &[[f32; 3]], w: u32, h: u32, amount: f32) -> Buf {
     let (w, h) = (w as i64, h as i64);
     let sr = 0.02 + 0.3 * amount;
@@ -51,7 +51,7 @@ fn denoise(buf: &[[f32; 3]], w: u32, h: u32, amount: f32) -> Buf {
         .collect()
 }
 
-/// Матриця обертання відтінку зі збереженням яскравості (як CSS `hue-rotate`).
+/// Hue rotation matrix that keeps luminance (like CSS `hue-rotate`).
 pub fn hue_matrix(deg: f32) -> [[f32; 3]; 3] {
     let (b, a) = deg.to_radians().sin_cos();
     [
@@ -73,7 +73,7 @@ pub fn hue_matrix(deg: f32) -> [[f32; 3]; 3] {
     ]
 }
 
-/// Поточкові корекції одного пікселя (усе після sharpen).
+/// Per-pixel adjustments of one pixel (everything after sharpen).
 fn point(
     a: &Adjustments,
     hue: Option<[[f32; 3]; 3]>,
@@ -125,7 +125,7 @@ fn point(
     c
 }
 
-/// Корекції через прискорювач, якщо він є і впорався; інакше CPU.
+/// Adjustments through the accelerator if there is one and it succeeded; otherwise on the CPU.
 pub fn apply_adjustments_with(
     img: &Image,
     a: &Adjustments,
@@ -203,14 +203,14 @@ mod tests {
         let curve = adj(|a| a.curves = gc_core::Curves::preset(gc_core::CurvePreset::Invert));
         assert!(!curve.is_identity());
         assert_eq!(apply_adjustments(&g, &curve), inv);
-        // Лише червоний канал: зелений і синій не змінюються.
+        // Red channel only: green and blue stay unchanged.
         let red = adj(|a| a.curves.r = gc_core::Curve(vec![[0.0, 0.0], [0.5, 0.9], [1.0, 1.0]]));
         let r = apply_adjustments(&g, &red);
         for (p, q) in g.pixels().zip(r.pixels()) {
             assert!(q[0] >= p[0]);
             assert_eq!(q.0[1..], p.0[1..]);
         }
-        // Тотожні точки — тотожне перетворення.
+        // Identical points — identity transform.
         let same =
             adj(|a| a.curves.master = gc_core::Curve(vec![[0.0, 0.0], [0.4, 0.4], [1.0, 1.0]]));
         assert!(same.is_identity());
@@ -266,7 +266,7 @@ mod tests {
 
     #[test]
     fn gaussian_matches_sigma_roughly() {
-        // Імпульс після розмиття: дисперсія ≈ σ².
+        // Impulse after blur: variance ≈ σ².
         let (w, h) = (101u32, 1u32);
         let mut buf = vec![[0.0f32; 3]; 101];
         buf[50] = [1.0; 3];

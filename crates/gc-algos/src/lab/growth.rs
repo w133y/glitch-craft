@@ -1,7 +1,7 @@
-//! Хвиля 5 — ріст і реакція-дифузія: візерунки Тюрінга (Грея — Скотта), забарвлення
-//! тварин, міцелій, анізотропна дифузія, диференційний ріст і «хижак — жертва».
-//! Симуляції йдуть на сітці, прив'язаній до коротшої сторони кадру, тож прев'ю
-//! й експорт дають той самий візерунок.
+//! Wave 5 — growth and reaction-diffusion: Turing patterns (Gray–Scott), animal
+//! markings, mycelium, anisotropic diffusion, differential growth and predator–prey.
+//! The simulations run on a grid tied to the shorter side of the frame, so the preview
+//! and the export give the same pattern.
 use super::{
     Rng, Src, blur1, gradient, luma, luma_of, mix3, pct, ramp, ramp_colors, render, sample1,
     smoothstep, stamp_segment, thin_film, voronoi,
@@ -28,7 +28,7 @@ fn rgb3(c: [f32; 4]) -> [f32; 3] {
     [c[0], c[1], c[2]]
 }
 
-/// Розміри сітки: `cells` клітинок на коротшу сторону кадру.
+/// Grid size: `cells` cells per shorter side of the frame.
 fn grid_dims(w: u32, h: u32, cells: f32) -> (usize, usize) {
     let s = cells / w.min(h) as f32;
     (
@@ -37,7 +37,7 @@ fn grid_dims(w: u32, h: u32, cells: f32) -> (usize, usize) {
     )
 }
 
-/// Яскравість фото, усереднена до сітки `gw×gh`.
+/// Photo luminance averaged to the `gw×gh` grid.
 fn luma_grid(src: &Src, gw: usize, gh: usize) -> Vec<f32> {
     let (w, h) = (src.w, src.h);
     let l = blur1(&luma_of(src), w, h, (w as f32 / gw as f32) * 0.6);
@@ -49,7 +49,7 @@ fn luma_grid(src: &Src, gw: usize, gh: usize) -> Vec<f32> {
         .collect()
 }
 
-/// Значення сітки в пікселі кадру (білінійно).
+/// Grid value at a frame pixel (bilinear).
 #[inline]
 fn grid_at(v: &[f32], gw: usize, gh: usize, w: f32, h: f32, x: u32, y: u32) -> f32 {
     sample1(
@@ -61,9 +61,9 @@ fn grid_at(v: &[f32], gw: usize, gh: usize, w: f32, h: f32, x: u32, y: u32) -> f
     )
 }
 
-/// Реакція-дифузія Грея — Скотта (DA = 1, DB = 0.5, крок 1). Лапласіан 3×3 з
-/// вагами `(wx, wy)` для сусідів по осях (анізотропія) і 0.05 по діагоналях.
-/// Повертає поле B.
+/// Gray–Scott reaction-diffusion (DA = 1, DB = 0.5, step 1). A 3×3 Laplacian with
+/// weights `(wx, wy)` for the axis neighbours (anisotropy) and 0.05 on the diagonals.
+/// Returns field B.
 fn gray_scott(
     gw: usize,
     gh: usize,
@@ -111,10 +111,10 @@ fn gray_scott(
     b
 }
 
-/// Початкові «зерна» B, частіше на світлому.
+/// Initial B "seeds", more often on light areas.
 fn seeds(lg: &[f32], gw: usize, gh: usize, density: f32, infl: f32, seed: u64) -> Vec<f32> {
     let mut b = vec![0.0f32; gw * gh];
-    // Квадрати 6×6 на кроці 8: менші в режимі плям вимирають.
+    // 6×6 squares on a step of 8: smaller ones die out in spots mode.
     let (stride, bs) = (8, 6);
     for by in 0..gh.div_ceil(stride) {
         for bx in 0..gw.div_ceil(stride) {
@@ -134,7 +134,7 @@ fn seeds(lg: &[f32], gw: usize, gh: usize, density: f32, infl: f32, seed: u64) -
     b
 }
 
-/// (feed, kill) для назви візерунка.
+/// (feed, kill) for a pattern name.
 fn preset(name: &str) -> (f32, f32) {
     match name {
         "stripes" => (0.055, 0.062),
@@ -145,7 +145,7 @@ fn preset(name: &str) -> (f32, f32) {
     }
 }
 
-// ---------- Візерунки Тюрінга ----------
+// ---------- Turing patterns ----------
 
 pub struct TuringPatterns;
 
@@ -170,7 +170,7 @@ static TURING_META: EffectMeta = EffectMeta {
     ],
 };
 
-/// Кількість кроків для «Часу» 0…100.
+/// Number of steps for "Time" 0…100.
 fn steps_of(p: &ParamMap, max: f32) -> usize {
     (60.0 + pct(p, "time").powf(1.3) * max) as usize
 }
@@ -192,7 +192,7 @@ impl Effect for TuringPatterns {
         let infl = pct(p, "influence");
         let (f0, k) = preset(p.text("pattern"));
         let feed: Vec<f32> = lg.iter().map(|l| f0 + (l - 0.5) * infl * 0.012).collect();
-        // Плями ростуть поділом повільно — їм більше зерен.
+        // Spots grow by division slowly — they get more seeds.
         let density = if p.text("pattern") == "spots" {
             0.2
         } else {
@@ -218,7 +218,7 @@ impl Effect for TuringPatterns {
     }
 }
 
-// ---------- Забарвлення тварин ----------
+// ---------- Animal markings ----------
 
 pub struct AnimalCoat;
 
@@ -261,7 +261,7 @@ impl Effect for AnimalCoat {
         let seed = ctx.seed;
         let a = (p.num("angle") as f32).to_radians();
         let (ca, sa) = (a.cos(), a.sin());
-        // Маска плям/смуг (1 — темний візерунок) і «серцевина» розеток.
+        // Spot/stripe mask (1 — dark pattern) and the rosettes' "core".
         let (mask, inner, gdims): (Vec<f32>, Vec<f32>, (usize, usize)) = if animal == "giraffe" {
             (Vec::new(), Vec::new(), (0, 0))
         } else {
@@ -307,7 +307,7 @@ impl Effect for AnimalCoat {
         render(img, |x, y| {
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
             let mut c = if animal == "giraffe" {
-                // Жирафа: великі плями, розділені світлою сіткою (Вороной із тремтінням).
+                // Giraffe: large patches split by a light grid (jittered Voronoi).
                 let jx =
                     (value_noise(px / side * 6.0, py / side * 6.0, seed ^ 1) - 0.5) * cell * 0.25;
                 let jy =
@@ -335,7 +335,7 @@ impl Effect for AnimalCoat {
     }
 }
 
-// ---------- Міцелій ----------
+// ---------- Mycelium ----------
 
 pub struct Mycelium;
 
@@ -386,7 +386,7 @@ impl Effect for Mycelium {
         let wander = pct(p, "wander");
         let follow = pct(p, "follow");
         let mut rng = Rng::new(ctx.seed ^ 0x3C3C);
-        // Зайнятість: хто пройшов клітинку (id нитки, крок).
+        // Occupancy: who passed the cell (thread id, step).
         let oc = step * 1.3;
         let (ow, oh) = ((wf / oc).ceil() as usize + 1, (hf / oc).ceil() as usize + 1);
         let mut occ: Vec<(u32, u32)> = vec![(u32::MAX, 0); ow * oh];
@@ -415,7 +415,7 @@ impl Effect for Mycelium {
             tips.retain_mut(|t| {
                 let (gx, gy) = g[(t.y as usize).min(h - 1) * w + (t.x as usize).min(w - 1)];
                 let (dx, dy) = (t.a.cos(), t.a.sin());
-                // Поворот до світла: векторний добуток напрямку й градієнта.
+                // Turning towards the light: the cross product of direction and gradient.
                 let turn = (dx * gy - dy * gx) * follow * 60.0;
                 t.a += rng.r(-1.0, 1.0) * wander * 0.35 + turn.clamp(-0.25, 0.25);
                 let (nx, ny) = (t.x + t.a.cos() * step, t.y + t.a.sin() * step);
@@ -425,7 +425,7 @@ impl Effect for Mycelium {
                 let ci = (ny / oc) as usize * ow + (nx / oc) as usize;
                 let (owner, when) = occ[ci];
                 if owner != u32::MAX && owner != t.id && s > t.born + 3 && s > when + 12 {
-                    // Зустріла іншу нитку — зливається й зупиняється.
+                    // Met another thread — merges and stops.
                     stamp_segment(&mut core, w, h, (t.x, t.y), (nx, ny), base_r, 1.0);
                     return false;
                 }
@@ -472,7 +472,7 @@ impl Effect for Mycelium {
     }
 }
 
-// ---------- Анізотропна дифузія ----------
+// ---------- Anisotropic diffusion ----------
 
 pub struct AnisotropicDiffusion;
 
@@ -495,7 +495,7 @@ static ANISO_META: EffectMeta = EffectMeta {
     ],
 };
 
-/// Перона — Маліка на RGB: провідність за різницею яскравості, 4 сусіди, λ = 0.2.
+/// Perona–Malik on RGB: conductance by luminance difference, 4 neighbours, λ = 0.2.
 fn perona_malik(buf: &mut Vec<[f32; 3]>, w: usize, h: usize, iters: usize, k: f32, rational: bool) {
     let g = |d: f32| {
         let q = (d / k).powi(2);
@@ -557,8 +557,8 @@ impl Effect for AnisotropicDiffusion {
             return img.clone();
         }
         let (w, h) = img.dimensions();
-        // Робоча роздільність фіксована (720 по коротшій стороні), щоб прев'ю й
-        // експорт збігались і великі кадри рахувались швидко.
+        // The working resolution is fixed (720 on the shorter side) so the preview and
+        // the export match and large frames compute fast.
         const WORK: f32 = 720.0;
         let s = (WORK / w.min(h) as f32).min(1.0);
         let (sw, sh) = (
@@ -590,7 +590,7 @@ impl Effect for AnisotropicDiffusion {
             let (px, py) = ((x as f32 + 0.5) * fx, (y as f32 + 0.5) * fy);
             let d = rgb3(out.sample(px, py));
             if detail > 0.0 {
-                // Дрібна деталь оригіналу, втрачена через зменшення, — за повзунком.
+                // The original's fine detail lost to downscaling comes back by the slider.
                 let o = rgb3(src.at(x as i32, y as i32));
                 let os = rgb3(ss.sample(px, py));
                 [
@@ -605,7 +605,7 @@ impl Effect for AnisotropicDiffusion {
     }
 }
 
-// ---------- Диференційний ріст ----------
+// ---------- Differential growth ----------
 
 pub struct DifferentialGrowth;
 
@@ -631,14 +631,14 @@ static DIFF_META: EffectMeta = EffectMeta {
     ],
 };
 
-/// Одна ітерація росту: притягання до сусідів, відштовхування від усіх ближчих за `rr`.
+/// One growth iteration: attraction to neighbours, repulsion from all closer than `rr`.
 fn grow_step(loops: &mut [Vec<(f32, f32)>], l: f32, rr: f32, bounds: (f32, f32)) {
     let all: Vec<(f32, f32)> = loops.iter().flatten().copied().collect();
     let n = all.len();
     if n == 0 {
         return;
     }
-    // Просторова сітка з комірками `rr` (сортування підрахунком).
+    // A spatial grid with `rr` cells (counting sort).
     let (gw, gh) = (
         (bounds.0 / rr).ceil() as usize + 1,
         (bounds.1 / rr).ceil() as usize + 1,
@@ -713,7 +713,7 @@ fn grow_step(loops: &mut [Vec<(f32, f32)>], l: f32, rr: f32, bounds: (f32, f32))
     }
 }
 
-/// Заповнення многокутника (парно-непарне) у буфер `w×h`.
+/// Polygon fill (even-odd) into a `w×h` buffer.
 fn fill_polygon(buf: &mut [f32], w: usize, h: usize, pts: &[(f32, f32)]) {
     let n = pts.len();
     if n < 3 {
@@ -757,7 +757,7 @@ impl Effect for DifferentialGrowth {
         let (wf, hf) = (w as f32, h as f32);
         let side = wf.min(hf);
         let src = Src::new(img);
-        // Симуляція в одиницях «коротша сторона = 1».
+        // Simulation in units where "the shorter side = 1".
         let bounds = (wf / side, hf / side);
         let l = 0.004 + 0.012 * pct(p, "spacing");
         let rr = l * 2.6;
@@ -879,7 +879,7 @@ impl Effect for DifferentialGrowth {
     }
 }
 
-// ---------- Хижак — жертва ----------
+// ---------- Predator–prey ----------
 
 pub struct PredatorPrey;
 
@@ -930,7 +930,7 @@ impl Effect for PredatorPrey {
                 ((l * n as f32 + r * noise * n as f32) as u32 % n as u32) as u8
             })
             .collect();
-        // Середній колір фото для кожного початкового виду.
+        // The average photo colour for each initial species.
         let mut sums = vec![[0.0f32; 4]; n as usize];
         let ref_c: Vec<[f32; 3]> = (0..gw * gh)
             .map(|i| {

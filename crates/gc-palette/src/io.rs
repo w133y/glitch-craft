@@ -1,5 +1,5 @@
-//! Обмін палітрами: GIMP `.gpl`, текст `.hex` (колір на рядок) і витягування кольорів
-//! з зображення (медіанний розріз).
+//! Palette exchange: GIMP `.gpl`, `.hex` text (a colour per line) and extracting colours
+//! from an image (median cut).
 use crate::{Palette, PaletteError, Rgb};
 
 impl Palette {
@@ -12,7 +12,7 @@ impl Palette {
         s
     }
 
-    /// Розбір `.gpl`; назва з рядка `Name:` або `fallback_name`.
+    /// Parsing `.gpl`; the name from the `Name:` line or `fallback_name`.
     pub fn from_gpl(text: &str, fallback_name: &str) -> Result<Self, PaletteError> {
         let mut name = fallback_name.to_string();
         let mut colors = Vec::new();
@@ -26,7 +26,7 @@ impl Palette {
                 continue;
             }
             if l.contains(':') {
-                continue; // Columns: тощо
+                continue; // Columns: etc.
             }
             let mut it = l.split_whitespace().map(str::parse::<u8>);
             match (it.next(), it.next(), it.next()) {
@@ -40,12 +40,12 @@ impl Palette {
         Ok(Palette::new(&name, "", colors))
     }
 
-    /// Текст `#rrggbb` по рядку.
+    /// `#rrggbb` text, one per line.
     pub fn to_hex_text(&self) -> String {
         self.colors.iter().map(|c| c.to_hex() + "\n").collect()
     }
 
-    /// Кольори `rrggbb` / `#rrggbb`, розділені пробілами, комами або рядками.
+    /// `rrggbb` / `#rrggbb` colours separated by spaces, commas or lines.
     pub fn from_hex_text(text: &str, name: &str) -> Result<Self, PaletteError> {
         let colors = text
             .split(|c: char| c.is_whitespace() || c == ',' || c == ';')
@@ -59,13 +59,13 @@ impl Palette {
     }
 }
 
-/// До `n` головних кольорів (медіанний розріз): ділиться коробка з найбільшим розмахом
-/// каналу, колір коробки — середнє. Детерміновано; точні кольори, якщо їх ≤ `n`.
+/// Up to `n` dominant colours (median cut): the box with the largest channel range
+/// is split, the box colour is the mean. Deterministic; exact colours if there are ≤ `n` of them.
 pub fn extract(pixels: &[Rgb], n: usize) -> Vec<Rgb> {
     if pixels.is_empty() || n == 0 {
         return Vec::new();
     }
-    // Не більше ~200 тис. зразків (рівномірний крок).
+    // At most ~200k samples (a uniform step).
     let step = (pixels.len() / 200_000).max(1);
     let sample: Vec<Rgb> = pixels.iter().step_by(step).copied().collect();
     let mut boxes: Vec<Vec<Rgb>> = vec![sample];
@@ -90,11 +90,11 @@ pub fn extract(pixels: &[Rgb], n: usize) -> Vec<Rgb> {
             .max_by_key(|&(i, (r, _))| (r, std::cmp::Reverse(i)))
             .map(|(i, (_, k))| (i, k))
         else {
-            break; // усі коробки одноколірні
+            break; // all boxes are single-coloured
         };
         let mut b = boxes.swap_remove(i);
         b.sort_unstable_by_key(|c| (channel(c, k), c.0, c.1, c.2));
-        // Межа — медіана, але не всередині серії однакових значень каналу.
+        // The split is at the median, but not inside a run of equal channel values.
         let mid = b.len() / 2;
         let v = channel(&b[mid], k);
         let cut = match b.iter().position(|c| channel(c, k) == v) {
@@ -124,7 +124,7 @@ pub fn extract(pixels: &[Rgb], n: usize) -> Vec<Rgb> {
             )
         })
         .collect();
-    // Від темного до світлого — зручніше для градієнтних палітр.
+    // From dark to light — handier for gradient palettes.
     out.sort_by(|a, b| {
         a.luma()
             .total_cmp(&b.luma())
@@ -174,7 +174,7 @@ mod tests {
         let mut px = vec![Rgb(10, 200, 30); 500];
         px.extend(vec![Rgb(250, 5, 5); 300]);
         assert_eq!(extract(&px, 8), vec![Rgb(250, 5, 5), Rgb(10, 200, 30)]);
-        // Градієнт: рівно n кольорів, детерміновано, від темного до світлого.
+        // A gradient: exactly n colours, deterministic, from dark to light.
         let grad: Vec<Rgb> = (0..=255u8).map(|v| Rgb(v, v, v)).collect();
         let a = extract(&grad, 4);
         assert_eq!(a, extract(&grad, 4));

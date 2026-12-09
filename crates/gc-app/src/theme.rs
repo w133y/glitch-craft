@@ -1,4 +1,4 @@
-//! Темна тема в стилі Photoshop.
+//! A dark Photoshop-style theme.
 use eframe::egui::{self, Color32, CornerRadius, Stroke, Visuals};
 
 pub const PANEL: Color32 = Color32::from_rgb(0x32, 0x32, 0x32);
@@ -10,7 +10,7 @@ pub const TEXT_DIM: Color32 = Color32::from_rgb(0x9a, 0x9a, 0x9a);
 pub const WARN: Color32 = Color32::from_rgb(0xe8, 0xa3, 0x3d);
 
 pub fn apply(ctx: &egui::Context) {
-    // Ctrl+плюс / мінус / 0 масштабують полотно, а не весь інтерфейс.
+    // Ctrl+plus / minus / 0 zoom the canvas, not the whole UI.
     ctx.options_mut(|o| o.zoom_with_keyboard = false);
     let mut v = Visuals::dark();
     v.panel_fill = PANEL;
@@ -48,7 +48,7 @@ pub fn apply(ctx: &egui::Context) {
         s.spacing.button_padding = egui::vec2(6.0, 2.0);
         s.spacing.interact_size.y = 22.0;
         s.spacing.slider_width = 150.0;
-        // Читабельніший текст: основний 13.5, дрібний ≥ 11 (раніше 12.5 / 9).
+        // More readable text: body 13.5, small ≥ 11 (previously 12.5 / 9).
         use egui::{FontFamily, FontId, TextStyle};
         s.text_styles = [
             (

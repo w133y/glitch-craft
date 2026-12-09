@@ -1,4 +1,4 @@
-//! Перелік ефектів: `cargo run -p gc-algos --example list` → id \t категорія \t назва \t опис \t контроли.
+//! List of effects: `cargo run -p gc-algos --example list` → id \t category \t name \t description \t controls.
 fn main() {
     for e in gc_algos::all() {
         let m = e.meta();

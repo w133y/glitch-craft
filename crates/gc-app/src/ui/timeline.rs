@@ -1,4 +1,4 @@
-//! Таймлайн відео: кнопки відтворення, швидкість, шкала з обрізкою (in / out) і плейхедом.
+//! The video timeline: playback buttons, speed, a scale with trim (in / out) and the playhead.
 use crate::Shell;
 use crate::theme;
 use crate::video::VideoTab;
@@ -6,7 +6,7 @@ use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 
 const SPEEDS: [f32; 5] = [0.25, 0.5, 1.0, 1.5, 2.0];
 
-/// Що тягнуть на шкалі.
+/// What is being dragged on the scale.
 #[derive(Clone, Copy, PartialEq)]
 enum Grab {
     Head,
@@ -67,7 +67,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         );
         ui.label(RichText::new(&labels.frame).color(theme::TEXT_DIM));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            // Коротко — кількість кадрів; час обрізки — у підказці (межі видно на шкалі).
+            // Briefly — the frame count; the trim time is in the tooltip (the bounds are visible on the scale).
             ui.label(RichText::new(&labels.frames).color(theme::TEXT_DIM))
                 .on_hover_text(format!(
                     "{} {} – {}",
@@ -97,7 +97,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     }
 }
 
-/// Таймлайн анімації фото: відтворення, кадр, тривалість, частота, експорт.
+/// The photo animation timeline: playback, frame, duration, frame rate, export.
 fn anim_bar(ui: &mut egui::Ui, s: &mut Shell, l: &Labels) {
     let Some(t) = s.tab() else {
         ui.add_space(6.0);
@@ -283,7 +283,7 @@ fn buttons(ui: &mut egui::Ui, v: &mut VideoTab, l: &Labels) {
     }
 }
 
-/// Готові кадри в кеші: (кадр, повна роздільність), за зростанням.
+/// Ready frames in the cache: (frame, full resolution), ascending.
 fn scale(ui: &mut egui::Ui, v: &mut VideoTab, cached: &[(u64, bool)]) {
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 30.0), Sense::click_and_drag());
@@ -299,7 +299,7 @@ fn scale(ui: &mut egui::Ui, v: &mut VideoTab, cached: &[(u64, bool)]) {
     if resp.drag_started()
         && let Some(p) = resp.interact_pointer_pos()
     {
-        // Маркер обрізки під курсором (±6 px) або плейхед.
+        // The trim marker under the cursor (±6 px) or the playhead.
         let near = |k: u64| (x_of(k) - p.x).abs() <= 6.0;
         let g = if near(v.in_point) {
             Grab::In
@@ -328,10 +328,10 @@ fn scale(ui: &mut egui::Ui, v: &mut VideoTab, cached: &[(u64, bool)]) {
     let painter = ui.painter_at(rect);
     let track = Rect::from_x_y_ranges(bar.x_range(), rect.center().y - 6.0..=rect.center().y + 6.0);
     painter.rect_filled(track, 3.0, theme::CANVAS);
-    // Обрізана ділянка.
+    // The trimmed area.
     let kept = Rect::from_x_y_ranges(x_of(v.in_point)..=x_of(v.out_point + 1), track.y_range());
     painter.rect_filled(kept, 3.0, theme::ACCENT.gamma_multiply(0.45));
-    // Готові кадри — смужка внизу доріжки (тьмяніша — лише зменшені кадри відтворення).
+    // Ready frames — a strip at the bottom of the track (dimmer — only reduced playback frames).
     let mut i = 0;
     while i < cached.len() {
         let (start, full) = cached[i];
@@ -355,7 +355,7 @@ fn scale(ui: &mut egui::Ui, v: &mut VideoTab, cached: &[(u64, bool)]) {
         );
         i = j;
     }
-    // Поділки: ~ кожні 60 px.
+    // Ticks: ~ every 60 px.
     let step = ((n as f32) * 60.0 / bar.width()).max(1.0).ceil() as u64;
     let mut k = 0;
     while k < n {

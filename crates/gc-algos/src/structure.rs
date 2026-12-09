@@ -1,4 +1,4 @@
-//! Special: структурні ефекти — соти, контури Собеля, зміщені контурні лінії, топографія.
+//! Special: structural effects — honeycomb, Sobel contours, offset contour lines, topography.
 use crate::ordered::{bayer, ordered_pick, threshold};
 use crate::polygon::hex_key;
 use crate::{Category, Effect, EffectCtx, EffectMeta, Features, util};
@@ -166,7 +166,7 @@ mod tests {
             ..Default::default()
         };
         let out = crate::run(&Diagonal, &img, &s, &defaults(Diagonal.meta().controls));
-        // ребро біля x=19/20 — біле (колір джерела справа), далеко від ребра зліва — фон
+        // the edge near x=19/20 is white (the source colour on the right), far from the edge on the left — background
         assert_eq!(out.get_pixel(20, 10)[0], 255);
         assert_eq!(out.get_pixel(5, 10)[0], 0);
     }
@@ -180,7 +180,7 @@ mod tests {
         };
         let p = defaults(DisplaceContour.meta().controls).with("contourThreshold", 0.0);
         let out = crate::run(&DisplaceContour, &img, &s, &p);
-        // період 7, товщина 1 px → рівно 1 рядок з 7 білий
+        // period 7, thickness 1 px → exactly 1 row in 7 is white
         let white_rows: Vec<u32> = (0..30).filter(|&y| out.get_pixel(0, y)[0] == 255).collect();
         assert_eq!(white_rows, vec![0, 7, 14, 21, 28]);
     }

@@ -1,13 +1,13 @@
-//! Знімок документа на кадр анімації: фаза для ефектів «Руху», кипіння, коливання.
+//! Document snapshot at an animation frame: phase for Motion effects, boil, oscillation.
 use crate::get;
 use gc_core::{Animation, Document, EffectInstance, Layer, LayerKind, ParamValue};
 
-/// Чи змінюється шар-ефект з часом.
+/// Whether an effect layer changes over time.
 pub fn effect_animated(e: &EffectInstance) -> bool {
     !e.motion.is_off() || get(&e.algo_id).is_some_and(|f| f.meta().animated())
 }
 
-/// Чи є в документі хоч один шар, що змінюється з часом.
+/// Whether the document has at least one layer that changes over time.
 pub fn is_animated(doc: &Document) -> bool {
     let mut any = false;
     for l in &doc.layers {
@@ -20,14 +20,14 @@ pub fn is_animated(doc: &Document) -> bool {
     any
 }
 
-/// Документ на кадрі `k` (цикл: кадр `frames()` = кадр 0).
+/// The document at frame `k` (looping: frame `frames()` = frame 0).
 pub fn frame(doc: &Document, k: u32) -> Document {
     let mut d = doc.clone();
     apply_frame(&mut d.layers, doc.anim, k);
     d
 }
 
-/// Застосувати кадр `k` до шарів на місці.
+/// Apply frame `k` to the layers in place.
 pub fn apply_frame(layers: &mut [Layer], anim: Animation, k: u32) {
     let k = k % anim.frames();
     let phase = anim.phase(k);
@@ -56,8 +56,8 @@ pub fn apply_frame(layers: &mut [Layer], anim: Animation, k: u32) {
     }
 }
 
-/// Записати число в параметр ефекту (`cellSize`) або в поле налаштувань
-/// (`post.glow.intensity`, `pre.brightness`, `lum_threshold`). Нечислові цілі ігноруються.
+/// Write a number into an effect parameter (`cellSize`) or a settings field
+/// (`post.glow.intensity`, `pre.brightness`, `lum_threshold`). Non-numeric targets are ignored.
 pub fn set_target(e: &mut EffectInstance, target: &str, v: f64) {
     if let Some(ParamValue::Num(n)) = e.params.0.get_mut(target) {
         *n = v;
@@ -83,7 +83,7 @@ pub fn set_target(e: &mut EffectInstance, target: &str, v: f64) {
     }
 }
 
-/// Числові цілі коливань для ефекту: контроли-повзунки й основні поля налаштувань.
+/// Numeric oscillation targets for an effect: slider controls and the main settings fields.
 pub fn targets(e: &EffectInstance) -> Vec<String> {
     let mut out: Vec<String> = get(&e.algo_id)
         .map(|f| {
@@ -192,7 +192,7 @@ mod tests {
         assert_eq!(o5, 0.0);
         assert_eq!(e5.phase, 0.5);
         assert_ne!(e5.seed, fx(&d).0.seed);
-        // Кадр 10 = кадр 0.
+        // Frame 10 = frame 0.
         assert_eq!(frame(&d, 10), frame(&d, 0));
         assert_eq!(fx(&frame(&d, 0)).0.params.num("cellSize"), 8.0);
     }

@@ -1,13 +1,13 @@
-//! Інструмент «Кадрування» (C): рамка з ручками поверх зображення, пропорції, сітка третин,
-//! нахил (вирівнювання горизонту — зображення повертається під нерухомою рамкою).
-//! Рамка живе в координатах повернутого полотна (розміру `rotated_size`), як і результат
-//! `Transform::Rotate { fit: Expand }`, тож застосування — поворот, потім обрізання.
-//! Enter або подвійний клік — застосувати, Esc — скинути.
+//! The "Crop" tool (C): a frame with handles over the image, aspect ratios, a rule-of-thirds grid,
+//! straighten (levelling the horizon — the image rotates under a fixed frame).
+//! The frame lives in the coordinates of the rotated canvas (of size `rotated_size`), like the result of
+//! `Transform::Rotate { fit: Expand }`, so applying it is a rotation, then a crop.
+//! Enter or a double click — apply, Esc — reset.
 use crate::Shell;
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, pos2, vec2};
 use gc_core::transform::{RotateFit, Transform, rotated_size};
 
-/// Пропорції рамки.
+/// Frame aspect ratio.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Ratio {
     #[default]
@@ -28,7 +28,7 @@ pub const RATIOS: [Ratio; 9] = [
     Ratio::Fixed(16, 9),
 ];
 
-/// Налаштування інструмента, що переживають сеанс (напрямна рамки — у `Shell::guides`).
+/// Tool settings that survive the session (the frame guide is in `Shell::guides`).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CropPrefs {
     pub ratio: Ratio,
@@ -46,20 +46,20 @@ struct Drag {
     grab: Grab,
     rect: [f32; 4],
     angle: f32,
-    /// Точка натискання: у повернутому просторі й на екрані.
+    /// The press point: in the rotated space and on screen.
     origin: [f32; 2],
     origin_screen: Pos2,
 }
 
-/// Сеанс кадрування для вкладки.
+/// A crop session for a tab.
 #[derive(Clone, Debug)]
 pub struct Crop {
     pub uid: u64,
-    /// Розмір документа, для якого рахувалася рамка (інший — почати заново).
+    /// The document size the frame was computed for (a different one — start over).
     pub size: (u32, u32),
-    /// Нахил за годинниковою, ° (крок 0,01°).
+    /// Clockwise straighten angle, ° (step 0.01°).
     pub angle: f32,
-    /// x0, y0, x1, y1 у повернутому просторі.
+    /// x0, y0, x1, y1 in the rotated space.
     pub rect: [f32; 4],
     drag: Option<Drag>,
 }
@@ -75,13 +75,13 @@ impl Crop {
         }
     }
 
-    /// Розмір повернутого простору.
+    /// The size of the rotated space.
     fn space(&self) -> (f32, f32) {
         let (w, h) = rotated_size(self.size.0, self.size.1, self.angle);
         (w as f32, h as f32)
     }
 
-    /// Точка повернутого простору → документ.
+    /// A rotated space point → document.
     fn to_doc(&self, q: [f32; 2]) -> [f32; 2] {
         let (sw, sh) = self.space();
         let (s, c) = self.angle.to_radians().sin_cos();
@@ -92,7 +92,7 @@ impl Crop {
         ]
     }
 
-    /// Документ → повернутий простір.
+    /// Document → rotated space.
     fn doc_to_space(&self, p: [f32; 2]) -> [f32; 2] {
         let (sw, sh) = self.space();
         let (s, c) = self.angle.to_radians().sin_cos();
@@ -103,7 +103,7 @@ impl Crop {
         [sw / 2.0 + dx * c - dy * s, sh / 2.0 + dx * s + dy * c]
     }
 
-    /// Чи вся рамка лежить на зображенні (з допуском на похибку обчислень).
+    /// Whether the whole frame lies on the image (with a tolerance for rounding errors).
     fn fits(&self, rect: [f32; 4]) -> bool {
         const EPS: f32 = 0.01;
         let (w, h) = (self.size.0 as f32 + EPS, self.size.1 as f32 + EPS);
@@ -120,8 +120,8 @@ impl Crop {
         })
     }
 
-    /// Найбільша рамка з пропорціями `aspect` і центром `c`, що вміщується в зображення,
-    /// не більша за `cap` (половина діагоналі в масштабі `aspect`).
+    /// The largest frame with aspect `aspect` and centre `c` that fits in the image,
+    /// no larger than `cap` (half the diagonal at the `aspect` scale).
     fn fit_around(&self, c: [f32; 2], aspect: f32, cap: f32) -> [f32; 4] {
         let rect = |k: f32| {
             let (hw, hh) = (k * aspect / 2.0, k / 2.0);
@@ -146,7 +146,7 @@ impl Crop {
         (rect[2] - rect[0]).max(1.0) / (rect[3] - rect[1]).max(1.0)
     }
 
-    /// Пропорції для вибору (`None` — вільно).
+    /// Aspect ratios to choose from (`None` — free).
     fn aspect(&self, ratio: Ratio) -> Option<f32> {
         match ratio {
             Ratio::Free => None,
@@ -155,7 +155,7 @@ impl Crop {
         }
     }
 
-    /// Обрано пропорції: найбільша рамка таких пропорцій навколо поточного центру.
+    /// An aspect was chosen: the largest frame of that aspect around the current centre.
     pub fn set_ratio(&mut self, ratio: Ratio) {
         if let Some(a) = self.aspect(ratio) {
             let c = self.center();
@@ -171,8 +171,8 @@ impl Crop {
         ]
     }
 
-    /// Новий нахил: центр рамки лишається на тому ж місці фото, рамка зменшується, щоб не
-    /// захопити порожні кути.
+    /// A new straighten angle: the frame centre stays at the same place on the photo, the frame shrinks so it
+    /// does not catch empty corners.
     pub fn set_angle(&mut self, deg: f32) {
         let deg = (deg.clamp(-45.0, 45.0) * 100.0).round() / 100.0;
         if deg == self.angle {
@@ -186,7 +186,7 @@ impl Crop {
         self.rect = self.fit_around(c, a, k);
     }
 
-    /// Поміняти ширину й висоту рамки.
+    /// Swap the frame width and height.
     pub fn swap(&mut self) {
         let c = self.center();
         let a = 1.0 / Self::aspect_of(self.rect);
@@ -194,7 +194,7 @@ impl Crop {
         self.rect = self.fit_around(c, a, cap);
     }
 
-    /// Ціла рамка (x, y, ширина, висота) у повернутому просторі.
+    /// The whole-pixel frame (x, y, width, height) in the rotated space.
     pub fn pixels(&self) -> (u32, u32, u32, u32) {
         let (sw, sh) = self.space();
         let x0 = self.rect[0].round().clamp(0.0, sw - 1.0);
@@ -204,7 +204,7 @@ impl Crop {
         (x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32)
     }
 
-    /// Трансформації для застосування (`None` — нічого не змінюється).
+    /// The transforms to apply (`None` — nothing changes).
     pub fn transforms(&self) -> Option<Vec<Transform>> {
         let (x, y, w, h) = self.pixels();
         let crop = Transform::Crop { x, y, w, h };
@@ -222,7 +222,7 @@ impl Crop {
         }
     }
 
-    /// Рамка після перетягування ручки.
+    /// The frame after dragging a handle.
     fn resized(&self, d: &Drag, hx: i8, hy: i8, q: [f32; 2], aspect: Option<f32>) -> [f32; 4] {
         let r0 = d.rect;
         let (hx, hy) = (hx as f32, hy as f32);
@@ -240,7 +240,7 @@ impl Crop {
         }
         if let Some(a) = aspect {
             let (w, h) = (r[2] - r[0], r[3] - r[1]);
-            // Кут — за більшою зміною; сторона — друга вісь симетрично від центру.
+            // A corner — by the larger change; a side — the other axis symmetrically from the centre.
             let (w, h) = if hx != 0.0 && hy != 0.0 {
                 if w / a > h { (w, w / a) } else { (h * a, h) }
             } else if hx != 0.0 {
@@ -271,7 +271,7 @@ impl Crop {
             r[2] = r[0] + w;
             r[3] = r[1] + h;
             if !self.fits(r) {
-                // Зменшувати від нерухомої точки, доки не вміститься.
+                // Shrink from the fixed point until it fits.
                 let fx = if hx > 0.0 {
                     r[0]
                 } else if hx < 0.0 {
@@ -307,7 +307,7 @@ impl Crop {
             }
             return r;
         }
-        // Вільно: кожен рухомий край — не далі за зображення.
+        // Free: each moving edge goes no further than the image.
         let mut out = r0;
         for (i, moving) in [hx < 0.0, hy < 0.0, hx > 0.0, hy > 0.0]
             .into_iter()
@@ -340,7 +340,7 @@ impl Crop {
     }
 }
 
-/// Нахил полотна для показу (кадрування активне на цій вкладці).
+/// The canvas straighten angle for display (crop is active on this tab).
 pub fn view_angle(s: &Shell) -> f32 {
     match (&s.crop, s.tab()) {
         (Some(c), Some(t)) if s.tool == crate::Tool::Crop && c.uid == t.uid => c.angle,
@@ -348,7 +348,7 @@ pub fn view_angle(s: &Shell) -> f32 {
     }
 }
 
-/// Сеанс для поточної вкладки (створити або почати заново після зміни документа).
+/// The session for the current tab (create it, or start over after the document changed).
 fn ensure(s: &mut Shell) -> bool {
     let Some(t) = s.tab() else {
         s.crop = None;
@@ -367,7 +367,7 @@ fn ensure(s: &mut Shell) -> bool {
     true
 }
 
-/// Застосувати кадрування (один крок історії).
+/// Apply the crop (one history step).
 pub fn apply(s: &mut Shell) {
     if !ensure(s) {
         return;
@@ -381,13 +381,13 @@ pub fn apply(s: &mut Shell) {
     s.crop = None;
 }
 
-/// Скинути рамку й нахил.
+/// Reset the frame and the straighten angle.
 pub fn reset(s: &mut Shell) {
     s.crop = None;
     ensure(s);
 }
 
-/// Екранні координати повернутого простору: його центр — у центрі зображення на полотні.
+/// Screen coordinates of the rotated space: its centre is at the centre of the image on the canvas.
 struct Map {
     center: Pos2,
     half: [f32; 2],
@@ -426,7 +426,7 @@ fn handle_pos(m: &Map, rect: [f32; 4], h: (i8, i8)) -> Pos2 {
     m.screen([x, y])
 }
 
-/// Обробка миші й малювання рамки. `r` — прямокутник неповернутого зображення на екрані.
+/// Mouse handling and drawing the frame. `r` — the rectangle of the unrotated image on screen.
 pub fn canvas(ui: &egui::Ui, s: &mut Shell, resp: &egui::Response, r: Rect, zoom: f32) {
     if !ensure(s) {
         return;
@@ -477,7 +477,7 @@ pub fn canvas(ui: &egui::Ui, s: &mut Shell, resp: &egui::Response, r: Rect, zoom
             Grab::Move => {
                 let (w, h) = (d.rect[2] - d.rect[0], d.rect[3] - d.rect[1]);
                 let (dx, dy) = (q[0] - d.origin[0], q[1] - d.origin[1]);
-                // Зсунути якомога далі, не виходячи за зображення.
+                // Move as far as possible without leaving the image.
                 let at = |k: f32| {
                     let (x0, y0) = (d.rect[0] + dx * k, d.rect[1] + dy * k);
                     [x0, y0, x0 + w, y0 + h]
@@ -486,7 +486,7 @@ pub fn canvas(ui: &egui::Ui, s: &mut Shell, resp: &egui::Response, r: Rect, zoom
                 if c.fits(at(1.0)) {
                     best = at(1.0);
                 } else {
-                    // Окремо по осях — рамка ковзає вздовж краю.
+                    // Separately per axis — the frame slides along the edge.
                     for axis in [0, 1] {
                         let (mut lo, mut hi) = (0.0f32, 1.0f32);
                         let along = |k: f32| {
@@ -533,7 +533,7 @@ pub fn canvas(ui: &egui::Ui, s: &mut Shell, resp: &egui::Response, r: Rect, zoom
         .filter(|p| resp.rect.contains(*p))
         .map(|p| grab_at(c.rect, p));
     let double = resp.double_clicked() && hover == Some(Grab::Move);
-    // Затемнення поза рамкою, рамка, третини, ручки, розмір.
+    // Dimming outside the frame, the frame, thirds, handles, size.
     let painter = ui.painter_at(resp.rect);
     let sr = screen_rect(c.rect);
     let shade = Color32::from_black_alpha(150);
@@ -549,7 +549,7 @@ pub fn canvas(ui: &egui::Ui, s: &mut Shell, resp: &egui::Response, r: Rect, zoom
         }
     }
     let dragging = c.drag.is_some();
-    // Напрямна в рамці; без неї під час перетягування — третини.
+    // The guide in the frame; without one, thirds while dragging.
     let overlay = match guides.crop {
         super::guides::Overlay::None if dragging => super::guides::Overlay::Thirds,
         o => o,
@@ -623,7 +623,7 @@ pub fn ratio_label(s: &Shell, r: Ratio) -> String {
     }
 }
 
-/// Панель параметрів кадрування.
+/// The crop options bar.
 pub fn options(ui: &mut egui::Ui, s: &mut Shell) {
     if !ensure(s) {
         return;
@@ -661,7 +661,7 @@ pub fn options(ui: &mut egui::Ui, s: &mut Shell) {
         }
     }
     if ui.button("🔃").on_hover_text(tswap).clicked() {
-        // Фіксовані пропорції міняються на перевернуті.
+        // Fixed aspect ratios are swapped for flipped ones.
         if let Ratio::Fixed(a, b) = s.crop_prefs.ratio {
             s.crop_prefs.ratio = Ratio::Fixed(b, a);
         }
@@ -749,7 +749,7 @@ mod tests {
         assert!(c.fits(c.rect));
         let (_, _, w2, h2) = c.pixels();
         assert!(w2 < 200 && w2.abs_diff(h2) <= 1);
-        // Застосування: поворот із розширенням, потім обрізання.
+        // Applying: a rotation with expansion, then a crop.
         let ts = c.transforms().expect("changes");
         assert!(matches!(ts[0], Transform::Rotate { centi: 1000, .. }));
     }
@@ -771,7 +771,7 @@ mod tests {
             origin: [100.0, 100.0],
             origin_screen: Pos2::ZERO,
         };
-        // Тягнуть за межі — рамка лишається в зображенні.
+        // Dragged past the bounds — the frame stays in the image.
         let r = c.resized(&d, 1, 1, [150.0, 130.0], None);
         let near = |a: [f32; 4], b: [f32; 4]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.05);
         assert!(near(r, [0.0, 0.0, 100.0, 100.0]), "{r:?}");

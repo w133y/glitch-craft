@@ -1,12 +1,12 @@
-//! Кеш готових кадрів відео: результат стеку шарів для кадру `k` за ключем ефектів.
-//! Кадри стискаються без втрат: дизеринг з ≤ 256 кольорами — палітра й індекси по 1/2/4/8 біт,
-//! інше — RGB (якщо альфа скрізь 255) або RGBA. Межа — байти; витісняються найдавніші.
+//! The ready video frame cache: the layer stack result for frame `k` by the effect key.
+//! Frames are compressed losslessly: dithering with ≤ 256 colours — a palette and 1/2/4/8-bit indices,
+//! the rest — RGB (if alpha is 255 everywhere) or RGBA. The limit is in bytes; the oldest are evicted.
 use crate::disk::DiskCache;
 use gc_core::{Document, Image, LayerKind};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-/// Ключ стеку ефектів: шари (параметри, маски, картинки) і розмір кадру, без джерела.
+/// The effect stack key: layers (parameters, masks, pictures) and the frame size, without the source.
 pub type FxKey = [u8; 32];
 
 pub fn fx_key(doc: &Document) -> FxKey {
@@ -30,7 +30,7 @@ pub fn fx_key(doc: &Document) -> FxKey {
 }
 
 enum Data {
-    /// Індекси палітри, `bits` на піксель, рядки без вирівнювання.
+    /// Palette indices, `bits` per pixel, rows without padding.
     Indexed {
         bits: u8,
         palette: Vec<[u8; 4]>,
@@ -40,7 +40,7 @@ enum Data {
     Rgba(Vec<u8>),
 }
 
-/// Стиснутий кадр.
+/// A compressed frame.
 pub struct Packed {
     width: u32,
     height: u32,
@@ -59,7 +59,7 @@ impl Packed {
         (self.width, self.height)
     }
 
-    /// Байти для диска: «GCF1» і стиснуте (deflate) тіло.
+    /// Bytes for the disk: "GCF1" and the compressed (deflate) body.
     pub(crate) fn encode(&self) -> Vec<u8> {
         let mut raw = Vec::with_capacity(self.bytes() + 16);
         raw.extend_from_slice(&self.width.to_le_bytes());
@@ -89,7 +89,7 @@ impl Packed {
         out
     }
 
-    /// Зворотне до [`Packed::encode`]; `None` — пошкоджені дані.
+    /// The inverse of [`Packed::encode`]; `None` — corrupt data.
     pub(crate) fn decode(b: &[u8]) -> Option<Self> {
         let body = b.strip_prefix(b"GCF1")?;
         let raw = miniz_oxide::inflate::decompress_to_vec_with_limit(body, 1 << 30).ok()?;
@@ -138,13 +138,13 @@ impl Packed {
     }
 }
 
-/// Палітра (≤ 256 кольорів) і індекс кольору в ній.
+/// The palette (≤ 256 colours) and the colour index in it.
 struct Palette {
     colors: Vec<[u8; 4]>,
     index: HashMap<u32, u8>,
 }
 
-/// Палітра зображення, якщо кольорів ≤ 256.
+/// The image palette, if there are ≤ 256 colours.
 fn palette_of(px: &[[u8; 4]]) -> Option<Palette> {
     let mut index: HashMap<u32, u8> = HashMap::new();
     let mut colors = Vec::new();
@@ -240,7 +240,7 @@ pub fn unpack(p: &Packed) -> Image {
 
 struct Slot {
     packed: Arc<Packed>,
-    /// Повна роздільність (а не зменшений preview відтворення).
+    /// Full resolution (not a reduced playback preview).
     full: bool,
     tick: u64,
 }
@@ -253,7 +253,7 @@ struct Inner {
     limit: usize,
 }
 
-/// Спільний між потоками кеш кадрів з межею в байтах; за бажанням — з другим рівнем на диску.
+/// A frame cache shared between threads with a byte limit; optionally with a second level on disk.
 #[derive(Default)]
 pub struct FrameCache {
     inner: Mutex<Inner>,
@@ -271,7 +271,7 @@ impl FrameCache {
         }
     }
 
-    /// Дисковий рівень (`None` — лише пам'ять).
+    /// The disk level (`None` — memory only).
     pub fn set_disk(&self, disk: Option<Arc<DiskCache>>) {
         *self.disk.lock().unwrap_or_else(|e| e.into_inner()) = disk;
     }
@@ -284,8 +284,8 @@ impl FrameCache {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Кадр `frame` для стеку `fx`; `need_full` — лише повна роздільність.
-    /// Повертає зображення і чи воно повної роздільності.
+    /// Frame `frame` for stack `fx`; `need_full` — full resolution only.
+    /// Returns the image and whether it is full resolution.
     pub fn get(&self, fx: &FxKey, frame: u64, need_full: bool) -> Option<(Image, bool)> {
         let packed = {
             let mut g = self.lock();
@@ -302,7 +302,7 @@ impl FrameCache {
         if let Some((p, full)) = packed {
             return Some((unpack(&p), full));
         }
-        // З диска (там лише повна роздільність) — і назад у пам'ять.
+        // From the disk (only full resolution is there) — and back into memory.
         let p = Arc::new(self.disk()?.get(fx, frame)?);
         let img = unpack(&p);
         self.insert_packed(*fx, frame, p, true);
@@ -317,7 +317,7 @@ impl FrameCache {
             || self.disk().is_some_and(|d| d.contains(fx, frame))
     }
 
-    /// Додати кадр (стискання — поза блокуванням). Preview не замінює повну роздільність.
+    /// Add a frame (compression happens outside the lock). A preview does not replace full resolution.
     pub fn insert(&self, fx: FxKey, frame: u64, img: &Image, full: bool) {
         if !full && self.contains(&fx, frame, true) {
             return;
@@ -351,7 +351,7 @@ impl FrameCache {
         g.map.insert((fx, frame), Slot { packed, full, tick });
     }
 
-    /// Кадри стеку `fx`, що є в кеші (з позначкою повної роздільності).
+    /// The frames of stack `fx` that are in the cache (with the full resolution mark).
     pub fn frames(&self, fx: &FxKey) -> Vec<(u64, bool)> {
         let mut m: HashMap<u64, bool> = self
             .lock()
@@ -467,7 +467,7 @@ mod tests {
         assert_eq!(c.frames(&fx), vec![(4, true)]);
         assert_eq!(c.get(&fx, 4, true), Some((im.clone(), true)));
         assert!(c.used() > 0, "disk hit goes back to memory");
-        // Новий кеш у пам'яті з тим самим диском (як після перезапуску).
+        // A new in-memory cache with the same disk (as after a restart).
         let c2 = FrameCache::new(1 << 30);
         c2.set_disk(Some(Arc::new(DiskCache::open(&dir, 1 << 30))));
         assert_eq!(c2.get(&fx, 4, true), Some((im, true)));

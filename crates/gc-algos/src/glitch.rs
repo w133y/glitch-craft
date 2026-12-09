@@ -1,4 +1,4 @@
-//! Glitch-ефекти: 1D-дифузія, модульовані ядра, VHS-смуги, цифрова корупція, хвильові поля.
+//! Glitch effects: 1D diffusion, modulated kernels, VHS bands, digital corruption, wave fields.
 use crate::diffusion::{ATKINSON, FS_TAPS, Fixed, KernelSource, STUCKI, Tap, diffuse};
 use crate::line::{LineOpts, contrast_k, line_diffuse};
 use crate::ordered::threshold;
@@ -52,7 +52,7 @@ fn no_bias(_: u32, _: u32) -> f32 {
     0.0
 }
 
-/// Просте 1D: контраст з lineScale, повний перенос помилки.
+/// Simple 1D: contrast with lineScale, full error carry.
 fn plain_line(img: &Image, ctx: &EffectCtx, p: &ParamMap, vertical: bool) -> Image {
     let o = LineOpts {
         vertical,
@@ -196,7 +196,7 @@ effect!(AtkinsonVhs, VHS_META, |img, ctx, p| {
 fn contrast_aware(img: &Image, ctx: &EffectCtx, p: &ParamMap, vertical: bool) -> Image {
     let (w, h) = img.dimensions();
     let ls = p.num("lineScale") as f32;
-    // Легкий варп: лінії зміщуються синусоїдою поперек напрямку дифузії.
+    // Light warp: lines are shifted by a sine across the diffusion direction.
     let warped = Image::from_fn(w, h, |x, y| {
         let (along, _) = if vertical { (y, x) } else { (x, y) };
         let off = (0.3 * ls * (along as f32 * 0.05).sin()).round() as i64;
@@ -252,7 +252,7 @@ effect!(ContrastAwareY, CAY_META, |img, ctx, p| contrast_aware(
 ));
 
 // ---------- Glitch (digital corruption) ----------
-/// Пошкоджує зображення `ops` детермінованими операціями: зсув смуг, RGB-розщеплення, повтор блоків.
+/// Corrupts the image with `ops` deterministic operations: band shift, RGB split, block repeat.
 pub fn corrupt(img: &Image, ops: u32, seed: u64) -> Image {
     let (w, h) = img.dimensions();
     let (wi, hi) = (w as i64, h as i64);
@@ -512,7 +512,7 @@ effect!(WaveModulationY, WMY_META, |img, ctx, p| wave_mod(
 ));
 
 // ---------- Waveform / Waveform Alt ----------
-/// Фаза з частотною модуляцією яскравістю: накопичується вниз по кожному стовпцю.
+/// Phase with frequency modulated by luminance: accumulates down each column.
 fn fm_phase(l: &[f32], w: u32, h: u32, f: f32) -> Vec<f32> {
     let mut ph = vec![0f32; l.len()];
     for x in 0..w as usize {

@@ -1,4 +1,4 @@
-//! `.gcraft` round-trip: рендер до збереження і після завантаження збігається байт-у-байт.
+//! `.gcraft` round-trip: the render before saving and after loading match byte for byte.
 mod common;
 use gc_algos::Renderer;
 use gc_core::{

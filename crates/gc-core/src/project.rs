@@ -1,4 +1,4 @@
-//! Формат проєкту `.gcraft` — ZIP: `document.json`, `source.png`, `masks/<id>.png`, `images/<id>.png`.
+//! The `.gcraft` project format is a ZIP: `document.json`, `source.png`, `masks/<id>.png`, `images/<id>.png`.
 use crate::Image;
 use crate::doc::{Document, Layer, LayerKind, parse_layers};
 use image::{GrayImage, ImageFormat};
@@ -107,7 +107,7 @@ fn decode(bytes: &[u8]) -> Option<image::DynamicImage> {
     image::load_from_memory_with_format(bytes, ImageFormat::Png).ok()
 }
 
-/// Завантажити проєкт. Пошкоджені шари, маски чи зображення пропускаються з попередженням.
+/// Load a project. Damaged layers, masks or images are skipped with a warning.
 pub fn load<R: Read + Seek>(r: R) -> Result<(Document, Vec<String>), ProjectError> {
     let mut z = ZipArchive::new(r)?;
     let json = read_entry(&mut z, "document.json").ok_or(zip::result::ZipError::FileNotFound)?;
@@ -228,7 +228,7 @@ mod tests {
     fn broken_parts_become_warnings() {
         let d = sample();
         let bytes = save_bytes(&d);
-        // Перепакувати архів без маски та з пошкодженим шаром.
+        // Repack the archive without a mask and with a damaged layer.
         let mut src = ZipArchive::new(Cursor::new(bytes)).unwrap();
         let mut out = ZipWriter::new(Cursor::new(Vec::new()));
         for i in 0..src.len() {

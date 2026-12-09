@@ -1,5 +1,5 @@
-// Tint і Chromatic (паритет з gc_algos::postfx).
-// op 0: tint — c + (blend(c, color) − c)·k; op 1: chromatic — канал з x − shift.
+// Tint and Chromatic (parity with gc_algos::postfx).
+// op 0: tint — c + (blend(c, color) − c)·k; op 1: chromatic — the channel from x − shift.
 struct P { w: u32, h: u32, op: u32, mode: u32, k: f32, cr: f32, cg: f32, cb: f32, sr: i32, sg: i32, sb: i32 }
 @group(0) @binding(0) var<uniform> p: P;
 @group(0) @binding(1) var<storage, read> src: array<u32>;

@@ -1,4 +1,4 @@
-//! Мініатюри ефектів і пресетів: окремий потік, черга LIFO (щойно запитані — першими).
+//! Effect and preset thumbnails: a separate thread, a LIFO queue (just requested ones first).
 use gc_algos::Renderer;
 use gc_core::{Document, Image, Layer};
 use image::imageops::{FilterType, resize};
@@ -10,7 +10,7 @@ struct Job {
     key: String,
     source: Arc<Image>,
     layers: Vec<Layer>,
-    /// Зменшити маски / Image-шари в стільки разів (джерело вже зменшене).
+    /// Downscale masks / Image layers this many times (the source is already reduced).
     scale: f64,
 }
 
@@ -26,7 +26,7 @@ pub struct ThumbWorker {
     pending: HashSet<String>,
 }
 
-/// Зменшити джерело, щоб воно вмістилося в `max_w`×`max_h` (без збільшення).
+/// Reduce the source to fit in `max_w`×`max_h` (no upscaling).
 pub fn thumb_source(src: &Image, max_w: u32, max_h: u32) -> Image {
     let s = (max_w as f32 / src.width() as f32)
         .min(max_h as f32 / src.height() as f32)
@@ -95,12 +95,12 @@ impl ThumbWorker {
         }
     }
 
-    /// Поставити в чергу, якщо ще не в роботі.
+    /// Queue it if it is not in progress yet.
     pub fn request(&mut self, key: &str, source: Arc<Image>, layers: Vec<Layer>) {
         self.request_scaled(key, source, layers, 1.0);
     }
 
-    /// Як `request`, але маски й Image-шари зменшуються в потоці в `scale` разів.
+    /// Like `request`, but masks and Image layers are downscaled `scale` times in the thread.
     pub fn request_scaled(
         &mut self,
         key: &str,
@@ -129,7 +129,7 @@ impl ThumbWorker {
         self.pending.contains(key)
     }
 
-    /// Відкинути незапущені завдання (напр. змінилася палітра — старі мініатюри не потрібні).
+    /// Drop jobs not yet started (e.g. the palette changed — old thumbnails are not needed).
     pub fn clear_queue(&mut self) {
         let (m, _) = &*self.queue;
         for j in m.lock().expect("queue").jobs.drain(..) {

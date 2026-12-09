@@ -1,4 +1,4 @@
-//! «Хром» вікна: меню, options bar, тулбар, статус-бар, вкладки документів і полотно.
+//! The window "chrome": menu, options bar, toolbar, status bar, document tabs and canvas.
 use super::widgets::{CATEGORIES, category_key};
 use crate::canvas::{self, CanvasInput};
 use crate::i18n::Lang;
@@ -207,7 +207,7 @@ fn layer_menu(ui: &mut egui::Ui, s: &mut Shell) {
     lens_menu(ui, s);
 }
 
-/// «Лінза й світло»: шари корекції з готовим розподілом.
+/// "Lens and light": adjustment layers with a ready blend.
 pub(super) fn lens_menu(ui: &mut egui::Ui, s: &mut Shell) {
     use super::falloff::LensTool;
     let has_doc = s.tab().is_some();
@@ -248,8 +248,8 @@ pub(super) fn tool_key(t: Tool) -> &'static str {
     }
 }
 
-/// Контекстна панель над полотном: ліворуч — інструмент і його параметри (для «Переміщення»
-/// з вибраним шаром — режим накладання й непрозорість), праворуч — рандом, порівняння, масштаб.
+/// The context bar above the canvas: on the left — the tool and its options (for "Move"
+/// with a selected layer — blend mode and opacity), on the right — random, compare, zoom.
 pub fn options(ui: &mut egui::Ui, s: &mut Shell) {
     ui.horizontal(|ui| {
         if s.xform.is_some() {
@@ -294,7 +294,7 @@ pub fn options(ui: &mut egui::Ui, s: &mut Shell) {
     });
 }
 
-/// Масштаб (у розкладці справа наліво — тому в зворотному порядку).
+/// Zoom (in a right-to-left layout — hence the reverse order).
 fn zoom(ui: &mut egui::Ui, s: &mut Shell) {
     let rect = ui
         .ctx()
@@ -367,8 +367,8 @@ fn compare_and_random(ui: &mut egui::Ui, s: &mut Shell) {
     }
 }
 
-/// «Переміщення» з вибраним шаром: режим накладання й непрозорість (для групи — «Сила»).
-/// Перетягування — один крок історії (`begin_edit`).
+/// "Move" with a selected layer: blend mode and opacity (for a group — "Strength").
+/// Dragging — one history step (`begin_edit`).
 fn layer_options(ui: &mut egui::Ui, s: &mut Shell) {
     if s.tool != Tool::Move {
         return;
@@ -444,8 +444,8 @@ fn small_slider(
     ui.add(egui::Slider::new(v, range).suffix(suffix).max_decimals(0));
 }
 
-/// «Текст»: шрифт, розмір, колір, Ж / К, вирівнювання вибраного текстового шару
-/// (без нього — підказка). Зміни — один крок історії на серію (`begin_edit`).
+/// "Text": font, size, colour, B / I, alignment of the selected text layer
+/// (without it — a hint). Changes — one history step per series (`begin_edit`).
 fn text_options(ui: &mut egui::Ui, s: &mut Shell) {
     use super::text;
     let sel = s.tab().and_then(|t| {
@@ -499,7 +499,7 @@ fn text_options(ui: &mut egui::Ui, s: &mut Shell) {
     }
 }
 
-/// Параметри поточного інструмента в options bar.
+/// The current tool's options in the options bar.
 fn tool_options(ui: &mut egui::Ui, s: &mut Shell) {
     match s.tool {
         Tool::Text => text_options(ui, s),
@@ -693,10 +693,10 @@ pub fn status(ui: &mut egui::Ui, s: &mut Shell) {
     });
 }
 
-/// Скільки порад у рядку стану (`tip-1` … `tip-N` у перекладах).
+/// How many tips the status bar has (`tip-1` … `tip-N` in the translations).
 pub const TIPS: usize = 10;
 
-/// Порада в рядку стану: змінюється кожні 25 с, клік — наступна.
+/// A tip in the status bar: changes every 25 s, click — the next one.
 fn tip(ui: &mut egui::Ui, s: &mut Shell) {
     ui.separator();
     let t = ui.input(|i| i.time);
@@ -716,7 +716,7 @@ fn tip(ui: &mut egui::Ui, s: &mut Shell) {
         .request_repaint_after(std::time::Duration::from_secs_f64(25.0 - t % 25.0));
 }
 
-/// Картка недавньої роботи: розмір.
+/// A recent work card: size.
 const CARD: egui::Vec2 = egui::vec2(176.0, 150.0);
 const CARD_GAP: f32 = 10.0;
 
@@ -725,7 +725,7 @@ fn start_screen(ui: &mut egui::Ui, s: &mut Shell) {
     let recent: Vec<std::path::PathBuf> = s.recent.items().to_vec();
     let cols = ((W + CARD_GAP) / (CARD.x + CARD_GAP)).floor().max(1.0) as usize;
     let rows = recent.len().div_ceil(cols);
-    // Приблизна висота вмісту — щоб розмістити його по центру.
+    // The approximate content height — to centre it.
     let h = 330.0
         + if recent.is_empty() {
             0.0
@@ -741,7 +741,7 @@ fn start_screen(ui: &mut egui::Ui, s: &mut Shell) {
             ui.label(RichText::new(s.tr("start-hint")).color(theme::TEXT_DIM));
             ui.add_space(14.0);
             ui.horizontal(|ui| {
-                // Три кнопки по центру.
+                // Three buttons in the centre.
                 let bw = 200.0;
                 ui.add_space(((ui.available_width() - bw * 3.0 - 16.0) / 2.0).max(0.0));
                 let new = egui::Button::new(format!("+ {}", s.tr("start-new")))
@@ -833,7 +833,7 @@ fn start_screen(ui: &mut egui::Ui, s: &mut Shell) {
     });
 }
 
-/// Картка недавнього файлу: мініатюра (проєкт — з ефектами), назва й тека; клік — відкрити.
+/// A recent file card: thumbnail (a project — with effects), name and folder; click — open.
 fn recent_card(ui: &mut egui::Ui, s: &mut Shell, p: std::path::PathBuf) {
     let name = p.file_name().map_or_else(
         || p.display().to_string(),
@@ -960,7 +960,7 @@ fn doc_tabs(ui: &mut egui::Ui, s: &mut Shell) {
     }
 }
 
-/// Смужка примірки над полотном: що примірюється, «Застосувати» / «Скасувати».
+/// The try-on strip above the canvas: what is being tried on, "Apply" / "Cancel".
 fn try_on_bar(ui: &egui::Ui, s: &mut Shell, rect: egui::Rect) {
     let Some(label) = s.try_on.as_ref().map(|t| t.label.clone()) else {
         return;
@@ -1001,10 +1001,10 @@ fn try_on_bar(ui: &egui::Ui, s: &mut Shell, rect: egui::Rect) {
     }
 }
 
-/// Мітка в куті полотна, поки показане зображення не остаточне.
+/// A label in the canvas corner while the shown image is not final.
 fn rendering_badge(ui: &egui::Ui, s: &Shell, rect: egui::Rect) {
     let Some(t) = s.tab() else { return };
-    // Під час відтворення кадри завжди «в дорозі» — мітка лише заважала б.
+    // During playback frames are always "in flight" — the label would only get in the way.
     if t.video.as_ref().is_some_and(|v| v.playing()) {
         return;
     }
@@ -1030,13 +1030,13 @@ pub fn documents(ui: &mut egui::Ui, s: &mut Shell) {
         return;
     }
     doc_tabs(ui, s);
-    // Вкладку могли щойно закрити.
+    // The tab may have just been closed.
     if s.tabs.is_empty() {
         start_screen(ui, s);
         return;
     }
     let checker = s.checker(ui.ctx());
-    // «Порівняти»: шторка або утримання \ — оригінал повністю.
+    // "Compare": the curtain or holding \ — the original in full.
     let hold =
         !ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_down(egui::Key::Backslash));
     let original = if hold || s.compare.is_some() {
@@ -1111,12 +1111,12 @@ pub fn documents(ui: &mut egui::Ui, s: &mut Shell) {
     }
 }
 
-/// Мегабайти для підписів.
+/// Megabytes for labels.
 fn mb(bytes: u64) -> String {
     format!("{} MB", bytes.div_ceil(1 << 20))
 }
 
-/// Пам'ять процесу в рядку стану; клік — вікно «Пам'ять і кеш».
+/// Process memory in the status bar; click — the "Memory and cache" window.
 fn memory_indicator(ui: &mut egui::Ui, s: &mut Shell) {
     let Some(ram) = crate::memory::process_ram() else {
         return;
@@ -1131,13 +1131,13 @@ fn memory_indicator(ui: &mut egui::Ui, s: &mut Shell) {
         s.show_memory = true;
     }
     ui.separator();
-    // Оновлювати раз на кілька секунд і без інших подій.
+    // Update once every few seconds and without other events.
     ui.ctx()
         .request_repaint_after(std::time::Duration::from_secs(3));
 }
 
-/// Вікно «Пам'ять і кеш»: межі кешів, зайняте зараз, дисковий кеш кадрів.
-/// Вікно «Налаштування»: мова інтерфейсу (запам'ятовується) і посилання на пам'ять.
+/// The "Memory and cache" window: cache limits, current usage, the disk frame cache.
+/// The "Settings" window: the UI language (remembered) and a link to memory.
 pub fn settings_window(ctx: &egui::Context, s: &mut Shell) {
     if !s.show_settings {
         return;

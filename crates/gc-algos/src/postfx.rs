@@ -1,4 +1,4 @@
-//! Пост-обробка після ефекту: adjust → tint → chromatic → jpeg glitch → epsilon glow.
+//! Post-processing after the effect: adjust → tint → chromatic → jpeg glitch → epsilon glow.
 use crate::adjust::write_back;
 use crate::blend::blend_px;
 use crate::util::{hash2, luma, to_f32_buf};
@@ -22,7 +22,7 @@ pub fn tint(img: &Image, t: &Tint) -> Image {
     write_back(img, &buf)
 }
 
-/// Канал зсувається по X на `(v − 50)/50 · maxDisplace` пікселів (край продовжується).
+/// The channel is shifted in X by `(v − 50)/50 · maxDisplace` pixels (the edge is extended).
 pub fn chromatic(img: &Image, c: &Chromatic) -> Image {
     let shifts =
         [c.red, c.green, c.blue].map(|v| ((v - 50.0) / 50.0 * c.max_displace).round() as i64);
@@ -83,8 +83,8 @@ fn copy_block(dst: &mut Image, src: &Image, (dx, dy): (u32, u32), (sx, sy): (u32
     }
 }
 
-/// «Зламаний JPEG»: перекодування, зсуви рядків блоків, перестановка блоків, обмін каналів,
-/// пошкодження черезрядковості, зсуви сканлайнів. Усе детерміноване за `seed`.
+/// "Broken JPEG": re-encoding, block row shifts, block swaps, channel swaps,
+/// interlacing damage, scanline shifts. Everything is deterministic by `seed`.
 pub fn jpeg_glitch(img: &Image, j: &JpegGlitch, seed: u64) -> Image {
     if !j.enabled || img.width() == 0 || img.height() == 0 {
         return img.clone();
@@ -167,8 +167,8 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Параметри свічення, спільні для CPU і GPU: зменшення `f`, розмір сітки, поріг,
-/// тапи еліптичного ядра `(dx, dy, вага)`, нормування і підсилення.
+/// Glow parameters shared by CPU and GPU: downscale `f`, grid size, threshold,
+/// taps of the elliptical kernel `(dx, dy, weight)`, normalisation and gain.
 pub struct GlowPlan {
     pub f: u32,
     pub sw: u32,
@@ -180,7 +180,7 @@ pub struct GlowPlan {
     pub gain: f32,
 }
 
-/// `None`, якщо свічення вимкнене або нічого не змінить.
+/// `None` if the glow is off or would change nothing.
 pub fn glow_plan(g: &EpsilonGlow, w: u32, h: u32) -> Option<GlowPlan> {
     if !g.enabled || g.intensity <= 0.0 || w == 0 || h == 0 {
         return None;
@@ -188,7 +188,7 @@ pub fn glow_plan(g: &EpsilonGlow, w: u32, h: u32) -> Option<GlowPlan> {
     let (t, s) = (g.threshold / 100.0, g.threshold_smoothing / 100.0);
     let radius = g.radius.clamp(1.0, 200.0);
     let aspect = (g.aspect / 100.0).clamp(0.25, 4.0);
-    // Найдовша піввісь еліпса ядра; зменшення підбирається так, щоб вона була ≤ 12 клітинок.
+    // The longest semi-axis of the kernel ellipse; the downscale is chosen so it is ≤ 12 cells.
     let reach = radius * aspect.max(1.0);
     let f = (reach / 12.0).ceil().max(1.0) as u32;
     let r = (radius / f as f32).max(0.5);
@@ -209,7 +209,7 @@ pub fn glow_plan(g: &EpsilonGlow, w: u32, h: u32) -> Option<GlowPlan> {
         }
     }
     let total: f32 = taps.iter().map(|t| t.2).sum();
-    // Компенсація радіуса: енергія не залежить від радіуса; без неї — нормування на ядро R=25.
+    // Radius compensation: the energy does not depend on the radius; without it — normalised to an R=25 kernel.
     let norm = if g.radius_compensation {
         total
     } else {
@@ -227,7 +227,7 @@ pub fn glow_plan(g: &EpsilonGlow, w: u32, h: u32) -> Option<GlowPlan> {
     })
 }
 
-/// Свічення яскравих ділянок: еліптичне ядро `1/(ε + (d/s)^p)` на зменшеній копії, screen поверх.
+/// Glow of bright areas: an elliptical kernel `1/(ε + (d/s)^p)` on a reduced copy, screen on top.
 pub fn epsilon_glow(img: &Image, g: &EpsilonGlow) -> Image {
     let (w, h) = img.dimensions();
     let Some(GlowPlan {
@@ -244,7 +244,7 @@ pub fn epsilon_glow(img: &Image, g: &EpsilonGlow) -> Image {
         return img.clone();
     };
     let src = to_f32_buf(img);
-    // Яскраві пікселі, зменшені box-фільтром у f разів.
+    // Bright pixels, downscaled by a box filter f times.
     let small: Vec<[f32; 3]> = (0..sw * sh)
         .into_par_iter()
         .map(|i| {
@@ -281,7 +281,7 @@ pub fn epsilon_glow(img: &Image, g: &EpsilonGlow) -> Image {
             acc.map(|v| v / norm)
         })
         .collect();
-    // Білінійне збільшення + screen.
+    // Bilinear upscaling + screen.
     let fs = f as f32;
     let buf: Vec<[f32; 3]> = (0..w * h)
         .into_par_iter()
@@ -311,8 +311,8 @@ pub fn apply_post(img: &Image, p: &PostFx, seed: u64) -> Image {
     apply_post_with(img, p, seed, None)
 }
 
-/// Пост-обробка з прискорювачем: кожен блок — на GPU, якщо вдалося, інакше CPU.
-/// JPEG glitch завжди на CPU (перекодування й послідовні перестановки блоків).
+/// Post-processing with the accelerator: each block on the GPU if it worked, otherwise on the CPU.
+/// JPEG glitch is always on the CPU (re-encoding and sequential block swaps).
 pub fn apply_post_with(
     img: &Image,
     p: &PostFx,

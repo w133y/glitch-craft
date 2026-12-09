@@ -1,4 +1,4 @@
-//! Потребують ffmpeg/ffprobe (GC_FFMPEG, тека програми або PATH); без них тести пропускаються.
+//! They need ffmpeg/ffprobe (GC_FFMPEG, the app folder or PATH); without them the tests are skipped.
 use gc_core::{EffectInstance, Layer, LayerKind};
 use gc_video::encode::Format;
 use gc_video::export::ExportJob;
@@ -21,7 +21,7 @@ fn tmp(name: &str) -> PathBuf {
     d.join(name)
 }
 
-/// 160×120, 10 fps, 3 с (30 кадрів) зі звуком 440 Гц.
+/// 160×120, 10 fps, 3 s (30 frames) with a 440 Hz tone.
 fn sample(t: &Tools, name: &str, audio: bool) -> PathBuf {
     let out = tmp(name);
     let mut c = quiet(&t.ffmpeg);
@@ -62,7 +62,7 @@ fn reader_seeks_to_exact_frame() {
     let Some(t) = tools() else { return };
     let p = sample(&t, "seek.mp4", false);
     let i = probe(&t, &p).unwrap();
-    // Послідовне читання від 0 — еталон.
+    // Sequential reading from 0 — the reference.
     let mut r = FrameReader::open(&t, &p, &i, 0).unwrap();
     let all: Vec<_> = std::iter::from_fn(|| r.next_frame()).collect();
     assert_eq!(all.len(), 30);
@@ -72,8 +72,8 @@ fn reader_seeks_to_exact_frame() {
         assert_eq!(f, all[k as usize], "frame {k}");
     }
     assert!(reader::read_frame(&t, &p, &i, 40).is_none());
-    // Послідовне читання після пошуку: кадри k, k+1, … без повторів і пропусків
-    // (файл зі звуком: там FFmpeg без `passthrough` дублював перший кадр).
+    // Sequential reading after a seek: frames k, k+1, … without repeats or gaps
+    // (a file with audio: there FFmpeg without `passthrough` duplicated the first frame).
     let p = sample(&t, "seek-audio.mp4", true);
     let i = probe(&t, &p).unwrap();
     let mut r = FrameReader::open(&t, &p, &i, 0).unwrap();
@@ -273,12 +273,12 @@ fn precache_fills_cache_and_export_reuses_it() {
     assert!(precache(&t, &job, None, &p, &AtomicBool::new(false)));
     let got: Vec<u64> = cache.frames(&fx).iter().map(|f| f.0).collect();
     assert_eq!(got, (5..25).collect::<Vec<_>>());
-    // Кадр із кешу — той самий, що й свіжий рендер.
+    // A frame from the cache is the same as a fresh render.
     let mut r = gc_algos::Renderer::new(0);
     let mut d = doc.clone();
     d.source = reader::read_frame(&t, &src, &info, 12).unwrap().into();
     assert_eq!(cache.get(&fx, 12, true).unwrap().0, *r.render(&d).image);
-    // Повторна підготовка нічого не рахує, експорт бере готові кадри й дописує решту.
+    // Preparing again computes nothing; the export takes the ready frames and adds the rest.
     assert!(precache(&t, &job, None, &p, &AtomicBool::new(false)));
     let opts = ExportOptions::default();
     let (a, b) = (tmp("cached.mp4"), tmp("plain.mp4"));

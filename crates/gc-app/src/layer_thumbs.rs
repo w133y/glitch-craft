@@ -1,13 +1,13 @@
-//! Мініатюри панелі шарів: «зображення після шару» (фоновий потік, за поколінням документа)
-//! і маска. Поки користувач щось тягне, нові не запитуються — показуються останні готові.
+//! Layer panel thumbnails: "the image after the layer" (a background thread, by document generation)
+//! and the mask. While the user drags something, new ones are not requested — the last ready ones are shown.
 use crate::Shell;
 use eframe::egui::{self, TextureHandle, TextureOptions};
 use gc_core::LayerId;
 use std::sync::Arc;
 
 impl Shell {
-    /// Мініатюра накопиченого зображення після шару `id` активного документа.
-    /// `size_px` — розмір у фізичних пікселях; `interacting` — не запитувати нову.
+    /// A thumbnail of the accumulated image after layer `id` of the active document.
+    /// `size_px` — size in physical pixels; `interacting` — do not request a new one.
     pub fn layer_thumb(
         &mut self,
         id: LayerId,
@@ -15,7 +15,7 @@ impl Shell {
         interacting: bool,
     ) -> Option<TextureHandle> {
         let t = self.tabs.get(self.active)?;
-        // Кадри відтворення анімації не змінюють шарів — ключ за правками (і кадром відео).
+        // Animation playback frames do not change layers — the key is by edits (and the video frame).
         let (uid, edits, src) = (t.uid, t.edits(), t.source_gen);
         let key = format!("layer/{uid}/{id}/{edits}/{src}");
         if let Some(tex) = self.thumb_tex.get(&key) {
@@ -43,7 +43,7 @@ impl Shell {
         self.layer_thumbs.get(&(uid, id)).cloned()
     }
 
-    /// Мініатюра маски шару `id` (біле — ефект діє), або `None`, якщо маски немає.
+    /// A thumbnail of layer `id`'s mask (white — the effect applies), or `None` if there is no mask.
     pub fn mask_thumb(
         &mut self,
         ctx: &egui::Context,

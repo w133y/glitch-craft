@@ -1,5 +1,5 @@
-//! «Лабораторія»: фото й плівка, друк, скло, матеріали, ріст і генератори.
-//! Алгоритми власні; розміри — відносно кадру, тож прев'ю й експорт однакові.
+//! Lab: photo and film, print, glass, materials, growth and generators.
+//! Own algorithms; sizes are relative to the frame, so the preview and the export match.
 mod film;
 mod generate;
 mod generators;
@@ -39,25 +39,25 @@ use crate::util::hash2;
 use gc_core::ParamMap;
 use rayon::prelude::*;
 
-/// Слайдер 0…100 як частка 0…1.
+/// A 0…100 slider as a 0…1 fraction.
 #[inline]
 pub(crate) fn pct(p: &ParamMap, k: &str) -> f32 {
     (p.num(k) / 100.0) as f32
 }
 
-/// Майже гаусів шум із середнім 0 і σ ≈ 0.5 (сума трьох хешів).
+/// Nearly Gaussian noise with mean 0 and σ ≈ 0.5 (the sum of three hashes).
 #[inline]
 pub(crate) fn gauss(x: u32, y: u32, seed: u64) -> f32 {
     (hash2(x, y, seed) + hash2(x, y, seed ^ 0xA5A5) + hash2(x, y, seed ^ 0x5A5A) - 1.5) * 1.15
 }
 
-/// Яскравість (Rec. 709).
+/// Luminance (Rec. 709).
 #[inline]
 pub(crate) fn luma(c: [f32; 3]) -> f32 {
     0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
 }
 
-/// Контраст: `k` 0…1, 0.5 — без змін; більше — S-крива, менше — пласкіше.
+/// Contrast: `k` 0…1, 0.5 — unchanged; more — an S-curve, less — flatter.
 #[inline]
 pub(crate) fn contrast(x: f32, k: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
@@ -71,7 +71,7 @@ pub(crate) fn contrast(x: f32, k: f32) -> f32 {
     }
 }
 
-/// Віньєтка: 1 у центрі, менше до кутів.
+/// Vignette: 1 in the centre, less towards the corners.
 #[inline]
 pub(crate) fn vignette(x: f32, y: f32, w: f32, h: f32, amount: f32) -> f32 {
     let (u, v) = (x / w - 0.5, y / h - 0.5);
@@ -79,13 +79,13 @@ pub(crate) fn vignette(x: f32, y: f32, w: f32, h: f32, amount: f32) -> f32 {
     1.0 - amount * smoothstep(0.35, 1.05, d)
 }
 
-/// Колір із hex-трійки 0…255.
+/// A colour from a 0…255 hex triple.
 #[inline]
 pub(crate) const fn c3(r: u8, g: u8, b: u8) -> [f32; 3] {
     [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0]
 }
 
-/// «Екран»: світле додається, не перепалюючи.
+/// Screen: light is added without blowing out.
 #[inline]
 pub(crate) fn screen(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [
@@ -95,12 +95,12 @@ pub(crate) fn screen(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     ]
 }
 
-/// Яскравість кожного пікселя (0…1).
+/// The luminance of each pixel (0…1).
 pub(crate) fn luma_of(src: &Src) -> Vec<f32> {
     src.rgb_buf().into_iter().map(luma).collect()
 }
 
-/// Білінійна вибірка зі скалярного поля `w×h`.
+/// A bilinear sample from a `w×h` scalar field.
 #[allow(dead_code)]
 #[inline]
 pub(crate) fn sample1(v: &[f32], w: usize, h: usize, x: f32, y: f32) -> f32 {
@@ -116,7 +116,7 @@ pub(crate) fn sample1(v: &[f32], w: usize, h: usize, x: f32, y: f32) -> f32 {
     a + (b - a) * fy
 }
 
-/// Розмиття скалярного поля з σ у пікселях (швидкий гаусс із `util`).
+/// Blur a scalar field with σ in pixels (the fast Gaussian from `util`).
 pub(crate) fn blur1(v: &[f32], w: usize, h: usize, sigma: f32) -> Vec<f32> {
     if sigma < 0.5 {
         return v.to_vec();
@@ -128,7 +128,7 @@ pub(crate) fn blur1(v: &[f32], w: usize, h: usize, sigma: f32) -> Vec<f32> {
         .collect()
 }
 
-/// Градієнт скалярного поля (Собель): `(gx, gy)` для кожного пікселя.
+/// The gradient of a scalar field (Sobel): `(gx, gy)` for each pixel.
 pub(crate) fn gradient(l: &[f32], w: usize, h: usize) -> Vec<(f32, f32)> {
     (0..w * h)
         .into_par_iter()
@@ -148,7 +148,7 @@ pub(crate) fn gradient(l: &[f32], w: usize, h: usize) -> Vec<(f32, f32)> {
         .collect()
 }
 
-/// Комірки Вороного на сітці з тремтінням: (найближча точка, d1, d2).
+/// Voronoi cells on a jittered grid: (nearest point, d1, d2).
 pub(crate) fn voronoi(px: f32, py: f32, cell: f32, seed: u64) -> ((f32, f32), f32, f32) {
     let (gx, gy) = ((px / cell).floor() as i64, (py / cell).floor() as i64);
     let mut best = ((0.0, 0.0), f32::MAX);
@@ -171,7 +171,7 @@ pub(crate) fn voronoi(px: f32, py: f32, cell: f32, seed: u64) -> ((f32, f32), f3
     (best.0, best.1, second)
 }
 
-/// Колір тонкої плівки (інтерференція) для товщини `t`.
+/// Thin-film colour (interference) for thickness `t`.
 #[inline]
 pub(crate) fn thin_film(t: f32) -> [f32; 3] {
     [
@@ -181,7 +181,7 @@ pub(crate) fn thin_film(t: f32) -> [f32; 3] {
     ]
 }
 
-/// Центр за повзунками −100…100 (0 — центр кадру).
+/// The centre by −100…100 sliders (0 — the frame centre).
 pub(crate) fn centre(p: &ParamMap, w: f32, h: f32) -> (f32, f32) {
     (
         w * (0.5 + pct(p, "centerX") * 0.5),
@@ -189,7 +189,7 @@ pub(crate) fn centre(p: &ParamMap, w: f32, h: f32) -> (f32, f32) {
     )
 }
 
-/// Відрізок `a`–`b` із радіусом `r` у буфер покриття `w×h` (максимум, м'який край).
+/// A segment `a`–`b` with radius `r` into a `w×h` coverage buffer (maximum, soft edge).
 pub(crate) fn stamp_segment(
     buf: &mut [f32],
     w: usize,
@@ -217,7 +217,7 @@ pub(crate) fn stamp_segment(
     }
 }
 
-/// Простий генератор випадкових чисел (xorshift).
+/// A simple random number generator (xorshift).
 pub(crate) struct Rng(u64);
 
 impl Rng {
@@ -235,8 +235,8 @@ impl Rng {
     }
 }
 
-/// Найближчий центр шестикутної ґратки з кроком `a` (комірки — шестикутники
-/// «вершиною вгору»): (cx, cy, рядок, стовпець, d2 − d1 — подвоєна відстань до межі).
+/// The nearest centre of a hexagonal lattice with step `a` (cells are hexagons
+/// "point up"): (cx, cy, row, column, d2 − d1 — twice the distance to the border).
 pub(crate) fn hex_center(px: f32, py: f32, a: f32) -> (f32, f32, i64, i64, f32) {
     let rh = a * 0.866;
     let r0 = (py / rh).round() as i64;

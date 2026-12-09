@@ -1,4 +1,4 @@
-//! Реалізація `gc_algos::Accel` на GPU.
+//! The GPU implementation of `gc_algos::Accel`.
 use crate::{Gpu, Uniforms, groups};
 use gc_algos::Accel;
 use gc_core::{Adjustments, BlendMode, Chromatic, EpsilonGlow, Image, Mask, Tint};
@@ -40,7 +40,7 @@ fn mode_index(mode: BlendMode) -> u32 {
     BlendMode::ALL.iter().position(|&b| b == mode).unwrap_or(0) as u32
 }
 
-/// Uniform-параметри ядра корекцій; похідні величини рахуються тут, як у CPU-коді.
+/// Uniform parameters of the adjustment kernel; derived values are computed here, as in the CPU code.
 fn adjust_uniforms(w: u32, h: u32, op: u32, r: u32, amount: f32, a: &Adjustments) -> Uniforms {
     let hue = a.hue.rem_euclid(360.0) != 0.0;
     let m = gc_algos::adjust::hue_matrix(a.hue);
@@ -76,13 +76,13 @@ fn adjust_uniforms(w: u32, h: u32, op: u32, r: u32, amount: f32, a: &Adjustments
         .u(!a.curves.is_identity() as u32)
 }
 
-/// Виконавець проходів ядра корекцій над трьома f32-буферами.
+/// Runs adjustment kernel passes over three f32 buffers.
 struct AdjustRun<'a> {
     pl: Arc<wgpu::ComputePipeline>,
     src: &'a wgpu::Buffer,
     bufs: &'a [wgpu::Buffer; 3],
     out: &'a wgpu::Buffer,
-    /// Таблиці кривих (3 × 256 f32).
+    /// Curve tables (3 × 256 f32).
     curves: &'a wgpu::Buffer,
     a: &'a Adjustments,
     w: u32,
@@ -90,7 +90,7 @@ struct AdjustRun<'a> {
 }
 
 impl AdjustRun<'_> {
-    /// Прохід `op`: читає буфер `x` (binding a), пише `y` (binding b) або `out`.
+    /// Pass `op`: reads buffer `x` (binding a), writes `y` (binding b) or `out`.
     fn pass(&self, job: &mut crate::Job, op: u32, r: u32, amount: f32, x: usize, y: usize) {
         let u = adjust_uniforms(self.w, self.h, op, r, amount, self.a);
         job.dispatch(
@@ -107,7 +107,7 @@ impl AdjustRun<'_> {
         );
     }
 
-    /// Гаусс (3 box-проходи по рядках і стовпцях) з буфера `from` через два інші; індекс результату.
+    /// A Gaussian (3 box passes over rows and columns) from buffer `from` through the other two; the result index.
     fn blur(&self, job: &mut crate::Job, from: usize, sigma: f32) -> usize {
         let radii = gc_algos::util::gauss_box_radii(sigma);
         let others: Vec<usize> = (0..3).filter(|&i| i != from).collect();
@@ -129,7 +129,7 @@ impl AdjustRun<'_> {
 }
 
 impl GpuAccel {
-    /// Ядро tint/chromatic: один прохід `src → dst`.
+    /// The tint/chromatic kernel: one pass `src → dst`.
     fn tint_pass(&self, img: &Image, u: Uniforms) -> Option<Image> {
         let (w, h) = img.dimensions();
         if w == 0 || h == 0 {
@@ -244,7 +244,7 @@ impl Accel for GpuAccel {
         let px = w as u64 * h as u64;
         let src = g.image(img)?;
         let spatial = a.denoise > 0.0 || a.blur > 0.0 || a.sharpen > 0.0;
-        // Проміжні f32-буфери потрібні лише для просторових операцій.
+        // Intermediate f32 buffers are needed only for spatial operations.
         let size = if spatial { px * 16 } else { 16 };
         let bufs = [g.scratch(size)?, g.scratch(size)?, g.scratch(size)?];
         let out = g.scratch(px * 4)?;
@@ -266,7 +266,7 @@ impl Accel for GpuAccel {
             return job.read_image(&out, w, h);
         }
         r.pass(&mut job, 0, 0, 0.0, 0, 1);
-        // cur — індекс буфера з поточним результатом.
+        // cur — the index of the buffer with the current result.
         let mut cur = 0usize;
         if a.denoise > 0.0 {
             let to = (cur + 1) % 3;

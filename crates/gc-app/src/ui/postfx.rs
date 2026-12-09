@@ -1,12 +1,12 @@
-//! Розділ Інспектора «Постобробка»: картки ефектів після алгоритму (корекції, тонування,
-//! хроматика, JPEG-збої, світіння). Перемикач у заголовку картки.
+//! The Inspector "Post-processing" section: effect cards after the algorithm (adjustments, toning,
+//! chromatic, JPEG glitches, glow). The switch is in the card header.
 use super::widgets::{self, grid};
 use crate::i18n::I18n;
 use crate::theme;
 use eframe::egui::{self, RichText};
 use gc_core::PostFx;
 
-/// Скільки частин постобробки увімкнено.
+/// How many post-processing parts are on.
 pub fn enabled_count(p: &PostFx) -> usize {
     [
         p.adjust.enabled,
@@ -20,7 +20,7 @@ pub fn enabled_count(p: &PostFx) -> usize {
     .count()
 }
 
-/// Картка: перемикач і назва, опис; параметри — лише коли увімкнено.
+/// A card: the switch and name, the description; parameters — only when on.
 fn card(
     ui: &mut egui::Ui,
     t: &I18n,
@@ -59,7 +59,7 @@ fn card(
 
 pub fn cards(ui: &mut egui::Ui, t: &I18n, p: &mut PostFx) {
     let d = PostFx::default();
-    // Повзунки корекції беруть увесь `Adjustments`, тому перемикач — через копію.
+    // The adjustment sliders take all of `Adjustments`, so the switch goes through a copy.
     let a = &mut p.adjust;
     let mut on = a.enabled;
     card(ui, t, "fx-adjust", &mut on, |ui| {

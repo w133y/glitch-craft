@@ -1,6 +1,6 @@
-//! Панель «Шари»: накладання й непрозорість вибраного, список (верхній — зверху) з мініатюрами,
-//! мультивибір (Ctrl / Shift), перетягування з лінією вставки, перейменування на місці,
-//! контекстне меню; спільні дії шарів для меню й гарячих клавіш.
+//! The "Layers" panel: the selected one's blend and opacity, the list (top one at the top) with thumbnails,
+//! multi-select (Ctrl / Shift), dragging with an insertion line, in-place renaming,
+//! a context menu; layer actions shared by the menu and shortcuts.
 use super::widgets;
 use crate::i18n::I18n;
 use crate::state::DocTab;
@@ -11,10 +11,10 @@ use gc_core::{BlendMode, Layer, LayerId};
 const ROW_H: f32 = 30.0;
 const THUMB: egui::Vec2 = vec2(36.0, 26.0);
 const INDENT: f32 = 14.0;
-/// Висота смуги біля нижньої межі рядка, де Alt+клік обтравлює.
+/// The height of the strip at the bottom edge of a row where Alt+click clips.
 const CLIP_EDGE: f32 = 7.0;
 
-/// Перейменування шару на місці.
+/// In-place layer renaming.
 pub struct Rename {
     pub id: LayerId,
     pub text: String,
@@ -31,7 +31,7 @@ impl Rename {
     }
 }
 
-/// Дії над шарами — спільні для контекстного меню, меню «Шар» і гарячих клавіш.
+/// Layer actions — shared by the context menu, the "Layer" menu and shortcuts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
     PlaceImage,
@@ -184,7 +184,7 @@ pub fn run(s: &mut Shell, a: Act) {
     }
 }
 
-/// Пункти меню групами (між групами — роздільник).
+/// Menu items in groups (a separator between groups).
 pub fn menu_items(ui: &mut egui::Ui, s: &mut Shell, groups: &[&[Act]]) {
     for (i, g) in groups.iter().enumerate() {
         if i > 0 {
@@ -199,7 +199,7 @@ pub fn menu_items(ui: &mut egui::Ui, s: &mut Shell, groups: &[&[Act]]) {
     }
 }
 
-/// Підменю маски вибраного шару.
+/// The selected layer's mask submenu.
 pub fn mask_menu(ui: &mut egui::Ui, s: &mut Shell) {
     let has_sel = s.tab().is_some_and(|t| t.selection.is_some());
     let has_mask = s
@@ -242,16 +242,16 @@ struct Row {
     visible: bool,
     locked: bool,
     masked: bool,
-    /// Є розподіл (лінза): значок ◎.
+    /// Has a blend (lens): the ◎ icon.
     falloff: bool,
-    /// Кількість дочірніх, якщо це група.
+    /// The child count, if it is a group.
     children: Option<usize>,
     collapsed: bool,
-    /// Обтравлений (є необтравлена основа нижче): рядок зсунутий зі «⤵».
+    /// Clipped (there is an unclipped base below): the row is indented with "⤵".
     clip: bool,
-    /// Має активний стиль: значок «fx» (подвійний клік — вікно стилю).
+    /// Has an active style: the "fx" icon (double click — the style window).
     fx: bool,
-    /// Непрозорість / режим, якщо не за замовчуванням.
+    /// Opacity / mode, if not the default.
     extra: String,
 }
 
@@ -339,7 +339,7 @@ fn buttons(ui: &mut egui::Ui, s: &mut Shell) {
     });
 }
 
-/// «+ Додати»: ефект і пресет — з Бібліотеки; корекція, лінза, зображення, група.
+/// "+ Add": effect and preset — from the Library; adjustment, lens, image, group.
 fn add_menu(ui: &mut egui::Ui, s: &mut Shell) {
     use super::library::LibTab;
     if ui.button(s.tr("layers-add-effect")).clicked() {
@@ -357,7 +357,7 @@ fn add_menu(ui: &mut egui::Ui, s: &mut Shell) {
     menu_items(ui, s, &[&[Act::PlaceImage, Act::Group]]);
 }
 
-/// Куди впаде перетягнуте: (батьківська група, позиція, де малювати лінію).
+/// Where the dragged item will drop: (parent group, position, where to draw the line).
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Line {
     Above(usize),
@@ -416,12 +416,12 @@ fn paint_thumb(ui: &egui::Ui, rect: Rect, tex: Option<&egui::TextureHandle>, sel
     p.rect_stroke(rect, 2.0, Stroke::new(1.0, c), egui::StrokeKind::Inside);
 }
 
-/// Подія рядка, яку обробити після малювання списку.
+/// A row event to handle after drawing the list.
 enum Ev {
     Click(LayerId),
-    /// Alt+клік по межі: обтравити / зняти обтравку.
+    /// Alt+click on the border: clip / unclip.
     Clip(LayerId),
-    /// Подвійний клік по «fx».
+    /// A double click on "fx".
     Style(LayerId),
     Eye(LayerId, bool),
     Fold(LayerId),
@@ -446,7 +446,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         .show(ui, |ui| buttons(ui, s));
     let drag_id = ui.scope_id().with("layers-drag");
     let dragging: Option<Vec<LayerId>> = ui.data(|d| d.get_temp(drag_id));
-    // Під час відтворення (анімації чи відео) мініатюри не перераховуються на кожен кадр.
+    // During playback (animation or video) thumbnails are not recomputed every frame.
     let interacting = ui.input(|i| i.pointer.any_down())
         || s.tabs
             .get(s.active)
@@ -467,7 +467,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                 let w = ui.available_width();
                 let (rect, resp) = ui.allocate_exact_size(vec2(w, ROW_H), Sense::click_and_drag());
                 rects.push(rect);
-                // Вкладені віджети — у дочірньому Ui рядка, щоб не зсувати розкладку списку.
+                // Nested widgets — in the row's child Ui so the list layout is not shifted.
                 let mut rui =
                     ui.new_child(egui::UiBuilder::new().max_rect(rect).id_salt(("row", r.id)));
                 let selected = s.tab().is_some_and(|t| t.is_selected(r.id));
@@ -480,7 +480,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                     painter.rect_filled(rect, 3.0, Color32::from_white_alpha(10));
                 }
                 let mut x = rect.left() + 2.0;
-                // Око: клік — показати / сховати, Alt+клік — лише цей шар.
+                // The eye: click — show / hide, Alt+click — this layer only.
                 let eye =
                     egui::Rect::from_min_size(egui::pos2(x, rect.top() + 4.0), vec2(22.0, 22.0));
                 let eye_resp = rui
@@ -528,7 +528,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                     paint_thumb(ui, mr, mt.as_ref(), false);
                     x += THUMB.x + 3.0;
                 }
-                // Праворуч: режим / непрозорість і замок.
+                // On the right: mode / opacity and the lock.
                 let mut right = rect.right() - 4.0;
                 let dim = |c: Color32| if r.visible { c } else { theme::TEXT_DIM };
                 if r.locked {
@@ -606,7 +606,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                         dim(theme::TEXT),
                     );
                 }
-                // Alt над нижньою межею рядка: клік обтравлює цей шар нижчим сусідом.
+                // Alt over the bottom edge of a row: a click clips this layer to the lower neighbour.
                 let alt = rui.input(|i| i.modifiers.alt);
                 let at_edge = alt
                     && resp
@@ -669,7 +669,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                 egui::Button::new(format!("🖼  {}", s.tr("layer-source")))
                     .min_size(vec2(ui.available_width(), 22.0)),
             );
-            // Перетягування: лінія вставки й скидання при відпусканні.
+            // Dragging: the insertion line and the drop on release.
             if let Some(ids) = &dragging {
                 let pos = ui.input(|i| i.pointer.latest_pos());
                 let inside = pos.is_some_and(|p| ui.clip_rect().contains(p));

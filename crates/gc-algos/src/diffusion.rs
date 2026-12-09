@@ -4,11 +4,11 @@ use gc_core::{ControlDef, Image, ParamMap};
 use gc_palette::Palette;
 use image::Rgba;
 
-/// (dx, dy, вага). dx дзеркалиться на зворотних рядках serpentine.
+/// (dx, dy, weight). dx is mirrored on the reverse serpentine rows.
 pub type Tap = (i32, i32, f32);
 
 pub trait KernelSource: Sync {
-    /// Записує ваги для пікселя (x, y) з яскравістю `lum` (0..1) у `out` (порожній на вході).
+    /// Writes the weights for pixel (x, y) with luminance `lum` (0..1) into `out` (empty on input).
     fn taps(&self, x: u32, y: u32, lum: f32, out: &mut Vec<Tap>);
 }
 
@@ -84,12 +84,12 @@ const SERP_F: ControlDef = toggle("serpentine", "Serpentine Scan", false);
 const SERP_T: ControlDef = toggle("serpentine", "Serpentine Scan", true);
 const STRENGTH: ControlDef = slider("errorStrength", "Error Strength", 0.0, 200.0, 5.0, 100.0);
 
-/// Класичне ядро з фіксованою таблицею.
+/// Classic kernel with a fixed table.
 pub struct Classic {
     pub meta: EffectMeta,
     pub table: &'static [(i32, i32, u32)],
     pub divisor: f32,
-    /// Ключ параметра сили ("" — сила 1.0) і множник.
+    /// Strength parameter key ("" — strength 1.0) and multiplier.
     pub strength_key: &'static str,
     pub strength_scale: f32,
 }
@@ -336,9 +336,9 @@ pub static STEVENSON_ARCE: Classic = Classic {
     strength_scale: 0.01,
 };
 
-// ---------- Ostromukhov: коефіцієнти залежать від яскравості ----------
-// Наближення таблиці Ostromukhov (2001) ключовими точками по t = 2·min(l, 1−l);
-// ваги: праворуч, вниз-ліворуч, вниз.
+// ---------- Ostromukhov: coefficients depend on luminance ----------
+// Approximation of the Ostromukhov (2001) table by key points over t = 2·min(l, 1−l);
+// weights: right, down-left, down.
 const OSTRO_KEYS: [(f32, [f32; 3]); 5] = [
     (0.0, [13.0, 0.0, 5.0]),
     (0.25, [9.0, 2.0, 5.0]),
@@ -435,7 +435,7 @@ impl Effect for Gaussian {
     }
 }
 
-// ---------- Cracked: на ізолініях шуму помилка губиться → «тріщини» ----------
+// ---------- Cracked: the error gets lost on noise isolines → "cracks" ----------
 struct CrackSource {
     amount: f32,
     seed: u64,
@@ -477,7 +477,7 @@ impl Effect for Cracked {
     }
 }
 
-// ---------- Fractal: ваги FS модульовані fBm-шумом ----------
+// ---------- Fractal: FS weights modulated by fBm noise ----------
 struct FractalSource {
     strength: f32,
     seed: u64,
@@ -532,7 +532,7 @@ impl Effect for Fractal {
     }
 }
 
-// ---------- Vortex: напрямки FS обертаються навколо центру ----------
+// ---------- Vortex: FS directions rotate around the centre ----------
 const FORWARD: [(i32, i32); 7] = [(1, 0), (2, 0), (-2, 1), (-1, 1), (0, 1), (1, 1), (2, 1)];
 
 struct VortexSource {

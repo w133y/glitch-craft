@@ -1,4 +1,4 @@
-//! Ручна перевірка пресетів: `cargo run --release -p gc-app --example presets_sheet -- <фото> <тека>`.
+//! Manual preset check: `cargo run --release -p gc-app --example presets_sheet -- <photo> <folder>`.
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let src = image::open(&a[0]).expect("open").to_rgba8();

@@ -1,10 +1,10 @@
-//! Розподіл шару: растеризація форми в маску й колір за відстанню.
+//! Layer falloff: rasterising the shape into a mask and colour by distance.
 use crate::blend::mix_layer;
 use gc_core::{Falloff, Image, Layer, Mask};
 use rayon::prelude::*;
 use std::borrow::Cow;
 
-/// Маска сили розподілу розміру документа.
+/// Falloff strength mask of the document size.
 pub fn falloff_mask(f: &Falloff, w: u32, h: u32) -> Mask {
     let g = f.geometry(w, h);
     let mut data = vec![0u8; (w as usize) * (h as usize)];
@@ -23,7 +23,7 @@ pub fn falloff_mask(f: &Falloff, w: u32, h: u32) -> Mask {
     }
 }
 
-/// Маска шару з урахуванням розподілу: намальована × форма; `None` — шар скрізь повністю.
+/// Layer mask with the falloff applied: painted × shape; `None` — the layer applies fully everywhere.
 pub fn effective_mask(l: &Layer, w: u32, h: u32) -> Option<Cow<'_, Mask>> {
     let shape = l
         .falloff
@@ -49,7 +49,7 @@ pub fn effective_mask(l: &Layer, w: u32, h: u32) -> Option<Cow<'_, Mask>> {
     }
 }
 
-/// Колір за відстанню поверх виходу шару (альфа виходу зберігається).
+/// Colour by distance over the layer output (the output alpha is kept).
 pub fn apply_color(out: &Image, f: &Falloff) -> Image {
     let (w, h) = out.dimensions();
     let g = f.geometry(w, h);
@@ -67,7 +67,7 @@ pub fn apply_color(out: &Image, f: &Falloff) -> Image {
     mix_layer(out, &grad, f.color.blend, f.color.opacity / 100.0, None)
 }
 
-/// Чи має шар колір за відстанню.
+/// Whether the layer has colour by distance.
 pub fn has_color(l: &Layer) -> bool {
     l.falloff
         .as_ref()
@@ -100,7 +100,7 @@ mod tests {
         assert_eq!(e.get(20, 10), 255);
         assert_eq!(e.get(21, 10), 128);
         assert_eq!(e.get(0, 0), 0);
-        // Лише колір: маска не змінюється.
+        // Colour only: the mask does not change.
         l.falloff = Some(Falloff {
             affects_strength: false,
             ..f

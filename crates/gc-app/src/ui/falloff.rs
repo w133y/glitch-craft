@@ -1,4 +1,4 @@
-//! Розділ «Розподіл» у Властивостях і готові інструменти лінзи.
+//! The "Blend" section in Properties and the ready lens tools.
 use super::widgets::{self, grid};
 use crate::i18n::I18n;
 use crate::theme;
@@ -6,7 +6,7 @@ use eframe::egui::{self, RichText};
 use gc_core::{Adjustments, BlendMode, ColorRamp, Falloff, Shape};
 use gc_palette::Rgb;
 
-/// Готові форми розподілу для будь-якого шару.
+/// Ready blend shapes for any layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShapePreset {
     Center,
@@ -64,7 +64,7 @@ impl ShapePreset {
     }
 }
 
-/// Інструменти лінзи: шар корекції з готовим розподілом.
+/// Lens tools: an adjustment layer with a ready blend.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LensTool {
     Vignette,
@@ -97,7 +97,7 @@ impl LensTool {
         format!("{}-tip", self.key())
     }
 
-    /// Корекція й розподіл шару інструмента.
+    /// The adjustment and blend of the tool's layer.
     pub fn layer(self) -> (Adjustments, Falloff) {
         let adj = |f: &dyn Fn(&mut Adjustments)| {
             let mut a = Adjustments::default();
@@ -160,7 +160,7 @@ impl LensTool {
     }
 }
 
-/// Відсотки з f32 без шуму округлення: змінюємо лише при справжній зміні.
+/// Percentages from f32 without rounding noise: change only on a real change.
 fn pct(
     ui: &mut egui::Ui,
     label: &str,
@@ -177,7 +177,7 @@ fn pct(
 }
 
 pub fn section(ui: &mut egui::Ui, t: &I18n, layer: gc_core::LayerId, f: &mut Option<Falloff>) {
-    // Стан розгорнутості — свій для кожного шару: новий інструмент лінзи відкривається одразу.
+    // The expanded state is per layer: a new lens tool opens expanded right away.
     super::widgets::section(
         ui,
         ("falloff", layer),
@@ -193,7 +193,7 @@ fn body(ui: &mut egui::Ui, t: &I18n, f: &mut Option<Falloff>) {
     ui.horizontal_wrapped(|ui| {
         for p in ShapePreset::ALL {
             if ui.small_button(t.tr(p.key())).clicked() {
-                // Колір за відстанню, якщо вже налаштований, лишається.
+                // Colour by distance, if already set up, stays.
                 let color = f.as_ref().map(|o| o.color.clone());
                 let mut n = p.falloff();
                 if let Some(c) = color {
@@ -259,9 +259,9 @@ fn body(ui: &mut egui::Ui, t: &I18n, f: &mut Option<Falloff>) {
     }
 }
 
-/// Редактор градієнта: зупинки (колір і позиція), режим і сила.
+/// The gradient editor: stops (colour and position), mode and strength.
 fn ramp(ui: &mut egui::Ui, t: &I18n, r: &mut ColorRamp) {
-    // Смужка-прев'ю градієнта.
+    // The gradient preview strip.
     let w = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 14.0), egui::Sense::hover());
     let n = 48;
@@ -314,11 +314,11 @@ fn ramp(ui: &mut egui::Ui, t: &I18n, r: &mut ColorRamp) {
     if let Some(i) = del {
         r.stops.remove(i);
     }
-    // Позиції можуть перехреститися під час перетягування — тримаємо порядок.
+    // Positions may cross while dragging — keep the order.
     r.stops.sort_by(|a, b| a.0.total_cmp(&b.0));
     if r.stops.len() < gc_core::falloff::MAX_STOPS && ui.small_button(t.tr("fo-stop-add")).clicked()
     {
-        // Нова зупинка посередині найширшого проміжку.
+        // A new stop in the middle of the widest gap.
         let (i, gap) = r
             .stops
             .windows(2)
@@ -345,7 +345,7 @@ fn ramp(ui: &mut egui::Ui, t: &I18n, r: &mut ColorRamp) {
     });
 }
 
-/// Ручка розподілу на полотні.
+/// A blend handle on the canvas.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Handle {
     Center,
@@ -353,7 +353,7 @@ pub enum Handle {
     Spread,
 }
 
-/// Перетягування ручки: шар, ручка, центр на початку, точка натискання (пікселі документа).
+/// Dragging a handle: layer, handle, centre at the start, press point (document pixels).
 #[derive(Clone, Copy, Debug)]
 pub struct HandleDrag {
     pub id: gc_core::LayerId,
@@ -362,7 +362,7 @@ pub struct HandleDrag {
     origin: [f32; 2],
 }
 
-/// Положення ручок у пікселях документа.
+/// Handle positions in document pixels.
 struct Frame {
     c: [f32; 2],
     u: [f32; 2],
@@ -396,7 +396,7 @@ impl Frame {
         ]
     }
 
-    /// Координати точки відносно центру вздовж u і v.
+    /// A point's coordinates relative to the centre along u and v.
     fn local(&self, q: [f32; 2]) -> (f32, f32) {
         let (dx, dy) = (q[0] - self.c[0], q[1] - self.c[1]);
         (
@@ -409,7 +409,7 @@ impl Frame {
         (f.spread / 100.0).clamp(0.0, 1.0)
     }
 
-    /// Ручки (доки) з поправкою `off` для лінійної ручки розсіяння, щоб не лягала на центр.
+    /// Handles (docks) with an `off` correction for the linear spread handle so it does not sit on the centre.
     fn handles(&self, f: &Falloff, off: f32) -> [(Handle, [f32; 2]); 3] {
         let fe = Self::feather(f);
         let (radius, spread) = match (f.shape, f.mirror) {
@@ -430,7 +430,7 @@ impl Frame {
         ]
     }
 
-    /// Змінити розподіл, коли ручку `h` перетягнуто в точку `q`.
+    /// Change the blend when handle `h` is dragged to point `q`.
     fn apply(&self, f: &mut Falloff, h: Handle, q: [f32; 2]) {
         match h {
             Handle::Center => {}
@@ -458,7 +458,7 @@ impl Frame {
     }
 }
 
-/// Розподіл вибраного шару, якщо він увімкнений.
+/// The selected layer's blend, if it is on.
 fn selected(s: &crate::Shell) -> Option<(gc_core::LayerId, Falloff, bool)> {
     let t = s.tab()?;
     let l = t.doc.find(t.selected?)?;
@@ -466,8 +466,8 @@ fn selected(s: &crate::Shell) -> Option<(gc_core::LayerId, Falloff, bool)> {
     Some((l.id, f, matches!(l.kind, gc_core::LayerKind::Image(_))))
 }
 
-/// Ручки розподілу для інструмента «Переміщення». `true` — взаємодію забрали ручки
-/// (тоді зображення не рухаємо).
+/// Blend handles for the Move tool. `true` — the handles took the interaction
+/// (then the image is not moved).
 pub fn canvas_handles(
     ui: &egui::Ui,
     s: &mut crate::Shell,
@@ -501,7 +501,7 @@ pub fn canvas_handles(
             .input(|i| i.pointer.press_origin())
             .or(resp.interact_pointer_pos())
     {
-        // Повз ручки: шар-зображення рухається, а розподіл інших шарів — весь (центр).
+        // Past the handles: an image layer moves, and other layers' blend moves as a whole (the centre).
         let handle = hit(p).or((!is_image).then_some(Handle::Center));
         if let Some(handle) = handle {
             consumed = true;
@@ -547,7 +547,7 @@ pub fn canvas_handles(
             s.with_tab(|t| t.commit_edit());
         }
     }
-    // Малювання (з поточними значеннями після цього кадру).
+    // Drawing (with the current values after this frame).
     let Some((_, f, _)) = selected(s) else {
         return consumed;
     };

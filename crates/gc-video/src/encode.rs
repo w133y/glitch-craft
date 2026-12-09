@@ -1,4 +1,4 @@
-//! Кодування кадрів RGBA у MP4 / WebM / GIF; звук береться з джерела з тим самим обрізанням.
+//! Encoding RGBA frames to MP4 / WebM / GIF; the audio is taken from the source with the same trim.
 use crate::ffmpeg::{Tools, quiet};
 use gc_core::Image;
 use std::io::{Read, Write};
@@ -26,14 +26,14 @@ impl Format {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExportOptions {
     pub format: Format,
-    /// 1–100: вища — краще (і більший файл).
+    /// 1–100: higher is better (and a larger file).
     pub quality: u8,
-    /// Масштаб кадру 0.1–1 (nearest — пікселі дизерингу лишаються чіткими).
+    /// Frame scale 0.1–1 (nearest — dithering pixels stay crisp).
     pub scale: f32,
-    /// Швидкість 0.25–4 (відео й звук).
+    /// Speed 0.25–4 (video and audio).
     pub speed: f32,
     pub audio: bool,
-    /// Обмеження fps для GIF.
+    /// The fps cap for GIF.
     pub gif_fps: f32,
 }
 
@@ -50,7 +50,7 @@ impl Default for ExportOptions {
     }
 }
 
-/// Звук для результату: файл-джерело й відрізок (секунди).
+/// Audio for the result: the source file and the segment (seconds).
 pub struct AudioSource {
     pub path: PathBuf,
     pub start: f64,
@@ -65,7 +65,7 @@ pub struct Encoder {
     pub out: PathBuf,
 }
 
-/// atempo підтримує 0.5–2: довші множники — ланцюжком.
+/// atempo supports 0.5–2: longer factors are chained.
 fn atempo(mut speed: f32) -> String {
     let mut parts = Vec::new();
     while speed > 2.0 {
@@ -81,7 +81,7 @@ fn atempo(mut speed: f32) -> String {
 }
 
 impl Encoder {
-    /// `fps` — частота кадрів джерела (num, den).
+    /// `fps` — the source frame rate (num, den).
     pub fn start(
         tools: &Tools,
         out: &Path,
@@ -120,7 +120,7 @@ impl Encoder {
         }
         match opts.format {
             Format::Mp4 | Format::WebM => {
-                // yuv420p вимагає парних сторін: доповнюємо, а не масштабуємо.
+                // yuv420p requires even sides: we pad rather than scale.
                 vf.push("pad=ceil(iw/2)*2:ceil(ih/2)*2".into());
                 cmd.args(["-vf", &vf.join(",")]);
             }
@@ -136,7 +136,7 @@ impl Encoder {
         }
         match opts.format {
             Format::Mp4 => {
-                // Кодер H.264 за наявністю (LGPL-збірки FFmpeg не мають libx264).
+                // An H.264 encoder if available (LGPL builds of FFmpeg lack libx264).
                 if tools.has_encoder("libx264") {
                     let crf = (40.0 - q * 0.3).round();
                     cmd.args(["-c:v", "libx264", "-preset", "medium"])
@@ -225,7 +225,7 @@ impl Encoder {
         }
     }
 
-    /// Перервати й прибрати незавершений файл.
+    /// Abort and remove the unfinished file.
     pub fn abort(mut self) {
         self.stdin = None;
         let _ = self.child.kill();

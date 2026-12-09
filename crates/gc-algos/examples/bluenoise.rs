@@ -1,4 +1,4 @@
-//! Дамп blue-noise матриці (тайл 4×4, збільшено ×4) для візуальної перевірки.
+//! Dumps the blue-noise matrix (4×4 tile, scaled ×4) for a visual check.
 fn main() {
     let m = gc_algos::ordered::blue_noise_32();
     let img = image::GrayImage::from_fn(128 * 4, 128 * 4, |x, y| {

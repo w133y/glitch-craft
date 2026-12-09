@@ -1,5 +1,5 @@
-//! Дані корекцій, пост-ефектів і режимів накладання (обчислення — у `gc-algos`).
-//! Значення зберігаються в одиницях UI (як на повзунках); `Default` — тотожне перетворення.
+//! Data for adjustments, post effects and blend modes (the computation is in `gc-algos`).
+//! Values are stored in UI units (as on the sliders); `Default` is the identity transform.
 use gc_palette::Rgb;
 use serde::{Deserialize, Serialize};
 
@@ -46,22 +46,22 @@ impl BlendMode {
     ];
 }
 
-/// Корекції зображення (до ефекту — `pre`, після — `post.adjust`, або окремий шар).
+/// Image adjustments (before the effect — `pre`, after — `post.adjust`, or a separate layer).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Adjustments {
     pub enabled: bool,
-    /// 0–200, 100 = без змін.
+    /// 0–200, 100 = unchanged.
     pub brightness: f32,
-    /// 0–200, 100 = без змін.
+    /// 0–200, 100 = unchanged.
     pub contrast: f32,
-    /// 0–200, 100 = без змін.
+    /// 0–200, 100 = unchanged.
     pub saturation: f32,
     /// 0–360°.
     pub hue: f32,
-    /// 10–300, 100 = без змін.
+    /// 10–300, 100 = unchanged.
     pub gamma: f32,
-    /// 0–100, 50 = без змін.
+    /// 0–100, 50 = unchanged.
     pub shadows: f32,
     pub midtones: f32,
     pub highlights: f32,
@@ -78,7 +78,7 @@ pub struct Adjustments {
     pub threshold_level: f32,
     /// 0–100.
     pub threshold_smoothing: f32,
-    /// Криві (після тонових корекцій, до насиченості). Тотожні — не пишуться в проєкт.
+    /// Curves (after the tone adjustments, before saturation). Identity ones are not written to the project.
     #[serde(skip_serializing_if = "crate::curves::Curves::is_identity")]
     pub curves: crate::curves::Curves,
 }
@@ -109,7 +109,7 @@ impl Default for Adjustments {
 }
 
 impl Adjustments {
-    /// Чи є перетворення тотожним (тоді його можна пропустити).
+    /// Whether the transform is the identity (then it can be skipped).
     pub fn is_identity(&self) -> bool {
         !self.enabled
             || Self {
@@ -151,7 +151,7 @@ pub struct Chromatic {
     pub enabled: bool,
     /// 0–20 px.
     pub max_displace: f32,
-    /// 0–100, 50 = без зсуву.
+    /// 0–100, 50 = no shift.
     pub red: f32,
     pub green: f32,
     pub blue: f32,
@@ -183,7 +183,7 @@ pub struct JpegGlitch {
     pub interlace: f32,
     /// 0–100 %.
     pub scanline_offset: f32,
-    /// 1–100, 100 = без перекодування.
+    /// 1–100, 100 = no re-encoding.
     pub quality: f32,
 }
 
@@ -244,7 +244,7 @@ impl Default for EpsilonGlow {
     }
 }
 
-/// Пост-обробка після ефекту, у порядку полів.
+/// Post-processing after the effect, in field order.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PostFx {
@@ -275,7 +275,7 @@ fn cl(v: &mut f32, lo: f32, hi: f32, def: f32) {
 }
 
 impl Adjustments {
-    /// Затиснути значення в межі UI (NaN → значення за замовчуванням).
+    /// Clamp the values to the UI bounds (NaN → the default value).
     pub fn clamp(&mut self) {
         cl(&mut self.brightness, 0.0, 200.0, 100.0);
         cl(&mut self.contrast, 0.0, 200.0, 100.0);

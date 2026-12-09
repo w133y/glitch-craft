@@ -1,14 +1,14 @@
-//! Малювання маски шару кистю. В межах одного штриха непрозорість не накопичується
-//! (як у Photoshop): значення = до + (ціль − до) · max(покриття) · сила.
+//! Painting a layer mask with a brush. Within one stroke the opacity does not accumulate
+//! (as in Photoshop): value = before + (target − before) · max(coverage) · strength.
 use gc_core::Mask;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Brush {
-    /// Радіус, пікселі документа.
+    /// Radius, document pixels.
     pub radius: f32,
-    /// 0 — м'який край, 1 — жорсткий.
+    /// 0 — a soft edge, 1 — hard.
     pub hardness: f32,
-    /// Сила (непрозорість штриха), 0..1.
+    /// Strength (stroke opacity), 0..1.
     pub flow: f32,
 }
 
@@ -39,7 +39,7 @@ pub struct Stroke {
     target: u8,
     brush: Brush,
     last: Option<[f32; 2]>,
-    /// Виділення 0–255: кисть діє лише всередині (м'які краї — частково).
+    /// Selection 0–255: the brush acts only inside (soft edges — partially).
     clip: Option<Vec<u8>>,
 }
 
@@ -55,7 +55,7 @@ impl Stroke {
         }
     }
 
-    /// Обмежити штрих виділенням (маска розміру документа).
+    /// Limit the stroke to the selection (a document-size mask).
     pub fn with_clip(mut self, clip: Option<Mask>) -> Self {
         self.clip = clip
             .filter(|c| c.data.len() == self.cov.len())
@@ -89,7 +89,7 @@ impl Stroke {
         }
     }
 
-    /// Продовжити штрих до точки `p` (мазки з кроком ¼ радіуса).
+    /// Continue the stroke to point `p` (dabs with a step of ¼ radius).
     pub fn to(&mut self, mask: &mut Mask, p: [f32; 2]) {
         match self.last {
             None => self.dab(mask, p),
@@ -138,7 +138,7 @@ mod tests {
         let mut s = Stroke::new(&m, 0, b);
         s.to(&mut m, [5.0, 10.0]);
         s.to(&mut m, [95.0, 10.0]);
-        s.to(&mut m, [5.0, 10.0]); // повторний прохід у тому ж штриху
+        s.to(&mut m, [5.0, 10.0]); // a repeated pass within the same stroke
         for x in 5..95 {
             assert_eq!(m.get(x, 10), 128, "x={x}");
         }

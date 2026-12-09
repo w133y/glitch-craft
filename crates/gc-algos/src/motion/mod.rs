@@ -1,7 +1,7 @@
-//! Ефекти «Руху»: змінюються з фазою циклу анімації (`EffectCtx::phase`, 0…1).
+//! Motion effects: change with the animation cycle phase (`EffectCtx::phase`, 0…1).
 //!
-//! Кожен рух робить цілу кількість циклів за анімацію, тож фаза 1 збігається з фазою 0 і
-//! цикл безшовний. Розміри задаються відносно кадру, тож прев'ю й експорт однакові.
+//! Each motion makes a whole number of cycles per animation, so phase 1 matches phase 0 and
+//! the cycle is seamless. Sizes are relative to the frame, so the preview and the export match.
 mod led;
 mod ornaments;
 mod overlay;
@@ -25,8 +25,8 @@ use rayon::prelude::*;
 
 pub(crate) const TAU: f32 = std::f32::consts::TAU;
 
-/// Ефекти, що малюють поверх фото (частинки, орнаменти): решта кадру лишається фото.
-/// Для них стиль шару й режим накладання діють на намальоване, а не на весь кадр.
+/// Effects that draw over the photo (particles, ornaments): the rest of the frame stays the photo.
+/// For them the layer style and blend mode act on what was drawn, not on the whole frame.
 pub fn draws_over(id: &str) -> bool {
     matches!(
         id,
@@ -44,8 +44,8 @@ pub fn draws_over(id: &str) -> bool {
     )
 }
 
-/// Форма намальованого ефектом поверх фото: наскільки вихід відрізняється від входу
-/// (найбільша різниця каналів; різниця ≥ ⅓ — повна непрозорість).
+/// The shape an effect drew over the photo: how much the output differs from the input
+/// (the largest channel difference; a difference ≥ ⅓ — fully opaque).
 pub fn drawn_alpha(input: &Image, out: &Image) -> gc_core::Mask {
     let data: Vec<u8> = input
         .as_raw()
@@ -66,7 +66,7 @@ pub fn drawn_alpha(input: &Image, out: &Image) -> gc_core::Mask {
     }
 }
 
-/// Пікселі як f32 RGBA 0…1 для білінійної вибірки.
+/// Pixels as f32 RGBA 0…1 for bilinear sampling.
 pub(crate) struct Src {
     pub w: usize,
     pub h: usize,
@@ -111,7 +111,7 @@ impl Src {
         self.px[y * self.w + x]
     }
 
-    /// Білінійна вибірка в координатах пікселів (центр пікселя — x + 0.5).
+    /// A bilinear sample in pixel coordinates (pixel centre — x + 0.5).
     #[inline]
     pub fn sample(&self, x: f32, y: f32) -> [f32; 4] {
         let (x, y) = (x - 0.5, y - 0.5);
@@ -132,7 +132,7 @@ impl Src {
     }
 }
 
-/// Паралельно порахувати кожен піксель `f(x, y) -> rgb`; альфа — з `img`.
+/// Compute each pixel `f(x, y) -> rgb` in parallel; alpha comes from `img`.
 pub(crate) fn render(img: &Image, f: impl Fn(u32, u32) -> [f32; 3] + Sync) -> Image {
     let w = img.width() as usize;
     let mut out = img.clone();
@@ -150,8 +150,8 @@ pub(crate) fn render(img: &Image, f: impl Fn(u32, u32) -> [f32; 3] + Sync) -> Im
     out
 }
 
-/// Гладке поле `f(x, y)`, пораховане на сітці з кроком `step` px і білінійно
-/// інтерпольоване — для плавних полів зсуву (у рази швидше за попіксельне).
+/// A smooth field `f(x, y)` computed on a grid with a `step` px step and bilinearly
+/// interpolated — for smooth displacement fields (many times faster than per pixel).
 pub(crate) struct Field<const N: usize> {
     gw: usize,
     gh: usize,
@@ -190,19 +190,19 @@ impl<const N: usize> Field<N> {
     }
 }
 
-/// «Швидкість»: 1…N — стільки циклів руху за петлю анімації; 0 і менше — повільніше
-/// (0 → ½, −1 → ⅓ … −5 → ⅐ циклу). Дробова швидкість не замикає петлю безшовно.
+/// Speed: 1…N — that many motion cycles per animation loop; 0 and below — slower
+/// (0 → ½, −1 → ⅓ … −5 → ⅐ of a cycle). A fractional speed does not close the loop seamlessly.
 pub fn speed_of(p: &gc_core::ParamMap) -> f32 {
     let v = p.num("speed").round() as f32;
     if v >= 1.0 { v } else { 1.0 / (2.0 - v) }
 }
 
-/// Seed конкретного кадру: фаза в кожному кадрі своя.
+/// The seed of a particular frame: each frame has its own phase.
 pub(crate) fn frame_seed(seed: u64, phase: f32) -> u64 {
     seed ^ (phase.to_bits() as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)
 }
 
-/// Хеш у [0, 1) для індексу `i` і каналу `k`.
+/// A hash in [0, 1) for index `i` and channel `k`.
 #[inline]
 pub(crate) fn rnd(i: u32, k: u32, seed: u64) -> f32 {
     hash2(i, k, seed)
@@ -233,7 +233,7 @@ pub(crate) fn rgb(c: [f32; 4]) -> [f32; 3] {
     [c[0], c[1], c[2]]
 }
 
-/// Value-шум, періодичний по y з періодом `py` клітинок (по x — без періоду).
+/// Value noise, periodic in y with a period of `py` cells (no period in x).
 pub(crate) fn pnoise(x: f32, y: f32, py: u32, seed: u64) -> f32 {
     let (xi, yi) = (x.floor(), y.floor());
     let s = |t: f32| t * t * (3.0 - 2.0 * t);
@@ -248,7 +248,7 @@ pub(crate) fn pnoise(x: f32, y: f32, py: u32, seed: u64) -> f32 {
     a + (b - a) * sy
 }
 
-/// Фрактальний шум із періодом `py` по y (кожна октава — період ×2).
+/// Fractal noise with period `py` in y (each octave — period ×2).
 pub(crate) fn pfbm(x: f32, y: f32, py: u32, seed: u64, octaves: u32) -> f32 {
     let (mut sum, mut amp, mut f, mut norm) = (0.0, 0.5, 1.0, 0.0);
     for o in 0..octaves {
@@ -261,7 +261,7 @@ pub(crate) fn pfbm(x: f32, y: f32, py: u32, seed: u64, octaves: u32) -> f32 {
     sum / norm
 }
 
-/// Кольори палітри від темного до світлого.
+/// Palette colours from dark to light.
 pub(crate) fn ramp_colors(pal: &Palette) -> Vec<[f32; 3]> {
     let mut c: Vec<_> = pal
         .colors
@@ -275,7 +275,7 @@ pub(crate) fn ramp_colors(pal: &Palette) -> Vec<[f32; 3]> {
     c
 }
 
-/// Колір градієнта палітри в точці `t` (0 — найтемніший, 1 — найсвітліший).
+/// The palette gradient colour at `t` (0 — the darkest, 1 — the lightest).
 pub(crate) fn ramp(c: &[[f32; 3]], t: f32) -> [f32; 3] {
     if c.len() == 1 {
         let k = t.clamp(0.0, 1.0);
@@ -286,7 +286,7 @@ pub(crate) fn ramp(c: &[[f32; 3]], t: f32) -> [f32; 3] {
     mix3(c[i], c[i + 1], x - i as f32)
 }
 
-/// Найсвітліший колір палітри.
+/// The lightest palette colour.
 pub(crate) fn brightest(pal: &Palette) -> [f32; 3] {
     *ramp_colors(pal).last().expect("non-empty")
 }
@@ -354,7 +354,7 @@ mod tests {
             p.set("speed", v);
             assert!((speed_of(&p) - want).abs() < 1e-6, "{v}");
         }
-        // Кожен ефект із «Швидкістю» працює й на найповільнішій.
+        // Every effect with Speed works at the slowest too.
         let img = photo(64, 40);
         let pal = gc_palette::find_builtin("Green Phosphor").unwrap().clone();
         for e in registry::all() {
@@ -391,8 +391,8 @@ mod tests {
                 "{id}: does not move ({})",
                 diff(&a, &b)
             );
-            // Безшовний цикл: фаза ~1 майже як фаза 0 (ефекти з покадровим шумом —
-            // плівка, спалахи — лише плавні складові, тож різниця мала, а не нуль).
+            // A seamless cycle: phase ~1 is almost like phase 0 (effects with per-frame noise —
+            // film, bursts — only the smooth parts, so the difference is small rather than zero).
             let end = run(id, &img, 0.9999);
             let tol = if matches!(id, "film-projector" | "glitch-bursts" | "vhs-tracking") {
                 40.0

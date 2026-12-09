@@ -1,4 +1,4 @@
-//! Експорт відео у фоновому потоці: прогрес, скасування, підсумкове повідомлення.
+//! Video export on a background thread: progress, cancel, the final message.
 use gc_algos::Accel;
 use gc_core::Layer;
 use gc_video::export::ExportJob;
@@ -15,7 +15,7 @@ pub struct Running {
     pub out: PathBuf,
 }
 
-/// Чим завершився експорт.
+/// How the export ended.
 pub enum Outcome {
     Saved {
         file: String,
@@ -26,28 +26,28 @@ pub enum Outcome {
 }
 
 pub struct ExportState {
-    /// Вікно експорту відкрите (для фото — експорт картинки, для відео — відео).
+    /// The export window is open (for a photo — image export, for a video — video).
     pub open: bool,
     pub opts: ExportOptions,
     pub running: Option<Running>,
-    /// Параметри експорту картинки.
+    /// Image export parameters.
     pub image: crate::image_export::ImageOptions,
-    /// Остання тека експорту (у межах сеансу).
+    /// The last export folder (within the session).
     pub last_dir: Option<PathBuf>,
-    /// Для анімованого фото: експортувати анімацію (а не картинку).
+    /// For an animated photo: export the animation (not a picture).
     pub anim: bool,
-    /// Для відео: експортувати один кадр картинкою (а не відео).
+    /// For a video: export one frame as a picture (not a video).
     pub still: bool,
-    /// Кадр для експорту картинки (анімація фото чи відео), з 0.
+    /// The frame for image export (photo animation or video), from 0.
     pub frame: u64,
-    /// Показаний кадр, за яким `frame` востаннє вирівнявся: інший показаний кадр
-    /// (перемотали таймлайн) знову ставить `frame` на нього.
+    /// The shown frame `frame` last synced to: a different shown frame
+    /// (the timeline was scrubbed) sets `frame` to it again.
     pub frame_shown: u64,
-    /// Повторів циклу анімації у файлі.
+    /// Animation cycle repeats in the file.
     pub repeat: u32,
 }
 
-/// Анімація фото для експорту (документ уже в потрібному масштабі).
+/// A photo animation for export (the document is already at the needed scale).
 pub struct AnimRequest {
     pub tools: Arc<Tools>,
     pub doc: gc_core::Document,
@@ -59,12 +59,12 @@ pub struct Request {
     pub tools: Arc<Tools>,
     pub source: PathBuf,
     pub info: VideoInfo,
-    /// Кадри [in, out).
+    /// Frames [in, out).
     pub range: (u64, u64),
     pub layers: Vec<Layer>,
     pub accel: Option<Arc<dyn Accel>>,
     pub out: PathBuf,
-    /// Кеш готових кадрів і ключ стеку.
+    /// The cache of ready frames and the stack key.
     pub cache: Option<(Arc<gc_video::FrameCache>, gc_video::FxKey)>,
 }
 
@@ -106,7 +106,7 @@ impl ExportState {
         });
     }
 
-    /// Експорт анімації фото у фоновому потоці.
+    /// Photo animation export on a background thread.
     pub fn start_anim(&mut self, req: AnimRequest, repaint: Option<eframe::egui::Context>) {
         let progress = Arc::new(Progress::default());
         let cancel = Arc::new(AtomicBool::new(false));
@@ -148,7 +148,7 @@ impl ExportState {
         }
     }
 
-    /// (готово, усього) кадрів.
+    /// (done, total) frames.
     pub fn progress(&self) -> Option<(u64, u64)> {
         self.running.as_ref().map(|r| {
             (

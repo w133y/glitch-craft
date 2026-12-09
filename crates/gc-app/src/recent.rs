@@ -1,11 +1,11 @@
-//! Недавні файли: до 8 шляхів у `%APPDATA%\GlitchCraft\recent.json` (новіші першими).
+//! Recent files: up to 8 paths in `%APPDATA%\GlitchCraft\recent.json` (newest first).
 use std::path::{Path, PathBuf};
 
 pub const MAX: usize = 8;
 
 #[derive(Default)]
 pub struct Recent {
-    /// Файл списку; `None` — лише в пам'яті (тести, немає теки налаштувань).
+    /// The list file; `None` — in memory only (tests, no settings folder).
     file: Option<PathBuf>,
     items: Vec<PathBuf>,
 }
@@ -15,7 +15,7 @@ impl Recent {
         Self::default()
     }
 
-    /// Прочитати список (зіпсований чи відсутній файл — порожній список).
+    /// Read the list (a corrupt or missing file — an empty list).
     pub fn load(file: Option<PathBuf>) -> Self {
         let items = file
             .as_ref()
@@ -36,7 +36,7 @@ impl Recent {
         &self.items
     }
 
-    /// Підняти шлях нагору (без повторів), обрізати до `MAX`, зберегти.
+    /// Move a path to the top (no repeats), trim to `MAX`, save.
     pub fn push(&mut self, path: &Path) {
         let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
         self.items.retain(|p| p != &path);

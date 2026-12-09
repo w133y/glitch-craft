@@ -1,5 +1,5 @@
-//! Ручна перевірка: `cargo run -p gc-algos --example render -- <id> <out.png> [key=value ...]`
-//! Спецключі: palette=<назва>, depth=<n>, dpi=<n>, lum=<f>, src=<файл>. Без src — тестовий градієнт 256×256.
+//! Manual check: `cargo run -p gc-algos --example render -- <id> <out.png> [key=value ...]`
+//! Special keys: palette=<name>, depth=<n>, dpi=<n>, lum=<f>, src=<file>. Without src — a 256×256 test gradient.
 use gc_algos::{EffectSettings, get, run};
 use gc_core::{Image, ParamMap};
 use gc_palette::find_builtin;

@@ -1,10 +1,10 @@
-//! «🎲 Рандом»: випадкові параметри ефекту в розумних межах і випадкові стилі з кількох шарів.
+//! "🎲 Random": random effect parameters within sensible bounds and random styles of several layers.
 use crate::state::default_params;
 use gc_core::{
     BlendMode, ControlDef, EffectInstance, Layer, LayerKind, ParamValue, params::Control,
 };
 
-/// Простий детермінований генератор (splitmix64).
+/// A simple deterministic generator (splitmix64).
 pub struct Rng(u64);
 
 impl Rng {
@@ -38,15 +38,15 @@ impl Rng {
     }
 }
 
-/// Новий seed із часу.
+/// A new seed from the time.
 pub fn fresh_seed() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(1, |d| d.as_nanos() as u64)
 }
 
-/// Випадкове значення контрола: числа — у середніх 80 % діапазону (крайні значення рідко
-/// гарні), з кроком контрола. Текст і файли (фраза, шрифт) не чіпаємо — `None`.
+/// A random control value: numbers — within the middle 80 % of the range (extreme values are rarely
+/// good), with the control's step. Text and files (phrase, font) are left alone — `None`.
 fn value(c: &ControlDef, rng: &mut Rng) -> Option<ParamValue> {
     Some(match c.control {
         Control::Slider { min, max, step, .. } => {
@@ -65,7 +65,7 @@ fn value(c: &ControlDef, rng: &mut Rng) -> Option<ParamValue> {
     })
 }
 
-/// Випадкові параметри, палітра, розмір пікселя й seed ефекту (корекції й постобробка — без змін).
+/// Random parameters, palette, pixel size and seed of an effect (adjustments and post-processing unchanged).
 pub fn randomize_effect(e: &mut EffectInstance, rng: &mut Rng) {
     if let Some(fx) = gc_algos::get(&e.algo_id) {
         for c in fx.meta().controls {
@@ -80,7 +80,7 @@ pub fn randomize_effect(e: &mut EffectInstance, rng: &mut Rng) {
     e.seed = rng.next_u64() % 1_000_000;
 }
 
-/// Ефекти, з яких складаються випадкові стилі (виглядають добре з будь-якою палітрою).
+/// Effects random styles are made of (they look good with any palette).
 const BASES: &[&str] = &[
     "atkinson",
     "floyd-steinberg",
@@ -108,7 +108,7 @@ fn effect(algo: &str, rng: &mut Rng) -> Layer {
     let mut e = EffectInstance::new(algo);
     e.params = default_params(algo);
     randomize_effect(&mut e, rng);
-    // Параметри основи — ближче до типових, щоб стиль не розвалювався.
+    // Base parameters — closer to the defaults so the style does not fall apart.
     if rng.chance(0.5) {
         e.params = default_params(algo);
     }
@@ -116,8 +116,8 @@ fn effect(algo: &str, rng: &mut Rng) -> Layer {
     Layer::new(0, name, LayerKind::Effect(Box::new(e)))
 }
 
-/// Випадковий стиль із 2–4 шарів: основний ефект із підготовкою кольору, іноді другий
-/// ефект поверх із режимом накладання й постобробка.
+/// A random style of 2–4 layers: the main effect with colour preparation, sometimes a second
+/// effect on top with a blend mode, and post-processing.
 pub fn random_style(seed: u64) -> Vec<Layer> {
     let mut rng = Rng::new(seed);
     let mut base = effect(rng.pick(BASES), &mut rng);
@@ -148,7 +148,7 @@ pub fn random_style(seed: u64) -> Vec<Layer> {
         layers.push(top);
     }
     if rng.chance(0.4) {
-        // Поля обчислюються в порядку запису — послідовність rng та сама.
+        // Fields are evaluated in written order — the rng sequence is the same.
         let adj = gc_core::Adjustments {
             enabled: true,
             contrast: 105.0 + (rng.f64() * 30.0) as f32,
@@ -164,7 +164,7 @@ pub fn random_style(seed: u64) -> Vec<Layer> {
     layers
 }
 
-/// Варіація: нові випадкові параметри всіх ефектів у шарах (рекурсивно).
+/// Variation: new random parameters for all effects in the layers (recursively).
 pub fn vary_layers(layers: &mut [Layer], rng: &mut Rng) {
     for l in layers {
         match &mut l.kind {

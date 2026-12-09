@@ -1,10 +1,10 @@
-//! Орнаменти y2k / готика: генератор закарлючок за напрямною формою.
+//! Y2K / gothic ornaments: a squiggle generator along a guide shape.
 //!
-//! Напрямна (крила, німб, корона, роги, рамка, кути, форма з бібліотеки, текст,
-//! яскравість фото або власний ескіз із файлу) стає маскою. Штрихи ростуть усередині
-//! неї або вздовж контуру, кермуючись градієнтом розмитої маски; стиль задає профіль
-//! штриха (трайбл, шипи, колючий дріт, сигіл, готичний розчерк, блискітки).
-//! Рух — лише відблиск/пульс/мерехтіння: сама форма від фази не залежить.
+//! The guide (wings, halo, crown, horns, frame, corners, a library shape, text,
+//! photo brightness or your own sketch from a file) becomes a mask. Strokes grow inside
+//! it or along its outline, steered by the gradient of the blurred mask; the style sets the
+//! stroke profile (tribal, spikes, barbed wire, sigil, gothic flourish, sparkles).
+//! Motion is only a sheen/pulse/twinkle: the shape itself does not depend on the phase.
 use super::led::blur_grid;
 use super::shapes::shape_sd;
 use super::{Src, TAU, luma, mix3, ramp, ramp_colors, render, rgb, smoothstep};
@@ -46,7 +46,7 @@ static META: EffectMeta = EffectMeta {
         dropdown("guideShape", "Shape", GUIDE_SHAPES, "heart"),
         text("guideText", "Text", "Y2K", 16, false),
         file("guideFile", "Sketch", FileKind::Image),
-        // Контур пера (див. [`encode_guide_path`]); заповнюється кнопкою інструмента «Перо».
+        // A pen path (see [`encode_guide_path`]); filled by the Pen tool button.
         text("guidePath", "Pen Path", "", 40_000, false),
         slider("threshold", "Threshold", 0.0, 100.0, 1.0, 50.0),
         toggle("invert", "Invert", false),
@@ -99,7 +99,7 @@ static META: EffectMeta = EffectMeta {
     ],
 };
 
-/// Які налаштування показувати для обраної напрямної.
+/// Which settings to show for the chosen guide.
 pub fn ornament_control_shown(control: &str, p: &ParamMap) -> bool {
     let g = p.text("guide");
     match control {
@@ -119,7 +119,7 @@ pub fn ornament_control_shown(control: &str, p: &ParamMap) -> bool {
     }
 }
 
-// ---------- Випадковість ----------
+// ---------- Randomness ----------
 
 struct Rng(u64);
 
@@ -138,16 +138,16 @@ impl Rng {
     }
 }
 
-// ---------- Напрямна ----------
+// ---------- Guide ----------
 
-/// Маска напрямної на сітці зі зменшеною роздільністю і її розмита версія.
+/// The guide mask on a reduced-resolution grid and its blurred version.
 struct Guide {
     gw: usize,
     gh: usize,
     g: f32,
     m: Vec<f32>,
     s: Vec<f32>,
-    /// Середня ширина форми в пікселях кадру (4 × середня глибина).
+    /// The average shape width in frame pixels (4 × the average depth).
     feat: f32,
 }
 
@@ -172,14 +172,14 @@ impl Guide {
         let b = px(x0, y0 + 1) + (px(x0 + 1, y0 + 1) - px(x0, y0 + 1)) * fx;
         a + (b - a) * fy
     }
-    /// Маска в пікселях кадру.
+    /// The mask in frame pixels.
     fn m(&self, x: f32, y: f32) -> f32 {
         Self::at(&self.m, self.gw, self.gh, x * self.g, y * self.g)
     }
     fn s(&self, x: f32, y: f32) -> f32 {
         Self::at(&self.s, self.gw, self.gh, x * self.g, y * self.g)
     }
-    /// Нормалізований градієнт розмитої маски (вказує всередину форми).
+    /// The normalised gradient of the blurred mask (points into the shape).
     fn grad(&self, x: f32, y: f32) -> Option<(f32, f32)> {
         let e = 1.0 / self.g;
         let gx = self.s(x + e, y) - self.s(x - e, y);
@@ -189,7 +189,7 @@ impl Guide {
     }
 }
 
-/// Відстань-функції напрямних у координатах (u праворуч, v вгору), одиниця — радіус.
+/// Distance functions of the guides in coordinates (u right, v up), unit — the radius.
 fn guide_sd(kind: &str, shape: &str, u: f32, v: f32) -> f32 {
     match kind {
         "center" => (u * u + v * v).sqrt() - 0.85,
@@ -234,7 +234,7 @@ fn guide_sd(kind: &str, shape: &str, u: f32, v: f32) -> f32 {
     }
 }
 
-/// Кеш ескізів напрямної з файлу.
+/// Cache of guide sketches from files.
 type SketchCache = Vec<((String, usize, usize), Option<Vec<f32>>)>;
 
 fn load_sketch(path: &str, gw: usize, gh: usize) -> Option<Vec<f32>> {
@@ -263,7 +263,7 @@ fn load_sketch(path: &str, gw: usize, gh: usize) -> Option<Vec<f32>> {
         if has_alpha {
             img.pixels().map(|p| p[3] as f32 / 255.0).collect()
         } else {
-            // Світлий папір — форма темна; темне тло — форма світла.
+            // Light paper — a dark shape; a dark background — a light shape.
             let mean = l.iter().sum::<f32>() / l.len().max(1) as f32;
             if mean > 0.5 {
                 l.iter().map(|v| 1.0 - v).collect()
@@ -279,7 +279,7 @@ fn load_sketch(path: &str, gw: usize, gh: usize) -> Option<Vec<f32>> {
     v
 }
 
-/// Текст напрямної: моноширинні гліфи, вписані в ширину кадру.
+/// Guide text: monospace glyphs fitted to the frame width.
 fn text_mask(t: &str, gw: usize, gh: usize, cx: f32, cy: f32, size: f32) -> Vec<f32> {
     let chars: Vec<char> = t.chars().filter(|c| !c.is_control()).collect();
     let mut out = vec![0.0; gw * gh];
@@ -308,8 +308,8 @@ fn text_mask(t: &str, gw: usize, gh: usize, cx: f32, cy: f32, size: f32) -> Vec<
     out
 }
 
-/// Морфологічне закриття: заливає щілини й штрихування ескізу, щоб скелет
-/// і ширина форми не розсипались на волокна.
+/// Morphological closing: fills the gaps and hatching of a sketch so the skeleton
+/// and the shape width do not fall apart into fibres.
 fn close_mask(m: &[f32], gw: usize, gh: usize) -> Vec<f32> {
     let r = ((gw.max(gh) as f32 * 0.007).round() as u32).max(1);
     let grow: Vec<f32> = crate::util::box_blur(m, gw as u32, gh as u32, r)
@@ -322,9 +322,9 @@ fn close_mask(m: &[f32], gw: usize, gh: usize) -> Vec<f32> {
         .collect()
 }
 
-/// Центр симетрії й маска напрямної.
-/// Контур для напрямної «Контур»: `c` / `o` (замкнений чи ні), далі точки `x,y` частками
-/// кадру через `;`. Довгі ламані проріджуються до ~2000 точок.
+/// The symmetry centre and the guide mask.
+/// The path for the Path guide: `c` / `o` (closed or not), then points `x,y` as frame
+/// fractions separated by `;`. Long polylines are thinned to ~2000 points.
 pub fn encode_guide_path(line: &[[f32; 2]], closed: bool, w: f32, h: f32) -> String {
     let step = line.len().div_ceil(2000).max(1);
     let mut s = String::from(if closed { "c" } else { "o" });
@@ -338,7 +338,7 @@ pub fn encode_guide_path(line: &[[f32; 2]], closed: bool, w: f32, h: f32) -> Str
     s
 }
 
-/// Зворотне до [`encode_guide_path`]: точки в пікселях сітки `gw × gh`.
+/// The inverse of [`encode_guide_path`]: points in `gw × gh` grid pixels.
 fn decode_guide_path(s: &str, gw: f32, gh: f32) -> Option<(Vec<[f32; 2]>, bool)> {
     let mut parts = s.split(';');
     let closed = match parts.next()? {
@@ -382,7 +382,7 @@ fn build_guide(p: &ParamMap, src: &Src, w: f32, h: f32) -> (Guide, (f32, f32)) {
     let inv = p.flag("invert");
     let m: Vec<f32> = match kind {
         "text" => {
-            // Моноширинний шрифт тонкий — робимо літери жирнішими.
+            // The monospace font is thin — make the letters bolder.
             let t = text_mask(p.text("guideText"), gw, gh, cx * g, cy * g, size);
             let r = ((gw.max(gh) as f32 * 0.006).round() as u32).max(1);
             crate::util::box_blur(&t, gw as u32, gh as u32, r)
@@ -407,7 +407,7 @@ fn build_guide(p: &ParamMap, src: &Src, w: f32, h: f32) -> (Guide, (f32, f32)) {
                 gc_core::path::coverage(&pts, gw as u32, gh as u32)
             }
             Some((pts, _)) => {
-                // Незамкнений контур — смуга вздовж лінії.
+                // An open path — a band along the line.
                 let band = gw.max(gh) as f32 * 0.035 * size;
                 gc_core::path::stroke_coverage(&pts, false, band, (0, 0, gw as u32, gh as u32))
             }
@@ -450,7 +450,7 @@ fn build_guide(p: &ParamMap, src: &Src, w: f32, h: f32) -> (Guide, (f32, f32)) {
         gh as u32,
         r,
     );
-    // Відстань до краю (фаска 3-4), у клітинках.
+    // Distance to the edge (3-4 chamfer), in cells.
     let mut dt: Vec<f32> = m.iter().map(|&v| if v > 0.5 { 1e6 } else { 0.0 }).collect();
     for pass in 0..2 {
         let ys: Vec<usize> = if pass == 0 {
@@ -484,8 +484,8 @@ fn build_guide(p: &ParamMap, src: &Src, w: f32, h: f32) -> (Guide, (f32, f32)) {
             }
         }
     }
-    // Ширина форми: для смуги ширини W середня глибина — W/4. Стійко до зубчастих
-    // країв ескізу (на відміну від площа/периметр).
+    // Shape width: for a band of width W the average depth is W/4. Robust to jagged
+    // sketch edges (unlike area/perimeter).
     let (sum, cnt) = dt
         .iter()
         .filter(|&&d| d > 0.0)
@@ -508,13 +508,13 @@ fn build_guide(p: &ParamMap, src: &Src, w: f32, h: f32) -> (Guide, (f32, f32)) {
     )
 }
 
-/// Скелет маски (стоншення Чжана — Суня) і його гілки: ламані між кінцями
-/// й розгалуженнями. Повертає (точки в клітинках сітки, кінець-голка на початку,
-/// кінець-голка в кінці).
-/// Ламана.
+/// The mask skeleton (Zhang–Suen thinning) and its branches: polylines between ends
+/// and junctions. Returns (points in grid cells, a needle end at the start,
+/// a needle end at the end).
+/// A polyline.
 type Line = Vec<(f32, f32)>;
 
-/// Гілка скелета: точки й чи є вільним кінцем її початок / кінець.
+/// A skeleton branch: points and whether its start / end is a free end.
 type Branch = (Line, bool, bool);
 
 fn skeleton_paths(m: &[f32], gw: usize, gh: usize) -> Vec<Branch> {
@@ -522,7 +522,7 @@ fn skeleton_paths(m: &[f32], gw: usize, gh: usize) -> Vec<Branch> {
     let at = |b: &[bool], x: i64, y: i64| -> bool {
         x >= 0 && y >= 0 && x < gw as i64 && y < gh as i64 && b[y as usize * gw + x as usize]
     };
-    // Сусіди P2..P9 за годинниковою, починаючи згори.
+    // Neighbours P2..P9 clockwise, starting from the top.
     const N8: [(i64, i64); 8] = [
         (0, -1),
         (1, -1),
@@ -570,8 +570,8 @@ fn skeleton_paths(m: &[f32], gw: usize, gh: usize) -> Vec<Branch> {
             break;
         }
     }
-    // Сходинки на діагоналях: піксель зайвий, якщо його сусіди зв'язні й без нього
-    // (8-зв'язність, ортогональні сусіди через кут теж суміжні).
+    // Steps on diagonals: a pixel is redundant if its neighbours are connected without it
+    // (8-connectivity, orthogonal neighbours across a corner are adjacent too).
     for _ in 0..2 {
         for y in 0..gh as i64 {
             for x in 0..gw as i64 {
@@ -624,7 +624,7 @@ fn skeleton_paths(m: &[f32], gw: usize, gh: usize) -> Vec<Branch> {
         .collect();
     let node = |i: usize| deg[i] != 2;
     let pt = |i: usize| ((i % gw) as f32 + 0.5, (i / gw) as f32 + 0.5);
-    // Сусідні вузлові пікселі (сходинки, розвилки) — один вузол у їхньому центрі.
+    // Adjacent node pixels (steps, forks) — one node at their centre.
     let mut cl = vec![usize::MAX; gw * gh];
     let mut cen: Vec<(f32, f32)> = Vec::new();
     for i in 0..gw * gh {
@@ -660,7 +660,7 @@ fn skeleton_paths(m: &[f32], gw: usize, gh: usize) -> Vec<Branch> {
             if node(q) || seen[q] {
                 continue;
             }
-            // Від вузла через прості пікселі до наступного вузла.
+            // From a node through simple pixels to the next node.
             let mut path = vec![cen[cl[i]], pt(q)];
             seen[q] = true;
             let (mut prev, mut cur) = (i, q);
@@ -698,7 +698,7 @@ fn skeleton_paths(m: &[f32], gw: usize, gh: usize) -> Vec<Branch> {
             (p, t0, t1)
         })
         .collect();
-    // Окремі вузли без гілок (крапки) і замкнені петлі без розгалужень.
+    // Single nodes without branches (dots) and closed loops without junctions.
     for i in 0..gw * gh {
         if b[i]
             && !seen[i]
@@ -724,8 +724,8 @@ fn skeleton_paths(m: &[f32], gw: usize, gh: usize) -> Vec<Branch> {
     out
 }
 
-/// Прибрати з графа скелета короткі глухі шпори й склеїти гілки у вузлах,
-/// де їх лишилось дві. Повертає лінії й чи є їхні кінці вістрями (глухими).
+/// Remove short dead-end spurs from the skeleton graph and join branches at nodes
+/// where two remain. Returns the lines and whether their ends are points (dead ends).
 fn prune_merge(mut paths: Vec<Vec<(f32, f32)>>, near: f32, spur: f32) -> Vec<Branch> {
     let plen = |p: &[(f32, f32)]| -> f32 {
         p.windows(2)
@@ -733,7 +733,7 @@ fn prune_merge(mut paths: Vec<Vec<(f32, f32)>>, near: f32, spur: f32) -> Vec<Bra
             .sum()
     };
     let close = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < near && (a.1 - b.1).abs() < near;
-    // Скільки кінців ліній сходиться біля точки.
+    // How many line ends meet near a point.
     let deg = |paths: &[Vec<(f32, f32)>], q: (f32, f32)| -> usize {
         paths
             .iter()
@@ -743,7 +743,7 @@ fn prune_merge(mut paths: Vec<Vec<(f32, f32)>>, near: f32, spur: f32) -> Vec<Bra
     paths.retain(|p| p.len() >= 2);
     for _ in 0..64 {
         let mut changed = false;
-        // Шпори: короткі лінії з глухим кінцем, що пристають до вузла.
+        // Spurs: short lines with a dead end attached to a node.
         let snapshot = paths.clone();
         let before = paths.len();
         paths.retain(|p| {
@@ -754,7 +754,7 @@ fn prune_merge(mut paths: Vec<Vec<(f32, f32)>>, near: f32, spur: f32) -> Vec<Bra
             !(dead && plen(p) < spur) && !tiny_loop
         });
         changed |= paths.len() != before;
-        // Склеювання у вузлах ступеня 2.
+        // Joining at degree-2 nodes.
         'outer: for i in 0..paths.len() {
             for end_i in [false, true] {
                 let q = if end_i {
@@ -811,9 +811,9 @@ fn prune_merge(mut paths: Vec<Vec<(f32, f32)>>, near: f32, spur: f32) -> Vec<Bra
         .collect()
 }
 
-// ---------- Генерація ----------
+// ---------- Generation ----------
 
-/// Точка штриха: координати й півтовщина.
+/// A stroke point: coordinates and half thickness.
 #[derive(Clone, Copy)]
 struct Pt {
     x: f32,
@@ -843,7 +843,7 @@ enum El {
         y: f32,
         r: f32,
     },
-    /// Світловий спалах-зірочка (не метал).
+    /// A star-shaped light flash (not metal).
     Flare {
         x: f32,
         y: f32,
@@ -862,12 +862,12 @@ struct Gen<'a> {
     curl: f32,
     spikes: f32,
     outline: bool,
-    /// Вузька форма: деталям дозволено трохи виходити за край.
+    /// A narrow shape: details may go slightly past the edge.
     slack: bool,
     sym: &'a str,
-    /// Кількість копій для радіальної симетрії й калейдоскопа.
+    /// Number of copies for radial symmetry and the kaleidoscope.
     nsym: usize,
-    /// Зайняте місце: відстань до намальованих лез на сітці напрямної.
+    /// Occupied space: distance to the drawn blades on the guide grid.
     occ: Vec<f32>,
     cx: f32,
     cy: f32,
@@ -875,7 +875,7 @@ struct Gen<'a> {
 }
 
 impl Gen<'_> {
-    /// Сектор, у якому ростуть штрихи (решту дає симетрія); `m` — запас за віссю.
+    /// The sector where strokes grow (symmetry gives the rest); `m` — a margin past the axis.
     fn in_sector(&self, x: f32, y: f32, m: f32) -> bool {
         let (cx, cy) = (self.cx, self.cy);
         match self.sym {
@@ -893,9 +893,9 @@ impl Gen<'_> {
         }
     }
 
-    /// Плавна крива (клотоїда): кривизна сталої або змінної ознаки + гачок на кінчику.
-    /// `bend` — у який бік гнеться (±1), `hook` — наскільки загинається кінчик.
-    /// `steer` — триматися форми (усередині або вздовж контуру).
+    /// A smooth curve (clothoid): curvature of a constant or changing sign + a hook at the tip.
+    /// `bend` — which way it bends (±1), `hook` — how much the tip curls.
+    /// `steer` — keep to the shape (inside or along the outline).
     #[allow(clippy::too_many_arguments)]
     fn curve(
         &mut self,
@@ -911,7 +911,7 @@ impl Gen<'_> {
         let n = (len / step).ceil().max(2.0) as usize;
         let l = len.max(1.0);
         let k0 = bend * self.rng.r(0.6, 2.0) * (0.35 + 1.65 * self.curl) / l;
-        // Частина кривих — S-подібні: кривизна міняє знак посередині.
+        // Some curves are S-shaped: the curvature changes sign in the middle.
         let flip = if self.rng.f() < 0.35 {
             self.rng.r(1.2, 2.2)
         } else {
@@ -965,7 +965,7 @@ impl Gen<'_> {
             if steer && !self.outline && i > 3 && self.guide.m(x, y) < 0.1 {
                 break;
             }
-            // За віссю симетрії малює дзеркальна копія: там штрихи сходяться.
+            // Past the symmetry axis the mirrored copy draws: strokes meet there.
             if steer && i > 2 && !self.in_sector(x, y, self.thick * 0.4) {
                 break;
             }
@@ -973,7 +973,7 @@ impl Gen<'_> {
         out
     }
 
-    /// Звужений штрих: профіль товщини `prof(t, напрям)`.
+    /// A tapered stroke: thickness profile `prof(t, direction)`.
     fn taper(path: &[(f32, f32, f32)], w: f32, prof: impl Fn(f32, f32) -> f32) -> Vec<Pt> {
         let n = (path.len().max(2) - 1) as f32;
         path.iter()
@@ -986,7 +986,7 @@ impl Gen<'_> {
             .collect()
     }
 
-    /// Лезо: кругла основа, найширше на п'ятій частині, голка на кінці.
+    /// Blade: a round base, widest at one fifth, a needle at the end.
     fn blade(t: f32) -> f32 {
         if t < 0.2 {
             0.62 + 0.38 * (t / 0.2 * PI * 0.5).sin()
@@ -995,12 +995,12 @@ impl Gen<'_> {
         }
     }
 
-    /// Серп: гострий з обох кінців.
+    /// Crescent: sharp at both ends.
     fn crescent(t: f32) -> f32 {
         (PI * t).sin().powf(0.7) * (1.0 - 0.4 * t) * 1.2
     }
 
-    /// Напрям кривої в точці `i`: +1 — повертає за годинниковою, −1 — проти.
+    /// The curve direction at point `i`: +1 — turns clockwise, −1 — anticlockwise.
     fn turn_at(path: &[(f32, f32, f32)], i: usize, fallback: f32) -> f32 {
         let (a, b) = (
             path[i.saturating_sub(1)].2,
@@ -1010,7 +1010,7 @@ impl Gen<'_> {
         if d.abs() > 1e-4 { d.signum() } else { fallback }
     }
 
-    /// Трайбл: лезо, від опуклого боку якого по дотичній відходять менші леза.
+    /// Tribal: a blade from whose convex side smaller blades branch off tangentially.
     #[allow(clippy::too_many_arguments)]
     fn tribal(
         &mut self,
@@ -1046,7 +1046,7 @@ impl Gen<'_> {
             let i = ((t * (n - 1) as f32) as usize).clamp(1, n - 2);
             let (bx, by, bh) = path[i];
             let ks = Self::turn_at(&path, i, bend);
-            // Здебільшого — з опуклого боку, як у справжніх трайблів.
+            // Mostly from the convex side, like real tribals.
             let side = if self.rng.f() < 0.8 { -ks } else { ks };
             let dir = bh + side * self.rng.r(0.35, 0.8);
             let cw = w * prof(t) * self.rng.r(0.6, 0.8);
@@ -1054,14 +1054,14 @@ impl Gen<'_> {
             if cw < 0.6 || cl < 3.0 {
                 continue;
             }
-            // Гілка загинається назад, до напряму батька — «гачок уперед».
+            // The branch curls back towards the parent's direction — a "forward hook".
             self.tribal(bx, by, dir, cl, cw, depth + 1, -side, false);
         }
     }
 
-    // ---------- Трайбл, що заповнює форму ----------
+    // ---------- Tribal that fills the shape ----------
 
-    /// Вільне місце (до найближчого вже намальованого леза), пікселі кадру.
+    /// Free space (to the nearest already drawn blade), frame pixels.
     fn occ_at(&self, x: f32, y: f32) -> f32 {
         let g = self.guide.g;
         let (gx, gy) = (x * g, y * g);
@@ -1071,7 +1071,7 @@ impl Gen<'_> {
         Guide::at(&self.occ, self.guide.gw, self.guide.gh, gx, gy) / g
     }
 
-    /// Де можна рости: усередині форми або в смузі вздовж її краю.
+    /// Where it may grow: inside the shape or in a band along its edge.
     fn region(&self, x: f32, y: f32) -> f32 {
         if self.outline {
             (1.0 - (self.guide.s(x, y) - 0.5).abs() * 3.5).clamp(0.0, 1.0)
@@ -1080,7 +1080,7 @@ impl Gen<'_> {
         }
     }
 
-    /// Позначити лезо зайнятим (поле відстаней на сітці напрямної).
+    /// Mark a blade as occupied (the distance field on the guide grid).
     fn stamp(&mut self, pts: &[Pt]) {
         let (gw, gh, g) = (self.guide.gw, self.guide.gh, self.guide.g);
         let reach = self.thick * 6.0;
@@ -1107,8 +1107,8 @@ impl Gen<'_> {
         }
     }
 
-    /// Вузька форма (літери, лінії ескізу): леза йдуть уздовж її скелета,
-    /// вільні кінці — вістрями, з кожного леза — відгалуження й гачки.
+    /// A narrow shape (letters, sketch lines): blades run along its skeleton,
+    /// free ends become points, each blade gets branches and hooks.
     fn skeleton_fill(&mut self, w: f32) {
         let (gw, gh, g) = (self.guide.gw, self.guide.gh, self.guide.g);
         let spur = self.guide.feat * 0.6;
@@ -1118,7 +1118,7 @@ impl Gen<'_> {
             .collect();
         let kept = prune_merge(paths, 0.4 / g, spur);
         for (pts, tip0, tip1) in kept {
-            // Лише свій сектор: за віссю домалює симетрія (там кінці не голки).
+            // Only its own sector: symmetry draws the rest past the axis (the ends there are not needles).
             let mut runs: Vec<Branch> = Vec::new();
             let mut cur: Vec<(f32, f32)> = Vec::new();
             let mut cur_tip = tip0;
@@ -1147,8 +1147,8 @@ impl Gen<'_> {
                         path[i].1 = (prev[i - 1].1 + 2.0 * prev[i].1 + prev[i + 1].1) * 0.25;
                     }
                 }
-                // Вільні кінці штриха виходять за літеру довгою загнутою голкою —
-                // літера сама стає лезом.
+                // The free stroke ends leave the letter as a long curled needle —
+                // the letter itself becomes a blade.
                 let ext = w * (3.0 + 5.0 * self.spikes);
                 if t0 {
                     let bend = self.rng.r(-0.35, 0.35);
@@ -1173,7 +1173,7 @@ impl Gen<'_> {
                     .iter()
                     .zip(&acc)
                     .map(|(&(x, y), &s)| {
-                        // Черевце леза: посередині штрих трохи товщий.
+                        // The blade's belly: the stroke is a bit thicker in the middle.
                         let mut r = w * (0.85 + 0.3 * (PI * s / total).sin());
                         if t0 {
                             r *= (s / taper_len).min(1.0).powf(0.8);
@@ -1193,8 +1193,8 @@ impl Gen<'_> {
         }
     }
 
-    /// Продовження шляху за кінець (`end`) або за початок: `len` уздовж дотичної
-    /// з поступовим загином на `bend` радіан. Без першої (спільної) точки.
+    /// Extending the path past the end (`end`) or the start: `len` along the tangent
+    /// gradually bending by `bend` radians. Without the first (shared) point.
     fn needle(path: &[(f32, f32)], end: bool, len: f32, bend: f32) -> Vec<(f32, f32)> {
         let n = path.len();
         let k = (n / 6).clamp(1, n - 1);
@@ -1217,10 +1217,10 @@ impl Gen<'_> {
             .collect()
     }
 
-    // ---------- Леза-криві (композиція як у хромових трайбл-сигілах) ----------
+    // ---------- Curved blades (a composition like chrome tribal sigils) ----------
 
-    /// Кубічна крива Безьє леза: старт (x, y) з напрямом `a0`, загин `curl`
-    /// (радіани по всій довжині), `sb` — зсув хорди, що дає S-вигин.
+    /// A cubic Bézier blade curve: start (x, y) with direction `a0`, curl `curl`
+    /// (radians over the whole length), `sb` — a chord offset that gives an S-bend.
     #[allow(clippy::too_many_arguments)]
     fn bez_pts(x: f32, y: f32, a0: f32, len: f32, curl: f32, sb: f32, n: usize) -> Vec<(f32, f32)> {
         let am = a0 + curl * 0.5 + sb;
@@ -1242,20 +1242,20 @@ impl Gen<'_> {
             .collect()
     }
 
-    /// Профіль леза: товсте біля кореня, голка на кінчику. `root` — частка
-    /// довжини, за яку лезо набирає товщину; `both` — загострити й корінь.
+    /// Blade profile: thick near the root, a needle at the tip. `root` — the share
+    /// of the length over which the blade gains thickness; `both` — sharpen the root too.
     fn blade_prof(t: f32, root: f32, both: bool) -> f32 {
         if both {
             return (PI * t).sin().max(0.0).powf(0.6);
         }
         let a = (t / root.max(1e-3)).min(1.0).sqrt();
-        // Максимум a·(1−t)^0.9 близько кореня — нормуємо до 1.
+        // The maximum of a·(1−t)^0.9 near the root — normalise to 1.
         let m = (1.0 - root * 0.5).powf(0.9);
         (a * (1.0 - t).powf(0.9) / m).min(1.0)
     }
 
-    /// Скільки точок леза влазить: у формі, у своєму секторі й не на чужому лезі.
-    /// Біля кореня (`grace`) перевірок немає — там лезо виростає з батька.
+    /// How many blade points fit: in the shape, in its own sector and not on another blade.
+    /// No checks near the root (`grace`) — the blade grows out of the parent there.
     fn fit(&self, pts: &[(f32, f32)], rad: &[f32], grace: f32, gap: f32) -> usize {
         let (x0, y0) = pts[0];
         for (i, &(x, y)) in pts.iter().enumerate() {
@@ -1281,8 +1281,8 @@ impl Gen<'_> {
         pts.len()
     }
 
-    /// Спробувати кілька варіантів леза й покласти найдовше, що влазить.
-    /// Повертає точки покладеного леза.
+    /// Try several blade variants and place the longest one that fits.
+    /// Returns the points of the placed blade.
     #[allow(clippy::too_many_arguments)]
     fn try_blade(
         &mut self,
@@ -1308,7 +1308,7 @@ impl Gen<'_> {
                 continue;
             }
             let got = len * (k - 1) as f32 / (n - 1) as f32;
-            // Плавні загини цінніші за прямі палки.
+            // Smooth bends are worth more than straight sticks.
             let score = got * (0.85 + 0.3 * self.rng.f()) * (1.0 + 0.35 * curl.abs().min(2.0));
             if got >= min_len && best.as_ref().is_none_or(|b| score > b.0) {
                 best = Some((score, pts[..k].to_vec()));
@@ -1330,11 +1330,11 @@ impl Gen<'_> {
         Some(pts)
     }
 
-    // ---------- Серпи (композиція як у хромових трайбл-тату) ----------
+    // ---------- Crescents (a composition like chrome tribal tattoos) ----------
 
-    /// Серп: дуга від `(x, y)` у напрямі `a0`, загин `curl`; обидва кінці — голки,
-    /// найширше місце на частці `peak` довжини. Корінь заходить назад на `back`,
-    /// щоб серп проростав крізь батька.
+    /// Crescent: an arc from `(x, y)` in direction `a0`, curl `curl`; both ends are needles,
+    /// widest at fraction `peak` of the length. The root goes back by `back`
+    /// so the crescent grows through its parent.
     #[allow(clippy::too_many_arguments)]
     fn sickle(
         x: f32,
@@ -1363,11 +1363,11 @@ impl Gen<'_> {
             .collect()
     }
 
-    /// Серп лежить у формі й у своєму секторі, а його вістря — на вільному місці.
+    /// The crescent lies in the shape and in its sector, and its tip is in free space.
     fn sickle_ok(&self, pts: &[Pt], gap: f32, need: f32) -> bool {
         let n = pts.len();
         let mut inside = 0;
-        // Лезо майже не заходить за край кадру — вістря мають лишатись видимими.
+        // The blade barely goes past the frame edge — the tips must stay visible.
         let mut out = 0;
         for (i, q) in pts.iter().enumerate() {
             if q.x < 0.0 || q.y < 0.0 || q.x >= self.w || q.y >= self.h {
@@ -1394,7 +1394,7 @@ impl Gen<'_> {
         inside as f32 >= n as f32 * need
     }
 
-    /// Покласти перший серп із кількох спроб, що влазить.
+    /// Place the first crescent, out of several tries, that fits.
     fn try_sickle(
         &mut self,
         tries: usize,
@@ -1403,7 +1403,7 @@ impl Gen<'_> {
     ) -> Option<Vec<Pt>> {
         for k in 0..tries {
             let pts = make(&mut self.rng);
-            // Останні спроби поблажливіші: краще трохи вийти за форму, ніж порожнеча.
+            // The last tries are more lenient: better to go slightly outside the shape than leave a gap.
             let need = if k + 2 >= tries { 0.6 } else { 0.78 };
             if pts.len() > 3 && self.sickle_ok(&pts, gap, need) {
                 self.stamp(&pts);
@@ -1414,12 +1414,12 @@ impl Gen<'_> {
         None
     }
 
-    /// Хромовий трайбл із серпів: «хвіст» знизу форми, з тіла кожного серпа
-    /// проростають наступні (віялом угору), з опуклого боку — пазурі.
-    /// `budget` — скільки великих серпів, `wf` — множник товщини, `lf` — довжини.
+    /// A chrome tribal of crescents: a "tail" from the bottom of the shape, from each crescent's body
+    /// the next ones grow (fanning upwards), claws on the convex side.
+    /// `budget` — how many large crescents, `wf` — thickness multiplier, `lf` — length.
     fn sickle_fill(&mut self, budget: usize, wf: f32, lf: f32) {
         let (gw, gh, g) = (self.guide.gw, self.guide.gh, self.guide.g);
-        // Межі форми у своєму секторі й найнижча точка (для дзеркала — біля осі).
+        // The shape bounds in its sector and the lowest point (for the mirror — near the axis).
         let (mut ymin, mut ymax) = (f32::MAX, f32::MIN);
         let mut low: Option<(f32, f32)> = None;
         let mirror = self.sym == "mirror";
@@ -1443,7 +1443,7 @@ impl Gen<'_> {
         let Some((lx, ly)) = low else {
             return;
         };
-        // Вісь росту: від найнижчої точки до найдальшої точки форми.
+        // Growth axis: from the lowest point to the farthest point of the shape.
         let mut far = (0.0f32, -PI * 0.5);
         for yy in (0..gh).step_by(2) {
             for xx in (0..gw).step_by(2) {
@@ -1459,16 +1459,16 @@ impl Gen<'_> {
         }
         let unit = (ymax - ymin).max(far.0 * 0.85).max(self.thick * 8.0) * 0.68 * lf;
         let curl = 0.6 + 0.8 * self.curl;
-        // Вертикальні форми лишаються вертикальними; бокові ростуть уздовж себе.
+        // Vertical shapes stay vertical; side ones grow along themselves.
         let up = if (far.1 + PI * 0.5).abs() < 0.5 {
             -PI * 0.5
         } else {
             far.1
         };
-        // Широкий зазор між серпами — великі «вікна», як у хромових тату.
+        // A wide gap between crescents — large "windows", like in chrome tattoos.
         let gap = self.thick * 1.4;
-        // Хвіст: довгий серп від нижньої голки вгору.
-        // У дзеркалі ростемо в лівій половині — хвіст нахилений уліво.
+        // Tail: a long crescent from the lower needle upwards.
+        // With the mirror we grow in the left half — the tail leans left.
         let side0 = if mirror { -1.0 } else { self.rng.sign() };
         let tail = self.try_sickle(12, gap, &|r: &mut Rng| {
             let len = unit * r.r(0.75, 0.95);
@@ -1532,7 +1532,7 @@ impl Gen<'_> {
                 }
             }
         }
-        // Вузька форма не вмістила віяла — язики виходять за її межі.
+        // A narrow shape did not fit the fan — the tongues go past its bounds.
         if count * 2 < budget {
             self.slack = true;
             for p in &placed {
@@ -1543,8 +1543,8 @@ impl Gen<'_> {
         }
     }
 
-    /// Язики-серпи вздовж штриха вузької форми: виходять навскіс по черзі
-    /// з обох боків і загинаються вперед по ходу штриха, на кожному — пазурі.
+    /// Crescent tongues along a narrow shape's stroke: they leave at an angle alternately
+    /// on both sides and curl forward along the stroke, each with claws.
     fn sprout(&mut self, pts: &[Pt], bend: f32) {
         let n = pts.len();
         let total: f32 = pts
@@ -1588,7 +1588,7 @@ impl Gen<'_> {
         }
     }
 
-    /// Пазурі: короткі серпи з опуклого боку, загнуті назад.
+    /// Claws: short crescents on the convex side, curled back.
     fn claws(&mut self, par: &[Pt], s2: f32, plen: f32, wf: f32) {
         let k = (0.3 + 1.6 * self.spikes * self.rng.f()).round() as usize;
         let n = par.len();
@@ -1612,14 +1612,14 @@ impl Gen<'_> {
         }
     }
 
-    /// Напрям шляху в точці `i`.
+    /// The path direction at point `i`.
     fn heading(pts: &[Pt], i: usize) -> f32 {
         let (a, b) = (pts[i.saturating_sub(1)], pts[(i + 1).min(pts.len() - 1)]);
         (b.y - a.y).atan2(b.x - a.x)
     }
 
-    /// Деталі леза: відгалуження (рекурсивно), зворотні гачки, тонке «відлуння»
-    /// вздовж опуклого боку й колючки.
+    /// Blade details: branches (recursive), back hooks, a thin "echo"
+    /// along the convex side, and thorns.
     fn branch_out(&mut self, pts: &[Pt], depth: u32, bend: f32) {
         let n = pts.len();
         if n < 8 {
@@ -1634,7 +1634,7 @@ impl Gen<'_> {
             return;
         }
         let det = 0.6 + self.spikes;
-        // Відгалуження: виходять уперед під кутом, загинаються в той самий бік.
+        // Branches: leave forward at an angle and curl the same way.
         if depth < 3 {
             let nb = ((total / (wmax * 7.0)) * det).round().clamp(1.0, 5.0) as usize;
             for _ in 0..nb {
@@ -1663,7 +1663,7 @@ impl Gen<'_> {
                 }
             }
         }
-        // Зворотні гачки: короткі, дивляться назад до кореня.
+        // Back hooks: short, looking back towards the root.
         if depth < 2 {
             let nh = ((total / (wmax * 12.0)) * det).round().clamp(0.0, 3.0) as usize;
             for _ in 0..nh {
@@ -1685,7 +1685,7 @@ impl Gen<'_> {
                 self.try_blade(q.x, q.y, &heads, q.r * 0.7, 0.05, q.r * 2.5, q.r * 2.0, 6);
             }
         }
-        // «Відлуння»: тонке лезо паралельно опуклому боку — дає вузькі просвіти.
+        // "Echo": a thin blade parallel to the convex side — gives narrow gaps.
         if depth == 0 && self.rng.f() < 0.4 + 0.4 * self.spikes {
             let off = -bend * wmax * 2.3;
             let (a, b) = ((n as f32 * 0.15) as usize, (n as f32 * 0.8) as usize);
@@ -1718,8 +1718,8 @@ impl Gen<'_> {
         }
     }
 
-    /// Трайбл уздовж контуру: довгий серп-хребет і «язики полум'я» назовні,
-    /// усі нахилені по ходу хребта й загнуті гачком.
+    /// Tribal along the outline: a long crescent spine and outward "flame tongues",
+    /// all leaning along the spine and curled into a hook.
     fn tribal_spine(&mut self, x: f32, y: f32, hd: f32, len: f32, w: f32, bend: f32) {
         let path = self.curve(x, y, hd, len * 2.0, true, bend, 0.2);
         let n = path.len();
@@ -1740,7 +1740,7 @@ impl Gen<'_> {
             let k = i as usize;
             let (px, py, ph) = path[k];
             let t = k as f32 / (n - 1) as f32;
-            // Назовні — проти градієнта напрямної (він дивиться всередину).
+            // Outward — against the guide gradient (it points inwards).
             let mut side = match self.guide.grad(px, py) {
                 Some((gx, gy)) => {
                     if -ph.sin() * -gx + ph.cos() * -gy >= 0.0 {
@@ -1772,7 +1772,7 @@ impl Gen<'_> {
 
     fn stroke(&mut self, style: &str, x: f32, y: f32, hd: f32) {
         let len = self.len * self.rng.r(0.7, 1.2);
-        // Готичні лінії тонші за трайбл.
+        // Gothic lines are thinner than tribal.
         let w = self.thick * 0.6 * self.rng.r(0.8, 1.2);
         let bend = self.rng.sign();
         match style {
@@ -1796,7 +1796,7 @@ impl Gen<'_> {
                     let t = i as f32 / n as f32;
                     let base = sw * stem(t) * 1.05;
                     let tl = base * self.rng.r(2.8, 4.5);
-                    // Шип троянди: широка основа, кінчик загнутий уперед.
+                    // A rose thorn: a wide base, the tip curled forward.
                     let a = th + side * self.rng.r(0.95, 1.3);
                     let (mx, my) = (tx + a.cos() * tl * 0.5, ty + a.sin() * tl * 0.5);
                     let b = th + side * 0.45;
@@ -1854,7 +1854,7 @@ impl Gen<'_> {
                     }
                     if acc > next_barb {
                         next_barb += period * self.rng.r(2.2, 3.4);
-                        // Колючка: два дроти, скручені хрестом, з гострими кінцями.
+                        // A barb: two wires twisted into a cross, with sharp ends.
                         for a in [ph + 0.9, ph - 0.9] {
                             let l = w * 1.4;
                             self.els.push(El::Stroke(vec![
@@ -1945,7 +1945,7 @@ impl Gen<'_> {
             }
             "flourish" => {
                 let mut path = self.curve(x, y, hd, len, true, bend, 0.0);
-                // Завиток на кінці: кривизна наростає.
+                // A curl at the end: the curvature grows.
                 let &(mut ex, mut ey, mut eh) = path.last().expect("path");
                 let turn = Self::turn_at(&path, path.len() - 1, bend);
                 let step = (self.thick * 0.3).max(1.0);
@@ -1957,7 +1957,7 @@ impl Gen<'_> {
                     ey += eh.sin() * step;
                     path.push((ex, ey, eh));
                 }
-                // Широке перо під 45°: товщина залежить від напряму.
+                // A broad pen at 45°: thickness depends on direction.
                 let pts = Self::taper(&path, w * 1.1, |t, hd| {
                     let nib = 0.22 + 0.78 * (hd - PI / 4.0).sin().abs();
                     nib * ((PI * t.min(0.97)).sin().powf(0.35) * (1.0 - t * 0.7))
@@ -1965,7 +1965,7 @@ impl Gen<'_> {
                 self.els.push(El::Stroke(pts));
             }
             _ => {
-                // Блискітки: зірки, орбіти, крапки.
+                // Sparkles: stars, orbits, dots.
                 let r = w * self.rng.r(1.5, 5.0);
                 self.els.push(El::Star {
                     x,
@@ -1999,7 +1999,7 @@ impl Gen<'_> {
     }
 }
 
-/// Дзеркальні/обертальні копії.
+/// Mirrored/rotated copies.
 fn symmetrize(els: Vec<El>, mode: &str, n: usize, cx: f32, cy: f32) -> Vec<El> {
     let tf = |e: &El, f: &dyn Fn(f32, f32) -> (f32, f32), flip: bool, da: f32| -> El {
         let ra = |r: f32| if flip { -r } else { r } + da;
@@ -2081,7 +2081,7 @@ fn symmetrize(els: Vec<El>, mode: &str, n: usize, cx: f32, cy: f32) -> Vec<El> {
                             a,
                         ));
                     }
-                    // Калейдоскоп: кожен сектор ще й віддзеркалений.
+                    // Kaleidoscope: each sector is mirrored as well.
                     if kal {
                         out.push(tf(
                             e,
@@ -2103,9 +2103,9 @@ fn symmetrize(els: Vec<El>, mode: &str, n: usize, cx: f32, cy: f32) -> Vec<El> {
     all
 }
 
-/// «Надування» силуету: розв'язок lap(u) = -1 всередині, u = 0 зовні.
-/// Каскадна мультисітка: груба сітка сходиться за сотні ітерацій, кожен
-/// дрібніший рівень лише доуточнює її (у клітинках свого рівня u множиться на 4).
+/// "Inflating" the silhouette: solve lap(u) = -1 inside, u = 0 outside.
+/// Cascaded multigrid: the coarse grid converges in hundreds of iterations, each
+/// finer level only refines it (in its own level's cells u is multiplied by 4).
 fn inflate(inside: &[bool], w: usize, h: usize) -> Vec<f32> {
     let mut lv = vec![(inside.to_vec(), w, h)];
     while lv.len() < 9 {
@@ -2170,25 +2170,25 @@ fn inflate(inside: &[bool], w: usize, h: usize) -> Vec<f32> {
     u
 }
 
-// ---------- Растеризація ----------
+// ---------- Rasterisation ----------
 
-/// Поле відстаней усього орнаменту. Різні елементи зливаються гладким мінімумом —
-/// між гілкою й тілом виростає перетинка, як у краплі рідкого металу.
-/// Висота — фаска від краю, нормалі рахуються з висоти.
+/// The distance field of the whole ornament. Elements merge by a smooth minimum —
+/// a web grows between a branch and the body, like in a drop of liquid metal.
+/// Height — a bevel from the edge; normals are computed from the height.
 struct Raster {
     w: usize,
     h: usize,
-    /// Відстань до краю (від'ємна всередині), у пікселях.
+    /// Distance to the edge (negative inside), in pixels.
     d: Vec<f32>,
-    /// Точна відстань поточного елемента (зливається з рештою в `end`).
+    /// The exact distance of the current element (merged with the rest in `end`).
     tmp: Vec<f32>,
-    /// Рамка, яку зачепив поточний елемент.
+    /// The frame the current element touched.
     tb: (usize, usize, usize, usize),
-    /// Розмір перетинок.
+    /// Web size.
     k: f32,
     cov: Vec<f32>,
     hgt: Vec<f32>,
-    /// Відстань до краю всередині (пікселі).
+    /// Distance to the edge inside (pixels).
     dep: Vec<f32>,
 }
 
@@ -2223,8 +2223,8 @@ impl Raster {
         t.3 = t.3.max(y + 1);
     }
 
-    /// Злити поточний елемент із рештою гладким мінімумом — між лезами
-    /// виростає перетинка, як у краплі рідкого металу.
+    /// Merge the current element with the rest by a smooth minimum — a web grows
+    /// between the blades, like in a drop of liquid metal.
     fn end(&mut self) {
         let (x0, y0, x1, y1) = self.tb;
         if x0 >= x1 {
@@ -2247,9 +2247,9 @@ impl Raster {
         self.tb = (usize::MAX, usize::MAX, 0, 0);
     }
 
-    /// Покриття й висота з поля відстаней. Силует «надувається» як кулька
-    /// (рівняння Пуассона, висота — корінь розв'язку): гладкий рідкий метал без
-    /// складок на перетинах. `liquid` додає хвилі на поверхні.
+    /// Coverage and height from the distance field. The silhouette is "inflated" like a balloon
+    /// (the Poisson equation, height — the root of the solution): smooth liquid metal without
+    /// creases at intersections. `liquid` adds waves on the surface.
     fn finish(&mut self, liquid: f32, seed: f32) {
         self.cov = self.d.iter().map(|&d| (0.5 - d).clamp(0.0, 1.0)).collect();
         let w = self.w;
@@ -2283,7 +2283,7 @@ impl Raster {
         );
     }
 
-    /// Нормаль поверхні з карти висоти.
+    /// The surface normal from the height map.
     fn normal(&self, x: usize, y: usize) -> [f32; 3] {
         let at = |xx: usize, yy: usize| self.hgt[yy * self.w + xx];
         let (xl, xr) = (x.saturating_sub(1), (x + 1).min(self.w - 1));
@@ -2348,7 +2348,7 @@ impl Raster {
                 let (dx, dy) = ((x as f32 + 0.5 - cx) / r, (y as f32 + 0.5 - cy) / r);
                 let (u, v) = (dx * c + dy * s, -dx * s + dy * c);
                 let q = (u.abs().powf(2.0 / 3.0) + v.abs().powf(2.0 / 3.0)).powf(1.5);
-                // Астроїда: промені тонкі, тож відстань стиснута.
+                // Astroid: the rays are thin, so the distance is compressed.
                 let d = (q - 1.0) * r * 0.3;
                 if d < self.k {
                     self.put(x, y, d);
@@ -2395,8 +2395,8 @@ impl Raster {
     }
 }
 
-/// Студія, що відбивається в хромі: смуги неба й підлоги за висотою променя
-/// й вертикальні софтбокси збоку. `r` — відбитий промінь (y униз, z до глядача).
+/// The studio reflected in the chrome: sky and floor bands by the ray height
+/// and vertical softboxes at the side. `r` — the reflected ray (y down, z towards the viewer).
 fn chrome_env(r: [f32; 3]) -> [f32; 3] {
     const STOPS: [(f32, f32); 13] = [
         (-1.0, 0.1),
@@ -2442,7 +2442,7 @@ fn chrome_env(r: [f32; 3]) -> [f32; 3] {
     [v * 0.97, v * 0.98, v]
 }
 
-/// Напівшлях світла й погляду — для дзеркального відблиску.
+/// The half vector of light and view — for the specular highlight.
 const HALF: [f32; 3] = [-0.2685, -0.3692, 0.8897];
 
 impl Effect for Ornaments {
@@ -2461,7 +2461,7 @@ impl Effect for Ornaments {
         let (guide, (cx, cy)) = build_guide(p, &src, wf, hf);
         let style = p.text("style");
         let follow = p.text("follow");
-        // Текст не віддзеркалюємо — інакше він перестане читатись.
+        // Text is not mirrored — otherwise it would no longer read.
         let sym = if p.text("guide") == "text" {
             "none"
         } else {
@@ -2494,7 +2494,7 @@ impl Effect for Ornaments {
             cy,
             els: Vec::new(),
         };
-        // Тонка форма (літери, лінії ескізу) — тонші штрихи.
+        // A thin shape (letters, sketch lines) — thinner strokes.
         let raw_thick = gn.thick;
         gn.thick = gn.thick.min(guide.feat * 0.3).max(1.0);
         let per = match sym {
@@ -2504,7 +2504,7 @@ impl Effect for Ornaments {
             "mirror" => 0.55,
             _ => 1.0,
         };
-        // Менше, але виразніших штрихів: трайбл сам розгалужується.
+        // Fewer but bolder strokes: the tribal branches by itself.
         let dense = match style {
             "tribal" => 1.0,
             "barbed" => 0.8,
@@ -2518,9 +2518,9 @@ impl Effect for Ornaments {
         const STYLE_MIX: [&str; 5] = ["tribal", "thorns", "sigil", "flourish", "sparkles"];
         let grown = matches!(style, "tribal" | "mixed");
         if grown {
-            // Трайбл заповнює форму: стовбури ростуть, поки є вільне місце.
+            // Tribal fills the shape: trunks grow while there is free space.
             gn.outline = follow == "outline";
-            // Вузька форма — леза по скелету, решту місця доростить заповнення.
+            // A narrow shape — blades along the skeleton; the fill grows the rest of the space.
             if guide.feat < raw_thick * 7.0 && follow != "outline" {
                 gn.slack = true;
                 gn.skeleton_fill(raw_thick);
@@ -2541,7 +2541,7 @@ impl Effect for Ornaments {
                 _ => i % 2 == 1,
             };
             gn.outline = outline;
-            // Насінина: біля краю (контур) або глибше всередині форми (заливка).
+            // Seed: near the edge (outline) or deeper inside the shape (fill).
             let mut found: Option<(f32, f32, f32)> = None;
             let mut tries = 0;
             for _ in 0..120 {
@@ -2570,7 +2570,7 @@ impl Effect for Ornaments {
             let Some((x, y, _)) = found else {
                 continue;
             };
-            // Напрям: уздовж контуру або від центру назовні — штрихи «розходяться».
+            // Direction: along the outline or outwards from the centre — the strokes "diverge".
             let hd = match (outline, guide.grad(x, y)) {
                 (true, Some((gx, gy))) => gx.atan2(-gy) + if gn.rng.f() < 0.5 { PI } else { 0.0 },
                 _ => {
@@ -2590,7 +2590,7 @@ impl Effect for Ornaments {
             gn.stroke(st, x, y, hd);
         }
         if style != "sparkles" {
-            // Спалахи-зірочки біля кінчиків — у кожному стилі, у «змішаному» їх більше.
+            // Star flashes near the tips — in every style, more of them in "mixed".
             let tips: Vec<(f32, f32)> = gn
                 .els
                 .iter()
@@ -2617,9 +2617,9 @@ impl Effect for Ornaments {
             }
         }
         let els = symmetrize(std::mem::take(&mut gn.els), sym, nsym, cx, cy);
-        // Растеризація.
+        // Rasterisation.
         let (wu, hu) = (w as usize, h as usize);
-        // Тонкі готичні лінії не мають розпливатись — їм злиття слабше.
+        // Thin gothic lines must not blur out — weaker merging for them.
         let melt = (p.num("melt") / 100.0) as f32
             * match style {
                 "tribal" | "mixed" => 0.7,
@@ -2673,7 +2673,7 @@ impl Effect for Ornaments {
             (p.num("liquid") / 100.0) as f32,
             (seed % 1000) as f32 * 0.37,
         );
-        // Кольори ліній.
+        // Line colours.
         let finish = p.text("finish");
         let cmode = p.text("color");
         let cols = ramp_colors(ctx.palette);
@@ -2724,14 +2724,14 @@ impl Effect for Ornaments {
                     tint
                 }
                 _ => {
-                    // Дзеркальне відбиття студії.
+                    // The studio's specular reflection.
                     let r = [
                         2.0 * n[2] * n[0],
                         2.0 * n[2] * n[1],
                         2.0 * n[2] * n[2] - 1.0,
                     ];
                     let ch = chrome_env(r);
-                    // Темний обідок тримає силует на світлому тлі.
+                    // A dark rim keeps the silhouette on a light background.
                     let rim = 0.35 + 0.65 * (ras.dep[i] / 1.5).min(1.0);
                     let t = mix3([1.0; 3], tint, if cmode == "white" { 0.0 } else { 0.65 });
                     [
@@ -2750,7 +2750,7 @@ impl Effect for Ornaments {
             }
             (c, cov)
         };
-        // Сяйво: розмиті кольори на зменшеній сітці.
+        // Glow: blurred colours on a reduced grid.
         let glow = (p.num("glow") / 100.0) as f32 * if anim == "pulse" { pulse } else { 1.0 };
         let q = 4usize;
         let (lw, lh) = (wu.div_ceil(q), hu.div_ceil(q));
@@ -2810,7 +2810,7 @@ impl Effect for Ornaments {
                     o[ch] = 1.0 - (1.0 - o[ch].clamp(0.0, 1.0)) * (1.0 - gk);
                 }
             }
-            // Спалахи: тонкий хрест променів і м'яке ядро.
+            // Flashes: a thin cross of rays and a soft core.
             for &(fx, fy, r) in &flares {
                 let (dx, dy) = ((x as f32 + 0.5 - fx).abs(), (y as f32 + 0.5 - fy).abs());
                 if dx > r || dy > r {
@@ -2880,7 +2880,7 @@ mod tests {
             let out = run(base.clone().with("style", *s));
             assert!(changed(&out) > 50, "style {s}");
         }
-        // Контур пера: замкнений і незамкнений; порожній чи зіпсований — без паніки.
+        // A pen path: closed and open; empty or broken — no panic.
         let line: Vec<[f32; 2]> = (0..40)
             .map(|i| {
                 let t = i as f32 / 40.0 * TAU;
@@ -2901,7 +2901,7 @@ mod tests {
         for junk in ["", "x;1,2", "c;nan,1;2,3", "c;0.5,0.5"] {
             run(base.clone().with("guide", "path").with("guidePath", junk));
         }
-        // Порожній ескіз: нічого не малюємо, але й не падаємо.
+        // An empty sketch: we draw nothing, but we do not crash either.
         let out = run(base.with("guide", "file"));
         assert_eq!(changed(&out), 0);
     }
@@ -2920,7 +2920,7 @@ mod tests {
                 diff += (a[0] as i32 - b[0] as i32).unsigned_abs() as u64;
             }
         }
-        // Освітлення не симетричне (світло зліва-згори), тож лише форма.
+        // The lighting is not symmetric (light from the top left), so only the shape.
         let mean = diff as f64 / (w as f64 * h as f64 / 2.0);
         assert!(mean < 40.0, "mean diff {mean}");
     }

@@ -1,4 +1,4 @@
-//! Рухомі накладання: цифровий дощ, пил у світлі, кіноплівка, VHS, глітч-спалахи.
+//! Moving overlays: digital rain, dust in the light, film, VHS, glitch bursts.
 use super::{
     Src, TAU, brightest, frame_seed, luma, mix3, ramp, ramp_colors, render, rgb, rnd, smoothstep,
 };
@@ -15,7 +15,7 @@ const PALETTE_ONLY: Features = Features {
     lum: false,
 };
 
-// ---------- Цифровий дощ ----------
+// ---------- Digital rain ----------
 
 pub struct DigitalRain;
 
@@ -72,7 +72,7 @@ impl Effect for DigitalRain {
         let chars: Vec<char> = rain_chars(p.text("glyphs")).chars().collect();
         let glyphs: Vec<Bitmap> = chars.iter().map(|&c| glyph_cell(font, c, gw, gh)).collect();
         let src = Src::new(img);
-        // Середня яскравість клітинок.
+        // The average brightness of the cells.
         let cell_l: Vec<f32> = (0..cols * rows)
             .into_par_iter()
             .map(|i| {
@@ -96,7 +96,7 @@ impl Effect for DigitalRain {
         let len = rows as f32 + trail;
         let seed = ctx.seed;
         let phase = ctx.phase;
-        // Краплі кожної колонки: (зсув, швидкість-множник).
+        // The drops of each column: (offset, speed multiplier).
         let drops: Vec<Vec<(f32, f32)>> = (0..cols)
             .map(|c| {
                 let n = 1 + (density * 2.99) as u32;
@@ -129,7 +129,7 @@ impl Effect for DigitalRain {
             }
             let base = infl * lum.powf(1.2) * 0.55;
             let lit = t * (1.0 - infl + infl * (0.3 + 0.7 * lum));
-            // Заповнення: символи всюди, яскравість — від фото, а дощ підсвічує колонки.
+            // Fill: symbols everywhere, brightness from the photo, and the rain lights up the columns.
             let filled = lum * (0.3 + 0.95 * t);
             let i = base.max(lit) * (1.0 - fill) + filled * fill;
             let flick = rnd(c, r, seed ^ 0xF1);
@@ -165,7 +165,7 @@ impl Effect for DigitalRain {
     }
 }
 
-// ---------- Пил у світлі ----------
+// ---------- Dust in the light ----------
 
 pub struct FloatingDust;
 
@@ -192,7 +192,7 @@ static DUST_META: EffectMeta = EffectMeta {
     ],
 };
 
-/// Частинка: центр, радіус, яскравість.
+/// A particle: centre, radius, brightness.
 struct Speck {
     x: f32,
     y: f32,
@@ -255,7 +255,7 @@ impl Effect for FloatingDust {
             .collect();
         let tint = brightest(ctx.palette);
         let src = Src::new(img);
-        // Кошики 64 px: кожен знає частинки, що його зачіпають.
+        // 64 px bins: each knows the particles touching it.
         let bin = 64.0f32;
         let (bw, bh) = ((wf / bin).ceil() as usize, (hf / bin).ceil() as usize);
         let mut bins: Vec<Vec<u32>> = vec![Vec::new(); bw * bh];
@@ -286,7 +286,7 @@ impl Effect for FloatingDust {
                 if d >= 1.0 {
                     continue;
                 }
-                // Диск боке: м'який край і світліший обідок у великих частинок.
+                // A bokeh disc: a soft edge and a lighter rim on large particles.
                 let disk = smoothstep(1.0, 1.0 - soft, d);
                 let rim = smoothstep(0.55, 0.92, d) * (1.0 - smoothstep(0.92, 1.0, d)) * 0.35;
                 acc += s.b * (disk * 0.75 + rim * (s.r / (base_r + 1.0)).min(1.0));
@@ -302,7 +302,7 @@ impl Effect for FloatingDust {
     }
 }
 
-// ---------- Кіноплівка ----------
+// ---------- Film ----------
 
 pub struct FilmProjector;
 
@@ -346,12 +346,12 @@ impl Effect for FilmProjector {
             (rnd(0, 2, fs) - 0.5) * weave * side * 0.012,
         );
         let gain = 1.0 + (rnd(0, 3, fs) - 0.5) * flicker * 0.3;
-        // Засвітка: пляма, що повільно кружляє біля правого верхнього кута.
+        // Light leak: a spot slowly circling near the top right corner.
         let a = TAU * phase;
         let (lx, ly) = (wf * (0.88 + 0.12 * a.cos()), hf * (0.18 + 0.22 * a.sin()));
         let lr = side * 0.65;
         let li = leak * (0.65 + 0.35 * (TAU * phase * 2.0).sin());
-        // Пил: плями цього кадру.
+        // Dust: this frame's specks.
         let nd = (dust * 70.0) as u32;
         let specks: Vec<(f32, f32, f32, f32)> = (0..nd)
             .map(|i| {
@@ -360,7 +360,7 @@ impl Effect for FilmProjector {
                 (rnd(i, 11, fs) * wf, rnd(i, 12, fs) * hf, r, tone)
             })
             .collect();
-        // Подряпини тримаються кілька кадрів (6 груп за цикл).
+        // Scratches last several frames (6 groups per cycle).
         let group = (phase * 6.0) as u32;
         let ns = (scratch * 4.0).round() as u32;
         let scratches: Vec<(f32, f32)> = (0..ns)
@@ -377,7 +377,7 @@ impl Effect for FilmProjector {
             for ch in &mut c {
                 *ch *= gain;
             }
-            // Вицвітання: підняті тіні, теплий тон.
+            // Fading: lifted shadows, a warm tone.
             c = [
                 c[0] * (1.0 - fade * 0.12) + fade * 0.07,
                 c[1] * (1.0 - fade * 0.15) + fade * 0.05,
@@ -429,7 +429,7 @@ impl Effect for FilmProjector {
     }
 }
 
-// ---------- VHS-трекінг ----------
+// ---------- VHS tracking ----------
 
 pub struct VhsTracking;
 
@@ -474,7 +474,7 @@ impl Effect for VhsTracking {
         let band_y = ((phase * speed + 0.3).rem_euclid(1.0) * 1.3 - 0.15) * hf;
         let band_h = hf * 0.09;
         let line = (hf / 360.0).max(2.0);
-        // Зсув кожного рядка: тремтіння + смуга трекінгу + шум перемикання головок унизу.
+        // Each row's offset: jitter + the tracking band + head-switching noise at the bottom.
         let shift: Vec<f32> = (0..h)
             .map(|y| {
                 let yf = y as f32;
@@ -497,7 +497,7 @@ impl Effect for VhsTracking {
             let sx = x as f32 + 0.5 - shift[y as usize];
             let c = rgb(src.sample(sx, yf));
             let yv = luma(c);
-            // Колір (I, Q) розмитий по горизонталі й зсунутий праворуч.
+            // Colour (I, Q) blurred horizontally and shifted to the right.
             let (mut ci, mut cq) = (0.0, 0.0);
             for k in 0..5 {
                 let o = rgb(src.sample(sx - spread * (k as f32 * 0.5 + 0.5), yf));
@@ -530,7 +530,7 @@ impl Effect for VhsTracking {
     }
 }
 
-// ---------- Глітч-спалахи ----------
+// ---------- Glitch bursts ----------
 
 pub struct GlitchBursts;
 
@@ -561,14 +561,14 @@ impl Effect for GlitchBursts {
         let wf = w as f32;
         let fs = frame_seed(ctx.seed, ctx.phase);
         let freq = (p.num("frequency") / 100.0) as f32;
-        // Кадр 0 — завжди чистий: статичний вигляд шару без анімації.
+        // Frame 0 is always clean: the layer's static look without animation.
         if ctx.phase == 0.0 || rnd(0, 0, fs) >= freq {
             return img.clone();
         }
         let s = (p.num("intensity") / 100.0) as f32 * (0.4 + 0.6 * rnd(0, 1, fs));
         let n = (p.num("slices").round() as u32).max(2);
         let split = (p.num("split") / 100.0) as f32 * s * wf * 0.02;
-        // Межі смуг і їхні зсуви.
+        // Band bounds and their offsets.
         let mut cuts: Vec<f32> = (0..n - 1).map(|i| rnd(i, 2, fs)).collect();
         cuts.sort_by(f32::total_cmp);
         let shifts: Vec<f32> = (0..n)

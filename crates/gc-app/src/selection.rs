@@ -1,4 +1,4 @@
-//! Виділення області: фігура (прямокутник / еліпс / ласо / перо) з розтушовуванням → маска документа.
+//! Area selection: a shape (rectangle / ellipse / lasso / pen) with feathering → a document mask.
 pub use gc_core::path::{PenNode, Pt, coverage, pen_polyline};
 use gc_core::{Image, Mask};
 use std::sync::Arc;
@@ -14,22 +14,22 @@ pub enum Shape {
         b: Pt,
     },
     Lasso(Vec<Pt>),
-    /// Контур пера; `round` 0–1 перетворює кутові вузли на дуги.
+    /// A pen path; `round` 0–1 turns corner nodes into arcs.
     Pen {
         nodes: Vec<PenNode>,
         round: f32,
     },
-    /// Ділянка пікселів документа: чарівна паличка, сума чи різниця фігур.
+    /// An area of document pixels: magic wand, union or difference of shapes.
     Pixels(Arc<PixelArea>),
 }
 
-/// Як поєднати нове виділення з наявним.
+/// How to combine a new selection with the existing one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SelOp {
     Replace,
-    /// Shift: додати.
+    /// Shift: add.
     Add,
-    /// Alt: відняти.
+    /// Alt: subtract.
     Subtract,
 }
 
@@ -45,17 +45,17 @@ impl SelOp {
     }
 }
 
-/// Покриття 0–255 у розмірі документа й контур для «мурах».
+/// Coverage 0–255 at document size and the outline for the "marching ants".
 #[derive(Debug, PartialEq)]
 pub struct PixelArea {
     pub width: u32,
     pub height: u32,
     pub data: Vec<u8>,
-    /// Відрізки межі (координати документа), уже об'єднані в довгі лінії.
+    /// Border segments (document coordinates), already merged into long lines.
     pub outline: Vec<[Pt; 2]>,
 }
 
-/// Найбільше відрізків контуру: далі контур рахується на грубшій сітці.
+/// The most outline segments: beyond that the outline is computed on a coarser grid.
 const MAX_OUTLINE: usize = 40_000;
 
 impl PixelArea {
@@ -77,8 +77,8 @@ impl PixelArea {
     }
 }
 
-/// Межа ділянки (значення > 127) на сітці з кроком `k` пікселів: горизонтальні й вертикальні
-/// відрізки, сусідні — злиті.
+/// The border of the area (values > 127) on a grid with a `k` pixel step: horizontal and vertical
+/// segments, neighbouring ones merged.
 fn outline(data: &[u8], w: u32, h: u32, k: u32) -> Vec<[Pt; 2]> {
     let (gw, gh) = (w.div_ceil(k), h.div_ceil(k));
     let inside = |x: i64, y: i64| -> bool {
@@ -127,8 +127,8 @@ fn outline(data: &[u8], w: u32, h: u32, k: u32) -> Vec<[Pt; 2]> {
     out
 }
 
-/// Чарівна паличка: пікселі, колір яких відрізняється від клацнутого не більше ніж на
-/// `tolerance` (за найбільшою різницею каналів RGB); `contiguous` — лише зв'язна ділянка.
+/// Magic wand: pixels whose colour differs from the clicked one by at most
+/// `tolerance` (by the largest RGB channel difference); `contiguous` — the connected area only.
 pub fn magic_wand(img: &Image, at: [u32; 2], tolerance: u8, contiguous: bool) -> PixelArea {
     let (w, h) = img.dimensions();
     let mut data = vec![0u8; (w * h) as usize];
@@ -149,7 +149,7 @@ pub fn magic_wand(img: &Image, at: [u32; 2], tolerance: u8, contiguous: bool) ->
         }
         return PixelArea::new(w, h, data);
     }
-    // Заливка рядками: стек початкових точок.
+    // Scanline fill: a stack of seed points.
     let (wu, hu) = (w as usize, h as usize);
     let mut stack = vec![(at[0] as usize, at[1] as usize)];
     while let Some((x, y)) = stack.pop() {
@@ -186,7 +186,7 @@ pub fn magic_wand(img: &Image, at: [u32; 2], tolerance: u8, contiguous: bool) ->
 #[derive(Clone, Debug, PartialEq)]
 pub struct Selection {
     pub shape: Shape,
-    /// Радіус розтушовування, пікселі документа.
+    /// Feather radius, document pixels.
     pub feather: f32,
     pub inverted: bool,
 }
@@ -201,7 +201,7 @@ fn bounds(a: Pt, b: Pt) -> (Pt, Pt) {
 }
 
 impl Shape {
-    /// Контур як багатокутник (координати документа).
+    /// The outline as a polygon (document coordinates).
     pub fn polygon(&self) -> Vec<Pt> {
         match self {
             Shape::Rect { a, b } => {
@@ -225,7 +225,7 @@ impl Shape {
         }
     }
 
-    /// Чи достатньо велика фігура, щоб бути виділенням (а не випадковим кліком).
+    /// Whether a shape is large enough to be a selection (and not an accidental click).
     pub fn is_meaningful(&self) -> bool {
         if let Shape::Pixels(a) = self {
             return a.data.iter().any(|&v| v > 127);
@@ -243,7 +243,7 @@ impl Shape {
     }
 }
 
-/// Розмиття ≈ гаусом (3 проходи box blur по рядках і стовпцях).
+/// A blur ≈ Gaussian (3 box blur passes over rows and columns).
 fn blur(buf: &mut [f32], w: usize, h: usize, sigma: f32) {
     if sigma < 0.5 {
         return;
@@ -254,7 +254,7 @@ fn blur(buf: &mut [f32], w: usize, h: usize, sigma: f32) {
             continue;
         }
         let norm = 1.0 / (2 * r + 1) as f32;
-        // По рядках buf → tmp.
+        // Rows buf → tmp.
         for y in 0..h {
             let line = &buf[y * w..(y + 1) * w];
             let out = &mut tmp[y * w..(y + 1) * w];
@@ -265,7 +265,7 @@ fn blur(buf: &mut [f32], w: usize, h: usize, sigma: f32) {
                 acc += at(x as isize + r as isize + 1) - at(x as isize - r as isize);
             }
         }
-        // По стовпцях tmp → buf.
+        // Columns tmp → buf.
         for x in 0..w {
             let at = |i: isize| tmp[i.clamp(0, h as isize - 1) as usize * w + x];
             let mut acc: f32 = (-(r as isize)..=r as isize).map(at).sum();
@@ -294,7 +294,7 @@ impl Selection {
             Shape::Pixels(_) => vec![0.0; (w * h) as usize],
             s => coverage(&s.polygon(), w, h),
         };
-        // Розмиття з радіусом `feather` (σ ≈ радіус / 2).
+        // A blur with radius `feather` (σ ≈ radius / 2).
         blur(&mut cov, w as usize, h as usize, self.feather / 2.0);
         let data = cov
             .into_iter()
@@ -312,7 +312,7 @@ impl Selection {
 }
 
 impl Selection {
-    /// Поєднати з новим виділенням (`Replace` — просто нове). Порожній результат — `None`.
+    /// Combine with a new selection (`Replace` — just the new one). An empty result — `None`.
     pub fn combine(
         old: Option<&Selection>,
         op: SelOp,
@@ -363,7 +363,7 @@ mod tests {
         let m = cut.mask(40, 20);
         assert_eq!((m.get(2, 5), m.get(7, 5), m.get(25, 5)), (0, 255, 255));
         assert!(Selection::combine(Some(&one), SelOp::Subtract, one.clone(), 40, 20).is_none());
-        // Контур — 2 прямокутники по 4 сторони після вирізання.
+        // The outline — 2 rectangles of 4 sides after cutting out.
         let Shape::Pixels(a) = &cut.shape else {
             panic!()
         };
@@ -375,7 +375,7 @@ mod tests {
 
     #[test]
     fn magic_wand_fills_similar_connected_pixels() {
-        // Два однакові червоні квадрати, розділені синім.
+        // Two identical red squares separated by blue.
         let img = Image::from_fn(30, 10, |x, _| {
             if (10..20).contains(&x) {
                 image::Rgba([0, 0, 255, 255])
@@ -433,9 +433,9 @@ mod tests {
         let hard = Selection::new(tri.clone(), 0.0).mask(40, 40);
         assert!((sum(&hard) - 800.0).abs() < 2.0);
         let soft = Selection::new(tri, 8.0).mask(40, 40);
-        // Розтушовування майже не змінює площу всередині, але пом'якшує край.
+        // Feathering barely changes the area inside, but softens the edge.
         assert!(soft.get(19, 19) > 40 && soft.get(19, 19) < 215);
-        // (22, 22) — за ~3,5 px від гіпотенузи зовні.
+        // (22, 22) — ~3.5 px outside the hypotenuse.
         assert!(soft.get(22, 22) > 0 && hard.get(22, 22) == 0);
     }
 
@@ -452,8 +452,8 @@ mod tests {
     fn pen_square_and_rounding() {
         let hard = Selection::new(square(0.0), 0.0).mask(40, 40);
         assert!((sum(&hard) - 32.0 * 32.0).abs() < 1.0);
-        // Повне заокруглення: кути стають дугами, площа менша за квадрат,
-        // але більша за вписане коло.
+        // Full rounding: corners become arcs, the area is smaller than the square
+        // but larger than the inscribed circle.
         let round = Selection::new(square(1.0), 0.0).mask(40, 40);
         let a = sum(&round);
         assert!(
@@ -466,7 +466,7 @@ mod tests {
 
     #[test]
     fn pen_smooth_nodes_bulge() {
-        // Два гладкі вузли з ручками вгору / вниз — «лінза» замість відрізка.
+        // Two smooth nodes with handles up / down — a "lens" instead of a segment.
         let lens = Shape::Pen {
             nodes: vec![
                 PenNode::smooth([5.0, 20.0], [0.0, -14.0]),
@@ -479,7 +479,7 @@ mod tests {
         assert_eq!(m.get(20, 20), 255);
         assert_eq!(m.get(20, 2), 0);
         assert!(sum(&m) > 300.0);
-        // Незамкнений контур: перша й остання точки — вузли.
+        // An open path: the first and last points are nodes.
         let open = pen_polyline(
             &[PenNode::corner([0.0, 0.0]), PenNode::corner([9.0, 0.0])],
             1.0,

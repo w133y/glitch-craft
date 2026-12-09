@@ -1,11 +1,11 @@
-//! Секція «Рух» шару-ефекту: кипіння візерунка й коливання параметрів у анімації.
+//! The "Motion" section of an effect layer: pattern boiling and parameter oscillation in the animation.
 use super::widgets;
 use crate::i18n::I18n;
 use crate::theme;
 use eframe::egui::{self, RichText};
 use gc_core::{Control, EffectInstance, Lfo, Wave};
 
-/// Поля налаштувань шару, які можна коливати: (шлях, діапазон, типові «від» / «до»).
+/// Layer settings fields that can oscillate: (path, range, default "from" / "to").
 const FIELDS: [(&str, f64, f64, f64, f64); 11] = [
     ("opacity", 0.0, 1.0, 1.0, 0.3),
     ("lum_threshold", -1.0, 1.0, -0.2, 0.2),
@@ -20,7 +20,7 @@ const FIELDS: [(&str, f64, f64, f64, f64); 11] = [
     ("post.tint.opacity", 0.0, 100.0, 0.0, 80.0),
 ];
 
-/// Діапазон і типові значення цілі: контрол ефекту або поле налаштувань.
+/// The target's range and defaults: an effect control or a settings field.
 fn target_info(e: &EffectInstance, target: &str) -> (f64, f64, f64, f64) {
     if let Some(c) =
         gc_algos::get(&e.algo_id).and_then(|f| f.meta().controls.iter().find(|c| c.id == target))
@@ -44,7 +44,7 @@ fn target_info(e: &EffectInstance, target: &str) -> (f64, f64, f64, f64) {
         .map_or((-1000.0, 1000.0, 0.0, 1.0), |f| (f.1, f.2, f.3, f.4))
 }
 
-/// Підпис цілі: назва контролу або перекладене поле.
+/// The target label: the control name or the translated field.
 fn target_label(t: &I18n, e: &EffectInstance, target: &str) -> String {
     if let Some(c) =
         gc_algos::get(&e.algo_id).and_then(|f| f.meta().controls.iter().find(|c| c.id == target))
@@ -56,7 +56,7 @@ fn target_label(t: &I18n, e: &EffectInstance, target: &str) -> String {
     if v == key { target.to_string() } else { v }
 }
 
-/// Увімкнути пост-ефект, якщо коливання керує його полем (інакше рух не видно).
+/// Turn on the post effect if the oscillation drives its field (otherwise the motion is not visible).
 fn enable_post(e: &mut EffectInstance, target: &str) {
     match target.split('.').nth(1) {
         Some("glow") if target.starts_with("post.") => e.post.glow.enabled = true,
@@ -70,7 +70,7 @@ fn enable_post(e: &mut EffectInstance, target: &str) {
     }
 }
 
-/// Кількість активних частин руху (для заголовка секції).
+/// The number of active motion parts (for the section heading).
 pub fn active_count(e: &EffectInstance) -> usize {
     (e.motion.boil > 0) as usize + e.motion.lfos.len()
 }

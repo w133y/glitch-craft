@@ -1,7 +1,7 @@
-//! Хвиля 6 — генератори: плитки Трюше, мозаїка Пенроуза, ізометричні куби,
-//! фігури Хладні, філотаксис, світлові стрічки, потік частинок, рідкий онікс,
-//! жилкування листка, голографічна сітка, світлові плями крізь листя й папір.
-//! Розміри задано відносно коротшої сторони кадру.
+//! Wave 6 — generators: Truchet tiles, Penrose mosaic, isometric cubes,
+//! Chladni figures, phyllotaxis, light ribbons, particle flow, liquid onyx,
+//! leaf venation, holographic grid, light spots through leaves, and paper.
+//! Sizes are relative to the shorter side of the frame.
 use super::{
     Rng, Src, TAU, blur1, gauss, gradient, hex_center, luma, luma_of, mix3, pct, ramp, ramp_colors,
     render, sample1, screen, smoothstep, stamp_segment, thin_film,
@@ -29,7 +29,7 @@ fn rgb3(c: [f32; 4]) -> [f32; 3] {
     [c[0], c[1], c[2]]
 }
 
-/// Колір тону `t` (0 — темний, 1 — світлий) за джерелом кольору.
+/// Colour of tone `t` (0 — dark, 1 — light) by colour source.
 #[inline]
 fn tone(mode: &str, pal: &[[f32; 3]], photo: [f32; 3], t: f32) -> [f32; 3] {
     match mode {
@@ -43,7 +43,7 @@ fn tone(mode: &str, pal: &[[f32; 3]], photo: [f32; 3], t: f32) -> [f32; 3] {
     }
 }
 
-/// Тло генератора.
+/// Generator background.
 #[inline]
 fn backdrop(name: &str, photo: [f32; 3]) -> [f32; 3] {
     match name {
@@ -55,7 +55,7 @@ fn backdrop(name: &str, photo: [f32; 3]) -> [f32; 3] {
     }
 }
 
-// ---------- Плитки Трюше ----------
+// ---------- Truchet tiles ----------
 
 pub struct Truchet;
 
@@ -135,7 +135,7 @@ impl Effect for Truchet {
     }
 }
 
-// ---------- Мозаїка Пенроуза ----------
+// ---------- Penrose mosaic ----------
 
 pub struct Penrose;
 
@@ -261,7 +261,7 @@ impl Effect for Penrose {
             next.retain(|t| inside(t));
             tris = next;
         }
-        // Растер: колір ромба (за центром — серединою основи BC) і відстань до ребер.
+        // Raster: rhomb colour (by the centre — the middle of base BC) and distance to the edges.
         let src = Src::new(img);
         let mode = p.text("color");
         let pal = ramp_colors(ctx.palette);
@@ -324,7 +324,7 @@ impl Effect for Penrose {
     }
 }
 
-// ---------- Ізометричні куби ----------
+// ---------- Isometric cubes ----------
 
 pub struct IsoCubes;
 
@@ -377,8 +377,8 @@ impl Effect for IsoCubes {
             let inv = hash2(hx, hy, seed ^ 0x1F) < flip;
             let (dx, dy) = (px - cx, py - cy);
             let ang = dy.atan2(dx).to_degrees();
-            // Ребра від центральної вершини: опуклий куб — вгору-вліво, вгору-вправо, вниз;
-            // увігнутий кут — навпаки.
+            // Edges from the central vertex: a convex cube — up-left, up-right, down;
+            // a concave corner — the opposite.
             let (spokes, face): ([(f32, f32); 3], usize) = if !inv {
                 let f = if (-150.0..-30.0).contains(&ang) {
                     0
@@ -423,7 +423,7 @@ impl Effect for IsoCubes {
     }
 }
 
-// ---------- Фігури Хладні ----------
+// ---------- Chladni figures ----------
 
 pub struct Chladni;
 
@@ -488,7 +488,7 @@ impl Effect for Chladni {
     }
 }
 
-// ---------- Філотаксис ----------
+// ---------- Phyllotaxis ----------
 
 pub struct Phyllotaxis;
 
@@ -539,7 +539,7 @@ impl Effect for Phyllotaxis {
             .map(|i| backdrop(bg, rgb3(src.at((i % w) as i32, (i / w) as i32))))
             .collect();
         let (cx, cy) = (wf / 2.0, hf / 2.0);
-        // Від зовнішніх до внутрішніх — центр лягає зверху.
+        // From outer to inner — the centre lands on top.
         for i in (0..n).rev() {
             let r = c * (i as f32 + 0.5).sqrt();
             let th = i as f32 * ang;
@@ -563,7 +563,7 @@ impl Effect for Phyllotaxis {
             for y in y0..y1 {
                 for x in x0..x1 {
                     let (qx, qy) = (x as f32 + 0.5 - ox, y as f32 + 0.5 - oy);
-                    // Координати вздовж радіуса й поперек.
+                    // Coordinates along the radius and across it.
                     let (ra, ta) = (qx * dx + qy * dy, -qx * dy + qy * dx);
                     let d = match shape {
                         "petals" => ((ra / 1.7).powi(2) + ta * ta).sqrt(),
@@ -572,7 +572,7 @@ impl Effect for Phyllotaxis {
                     };
                     let a = 1.0 - smoothstep(rad - 0.8, rad + 0.4, d);
                     if a > 0.0 {
-                        // Легкий об'єм: світліше до центру зерна.
+                        // Light volume: lighter towards the seed centre.
                         let lit = 1.0 + 0.18 * (1.0 - d / rad).max(0.0);
                         let o = &mut buf[y * w + x];
                         *o = mix3(*o, col.map(|v| (v * lit).min(1.0)), a);
@@ -584,7 +584,7 @@ impl Effect for Phyllotaxis {
     }
 }
 
-// ---------- Світлові стрічки ----------
+// ---------- Light ribbons ----------
 
 pub struct LightRibbons;
 
@@ -636,7 +636,7 @@ impl Effect for LightRibbons {
         let mode = p.text("color");
         let bg = p.text("background");
         let pal = ramp_colors(ctx.palette);
-        // (база, амплітуда, частоти ×3, фази ×3, зсув кольору).
+        // (base, amplitude, frequencies ×3, phases ×3, colour shift).
         let rib: Vec<[f32; 9]> = (0..nr)
             .map(|k| {
                 let r = |c| crate::motion::rnd(k, c, seed);
@@ -666,7 +666,7 @@ impl Effect for LightRibbons {
                 let d = (py - yc).abs();
                 let inside = 1.0 - smoothstep(half - 0.8, half + 0.8, d);
                 let e = (d / half).min(1.0);
-                // Ребром до глядача — яскрава смужка; плазом — м'якіше з відблиском біля країв.
+                // Edge-on to the viewer — a bright stripe; face-on — softer with a sheen near the edges.
                 let bright = 0.35 + 0.65 * (1.0 - tw.abs()).powi(2) + 0.35 * e.powi(4);
                 let g = (-(d - half).max(0.0) / (side * (0.005 + 0.04 * glow))).exp() * glow * 0.45;
                 let u = (px / wf + q[8]).fract();
@@ -687,7 +687,7 @@ impl Effect for LightRibbons {
     }
 }
 
-// ---------- Потік частинок ----------
+// ---------- Particle flow ----------
 
 pub struct ParticleFlow;
 
@@ -714,7 +714,7 @@ static FLOW_META: EffectMeta = EffectMeta {
     ],
 };
 
-/// Відрізок кольору `paint` = [r, g, b, альфа] у буфер накопичення (rgb·a, a).
+/// A segment of colour `paint` = [r, g, b, alpha] into the accumulation buffer (rgb·a, a).
 fn stamp_color(
     acc: &mut [[f32; 4]],
     w: usize,
@@ -764,7 +764,7 @@ impl Effect for ParticleFlow {
         let g = gradient(&l, w, h);
         let gmax = g.iter().map(|&(a, b)| a.hypot(b)).fold(1e-4f32, f32::max);
         let field = Field::<2>::new(w as u32, h as u32, (side / 120.0).max(1.0), |x, y| {
-            // Ротор шуму: безвихрові завитки.
+            // Noise curl: divergence-free swirls.
             let e = 0.01;
             let (u, v) = (x / side * sc, y / side * sc);
             let n = |a: f32, b: f32| fbm(a, b, seed, 3);
@@ -776,7 +776,7 @@ impl Effect for ParticleFlow {
             vx /= m;
             vy /= m;
             if follow > 0.0 {
-                // Уздовж контурів фото: перпендикуляр до градієнта.
+                // Along the photo contours: perpendicular to the gradient.
                 let (xi, yi) = ((x as usize).min(w - 1), (y as usize).min(h - 1));
                 let (gx, gy) = g[yi * w + xi];
                 let k = (gx.hypot(gy) / gmax).sqrt() * follow;
@@ -809,7 +809,7 @@ impl Effect for ParticleFlow {
                 if nx < 0.0 || ny < 0.0 || nx >= wf || ny >= hf {
                     break;
                 }
-                // Риски, що біжать уздовж лінії; за петлю — ціле число періодів.
+                // Dashes running along the line; a whole number of periods per loop.
                 let dash = 0.5 + 0.5 * (TAU * (s as f32 / 14.0 + off - t)).cos();
                 let fade = (1.0 - s as f32 / steps as f32).sqrt();
                 let alpha = (0.2 + 0.8 * dash) * fade * 0.6;
@@ -839,7 +839,7 @@ impl Effect for ParticleFlow {
     }
 }
 
-// ---------- Рідкий онікс ----------
+// ---------- Liquid onyx ----------
 
 pub struct LiquidOnyx;
 
@@ -883,7 +883,7 @@ impl Effect for LiquidOnyx {
         let warp = 0.5 + 4.0 * pct(p, "warp");
         let infl = pct(p, "influence");
         let a = TAU * ctx.phase * speed_of(p);
-        // Рух по колу в просторі шуму — петля замикається.
+        // Moving in a circle through noise space — the loop closes.
         let (ox, oy) = (a.cos() * 0.6, a.sin() * 0.6);
         let seed = ctx.seed;
         let field = Field::<1>::new(w as u32, h as u32, (side / 400.0).max(1.0), |x, y| {
@@ -916,7 +916,7 @@ impl Effect for LiquidOnyx {
             let layer = (s * 0.5).rem_euclid(1.0);
             let t = (b * 0.75 + layer * 0.25).clamp(0.0, 1.0);
             let mut c = ramp(&stones, t);
-            // Полірування: м'який відблиск зверху.
+            // Polish: a soft sheen on top.
             let gl = 0.06 * (1.0 - y as f32 / h as f32);
             c = c.map(|k| (k + gl).min(1.0));
             mix3(rgb3(src.at(x as i32, y as i32)), c, mix)
@@ -924,7 +924,7 @@ impl Effect for LiquidOnyx {
     }
 }
 
-// ---------- Жилкування листка ----------
+// ---------- Leaf venation ----------
 
 pub struct Venation;
 
@@ -966,7 +966,7 @@ impl Effect for Venation {
         let lum = blur1(&luma_of(&src), w, h, side * 0.01);
         let shape = p.text("shape");
         let (cx, cy) = (wf / 2.0, hf / 2.0);
-        // Пластинка листка: вістря вгорі, черешок унизу.
+        // The leaf blade: tip at the top, stalk at the bottom.
         let (lw, lh) = (side * 0.36, hf * 0.46);
         let inside = |x: f32, y: f32| -> bool {
             match shape {
@@ -1021,7 +1021,7 @@ impl Effect for Venation {
             if sources.is_empty() || nodes.len() > 30000 {
                 break;
             }
-            // Найближчий вузол для кожного джерела (у радіусі впливу).
+            // The nearest node for each source (within the influence radius).
             let near: Vec<Option<(u32, f32)>> = sources
                 .par_iter()
                 .map(|&s| {
@@ -1062,7 +1062,7 @@ impl Effect for Venation {
             }
             sources = keep;
             if pull.is_empty() && !grown {
-                // Нічого не тягне: корінь ще далеко — ростемо до найближчого джерела.
+                // Nothing attracts: the root is still far — grow towards the nearest source.
                 if let Some(&s) = sources.iter().min_by(|a, b| {
                     let da = (a.0 - root.0).hypot(a.1 - root.1);
                     let db = (b.0 - root.0).hypot(b.1 - root.1);
@@ -1098,7 +1098,7 @@ impl Effect for Venation {
                 parent.push(j as usize);
             }
         }
-        // Модель трубок: товщина росте з кількістю кінчиків нижче вузла.
+        // Pipe model: thickness grows with the number of tips below the node.
         let mut cnt = vec![1.0f32; nodes.len()];
         for i in (1..nodes.len()).rev() {
             let pi = parent[i];
@@ -1126,7 +1126,7 @@ impl Effect for Venation {
     }
 }
 
-// ---------- Голографічна сітка ----------
+// ---------- Holographic grid ----------
 
 pub struct HoloGrid;
 
@@ -1179,7 +1179,7 @@ impl Effect for HoloGrid {
                 } else {
                     ph
                 };
-                // Голограмна плівка: райдужні смуги й рядки.
+                // Hologram film: rainbow bands and lines.
                 let sheen = thin_film(px / wf * 1.2 + py / hf * 0.7 + wob);
                 c = screen(c, sheen.map(|k| k * iri * 0.22));
                 let scan = 0.5 + 0.5 * (py * TAU / (side / 180.0).max(2.0)).cos();
@@ -1193,7 +1193,7 @@ impl Effect for HoloGrid {
             let gz = z / cell + t;
             let fx = (gx - gx.round()).abs();
             let fz = (gz - gz.round()).abs();
-            // Ширина лінії в одиницях сітки — стала на екрані.
+            // Line width in grid units — constant on screen.
             let wx = lw * z / foc / cell;
             let wz = lw * z * z / foc / cell;
             let lx = 1.0 - smoothstep(wx * 0.5, wx * 1.5 + 1e-4, fx);
@@ -1214,7 +1214,7 @@ impl Effect for HoloGrid {
     }
 }
 
-// ---------- Світло крізь листя ----------
+// ---------- Light through leaves ----------
 
 pub struct DappledLight;
 
@@ -1264,7 +1264,7 @@ impl Effect for DappledLight {
         render(img, |x, y| {
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
             let ph = rgb3(src.at(x as i32, y as i32));
-            // Крона: великі тіні, що ледь гойдаються.
+            // The crown: large shadows swaying slightly.
             let canopy = smoothstep(
                 0.35,
                 0.65,
@@ -1291,7 +1291,7 @@ impl Effect for DappledLight {
                     light = light.max(k * (0.35 + 0.65 * hash2(hx, hy, seed ^ 5)));
                 }
             }
-            // Плями лише в просвітах крони.
+            // Spots only in the gaps of the crown.
             light *= 1.0 - smoothstep(0.2, 0.8, canopy);
             let shade = shadow * (0.45 + 0.4 * canopy) * (1.0 - light * 0.9);
             let c = ph.map(|k| k * (1.0 - shade));
@@ -1300,7 +1300,7 @@ impl Effect for DappledLight {
     }
 }
 
-// ---------- Папір ----------
+// ---------- Paper ----------
 
 pub struct ProceduralPaper;
 
@@ -1350,7 +1350,7 @@ impl Effect for ProceduralPaper {
             _ => [0.95, 0.91, 0.82],
         };
         let dark_paper = luma(base) < 0.3;
-        // Волокна: короткі вигнуті нитки, світлі й темні.
+        // Fibres: short curved threads, light and dark.
         let fib = pct(p, "fibres");
         let mut light = vec![0.0f32; w * h];
         let mut darkf = vec![0.0f32; w * h];
@@ -1375,7 +1375,7 @@ impl Effect for ProceduralPaper {
         let fox = pct(p, "foxing");
         let deckle = pct(p, "deckle");
         let photo = pct(p, "photo");
-        // Згини: (точка, нормаль).
+        // Folds: (point, normal).
         let nfold = p.num("folds").clamp(0.0, 6.0) as u32;
         let folds: Vec<[f32; 4]> = (0..nfold)
             .map(|k| {
@@ -1402,7 +1402,7 @@ impl Effect for ProceduralPaper {
                 c = c.map(|k| k - l * laid);
             }
             for f in &folds {
-                // Відстань зі знаком до лінії згину (нормаль ⟂ напрямку).
+                // Signed distance to the fold line (normal ⟂ direction).
                 let s = (px - f[0]) * -f[3] + (py - f[1]) * f[2];
                 let ridge = (-(s / (side * 0.0016)).powi(2)).exp();
                 let slope = -s.signum() * (-s.abs() / (side * 0.012)).exp();
@@ -1423,7 +1423,7 @@ impl Effect for ProceduralPaper {
                 c = mix3(c, [c[0] * 0.78, c[1] * 0.6, c[2] * 0.4], k.min(0.8));
             }
             if photo > 0.0 {
-                // Друк поверх паперу (множення).
+                // Print over the paper (multiply).
                 let ph = rgb3(src.at(x as i32, y as i32));
                 c = mix3(c, [c[0] * ph[0], c[1] * ph[1], c[2] * ph[2]], photo);
             }

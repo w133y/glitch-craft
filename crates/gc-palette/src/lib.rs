@@ -111,7 +111,7 @@ impl Palette {
         }
     }
 
-    /// Для вбудованих палітр: панікує на невалідному hex (перевіряється тестом).
+    /// For built-in palettes: panics on invalid hex (checked by a test).
     pub fn from_hex_list(name: &str, category: &str, hex: &str) -> Self {
         let colors = hex
             .split_whitespace()
@@ -129,14 +129,14 @@ impl Palette {
         serde_json::to_string_pretty(self).expect("palette serializes")
     }
 
-    /// Квадрат «redmean»-відстані (наближення перцептивної відстані), кольори в 0..1.
+    /// The squared "redmean" distance (an approximation of perceptual distance), colours in 0..1.
     pub fn distance(c: [f32; 3], q: [f32; 3]) -> f32 {
         let rm = (c[0] + q[0]) * 0.5;
         let (dr, dg, db) = (c[0] - q[0], c[1] - q[1], c[2] - q[2]);
         (2.0 + rm) * dr * dr + 4.0 * dg * dg + (3.0 - rm) * db * db
     }
 
-    /// Найближчий колір за «redmean»-метрикою.
+    /// The nearest colour by the "redmean" metric.
     pub fn nearest_index(&self, c: [f32; 3]) -> usize {
         let mut best = (f32::MAX, 0);
         for (i, p) in self.colors.iter().enumerate() {
@@ -152,8 +152,8 @@ impl Palette {
         self.colors[self.nearest_index(c)]
     }
 
-    /// Залишає `n` (мінімум 2) кольорів, рівномірно вибраних за яскравістю,
-    /// включно з найтемнішим і найсвітлішим.
+    /// Keeps `n` (at least 2) colours, picked evenly by brightness,
+    /// including the darkest and the lightest.
     pub fn reduced(&self, n: usize) -> Palette {
         let n = n.max(2);
         if n >= self.colors.len() {

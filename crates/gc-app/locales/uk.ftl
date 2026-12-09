@@ -192,7 +192,7 @@ menu-language = Мова
 layers-error = Помилка шару: { $err }
 fx-adjust = Корекції
 
-# Описи ефектів (fxd-<id>)
+# Effect descriptions (fxd-<id>)
 fxd-color-separation = Чисте квантування: кожен піксель стає найближчим кольором палітри, без дизерингу.
 fxd-none = Без дизерингу — застосовується лише розмір пікселя (DPI). Зручно як основа для пост-обробки.
 fxd-artifact-modulation = Дифузія з рівними вагами: блочні, «цифрові» артефакти.
@@ -267,7 +267,7 @@ fxd-thresholder = Поле порогу з кількох синусоїд, зс
 fxd-topography = Лінії топографічної карти поверх постеризованих тонів з аналоговим шумом.
 fxd-vortex = Спіральний візерунок з полярних синусоїд навколо центру.
 fxd-wave = Візерунок горизонтальних синусоїдних ліній.
-# Підписи параметрів ефектів (ctl-<slug>)
+# Effect parameter labels (ctl-<slug>)
 ctl-amplitude = Амплітуда
 ctl-angle = Кут
 ctl-black-angle = Кут чорного
@@ -339,7 +339,7 @@ ctl-wave-frequency = Частота хвиль
 ctl-wave-threshold = Поріг хвиль
 ctl-yellow-angle = Кут жовтого
 
-# План 7a
+# Plan 7a
 panel-presets = Пресети
 effects-grid = Сітка мініатюр
 effects-list = Список
@@ -458,7 +458,7 @@ pdesc-topo-map = Топографічна карта з горизонталям
 preset-low-poly = Low-poly мозаїка
 pdesc-low-poly = Мозаїка з трикутників у 16 класичних кольорах.
 
-## План 7b: відео
+## Plan 7b: video
 dlg-video = Відео
 msg-no-ffmpeg = Для відео потрібен FFmpeg: покладіть ffmpeg.exe і ffprobe.exe поруч із програмою (або в теку ffmpeg\bin) чи додайте їх у PATH.
 tl-play = Відтворити (пробіл)
@@ -616,7 +616,7 @@ preset-random = Випадковий стиль
 preset-random-tip = Складає новий стиль із 2–4 шарів і приміряє його. Ще клік — інший; «Застосувати» — залишити.
 hist-randomize = Випадкові параметри
 
-# Старт і довідка
+# Start and help
 start-paste = Вставити з буфера
 start-samples = Спробувати на зразку
 start-samples-hint = Відкриє картинку й пресети — клацайте стилі, щоб приміряти
@@ -672,7 +672,7 @@ curves-s-contrast = S-контраст
 curves-faded = Вицвіла плівка
 curves-cross = Крос-процес
 curves-invert = Інверсія
-# Розподіл і лінза
+# Blend and lens
 fo-title = Розподіл
 fo-hint = Де діє шар: центр, розмір і м'якість краю. Ручки тягніть прямо на полотні (інструмент «Переміщення»).
 fo-preset-center = Фокус у центрі
@@ -712,7 +712,7 @@ lens-gradient = Кольоровий градієнт
 lens-gradient-tip = Колір, що змінюється згори вниз (кут і кольори — у Властивостях)
 hist-falloff = Розподіл
 
-# Текст і символи
+# Text and symbols
 fxd-ascii = Картинка з символів: яскравість обирає знак, або ваш текст заповнює темні ділянки.
 fxd-shape-grid = Сітка з вашої форми — символу, емодзі чи PNG — розмір за яскравістю.
 ctl-mode = Режим
@@ -767,7 +767,7 @@ file-export-ascii = Експорт ASCII…
 file-export-ascii-tip = Зберегти символи вибраного шару ASCII як текст (.txt) або кольоровий HTML. Спершу виберіть шар ASCII.
 dlg-text = Текст
 
-# Складні пресети (9d)
+# Complex presets (9d)
 pcat-all = Усі
 pcat-photo = Фото й соцмережі
 pcat-video = Відео
@@ -827,7 +827,7 @@ pdesc-words-from-photo = Ваш текст заповнює світлі діл�
 preset-star-grid = Зоряна сітка
 pdesc-star-grid = Зірки кольорів фото, розмір — за яскравістю (2 шари).
 
-# Етап 4 — каркас інтерфейсу
+# Stage 4 — UI skeleton
 slider-tip = Перетягніть підпис, щоб змінити (Shift — точно). Подвійний клік — скинути до типового.
 panel-inspector = Інспектор
 insp-empty = Виберіть шар або додайте ефект
@@ -928,7 +928,7 @@ ws-standard = Стандартний
 ws-video = Відео
 ws-minimal = Мінімальний
 
-## ШІ (MCP)
+## AI (MCP)
 help-ai = Підключити ШІ…
 ai-title = Підключити ШІ
 ai-intro = ШІ-помічник (Claude Desktop, Claude Code чи інший MCP-клієнт) може працювати в Glitch Craft: додавати ефекти, пресети й текст, змінювати шари, рендерити прев'ю й експортувати. Кожна його зміна — один крок в Історії.
@@ -959,7 +959,7 @@ exp-mode-anim = Анімація
 exp-anim-title = Експорт анімації
 exp-repeat = Повторів циклу
 exp-anim-info = { $frames } кадрів, { $fps } к/с — { $secs } с
-## Рух
+## Motion
 ctl-columns = Колонки
 ctl-speed = Швидкість
 ctl-trail-length = Довжина сліду
@@ -1616,7 +1616,7 @@ val-malachite = Малахіт
 val-leaf = Листок
 val-kraft = Крафт
 
-# Базові інструменти фоторедактора
+# Basic photo editor tools
 file-new = Новий…
 image-canvas = Розмір полотна…
 image-rotate-angle = Повернути на кут…

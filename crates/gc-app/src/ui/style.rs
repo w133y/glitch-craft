@@ -1,6 +1,6 @@
-//! Вікно «Стиль шару»: ліворуч — «Параметри накладання» і складники з галочками, праворуч —
-//! параметри вибраного. Зміни одразу видно на полотні (без історії); «ОК» — один крок
-//! «Layer style», «Скасувати» — повернути шар як був.
+//! The "Layer style" window: on the left — "Blending options" and the components with checkboxes, on the right —
+//! the selected one's parameters. Changes are visible on the canvas right away (without history); "OK" — one
+//! "Layer style" step, "Cancel" — restore the layer as it was.
 use super::widgets::{self, grid};
 use crate::Shell;
 use crate::i18n::I18n;
@@ -10,16 +10,16 @@ use gc_core::style::{GlowSource, LayerStyle, PARTS, Shadow, StrokePosition};
 use gc_core::{BlendMode, Fill, Layer, LayerId};
 use gc_palette::Rgb;
 
-/// Відкрите вікно: шар, його стан до відкриття, вибраний пункт ліворуч.
+/// The open window: the layer, its state before opening, the selected item on the left.
 pub struct StyleDialog {
     pub id: LayerId,
     before: Layer,
-    /// `""` — «Параметри накладання», інакше — назва з `PARTS`.
+    /// `""` — "Blending options", otherwise a name from `PARTS`.
     pub part: &'static str,
 }
 
 impl Shell {
-    /// Відкрити вікно стилю для шару `id` (заблокований — пояснення).
+    /// Open the style window for layer `id` (a locked one — an explanation).
     pub fn open_style(&mut self, id: LayerId, part: &'static str) {
         let Some(t) = self.tab_mut() else { return };
         if t.check_locked(id) {
@@ -47,7 +47,7 @@ pub fn part_key(part: &str) -> String {
     }
 }
 
-/// Кругла ручка кута: перетягування задає напрям (градуси, 90 — вгору).
+/// A round angle handle: dragging sets the direction (degrees, 90 — up).
 fn angle_knob(ui: &mut egui::Ui, angle: &mut f32) -> bool {
     let (rect, resp) = ui.allocate_exact_size(vec2(34.0, 34.0), egui::Sense::click_and_drag());
     let c = rect.center();
@@ -194,7 +194,7 @@ fn color_row(
     pct(ui, &t.tr("style-opacity"), op, 0.75);
 }
 
-/// Параметри складника `part`.
+/// The parameters of component `part`.
 fn part_ui(
     ui: &mut egui::Ui,
     t: &I18n,
@@ -373,7 +373,7 @@ fn part_ui(
     }
 }
 
-/// Що натиснули внизу вікна.
+/// What was pressed at the bottom of the window.
 #[derive(PartialEq)]
 enum Close {
     Ok,
@@ -405,7 +405,7 @@ pub fn window(ctx: &egui::Context, s: &mut Shell) {
         .default_pos(ctx.content_rect().center())
         .show(ctx, |ui| {
             ui.horizontal_top(|ui| {
-                // Список складників.
+                // The component list.
                 ui.vertical(|ui| {
                     ui.set_width(180.0);
                     if ui

@@ -1,5 +1,5 @@
-//! Напрямні композиції (третини, золотий перетин, золота спіраль із квадратами, сітка,
-//! діагоналі) поверх зображення чи рамки кадрування, і лінійки по краях полотна.
+//! Composition guides (thirds, golden ratio, golden spiral with squares, grid,
+//! diagonals) over the image or the crop frame, and rulers along the canvas edges.
 use crate::Shell;
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, pos2, vec2};
 
@@ -39,18 +39,18 @@ impl Overlay {
     }
 }
 
-/// Налаштування напрямних.
+/// Guide settings.
 #[derive(Clone, Copy, Debug)]
 pub struct Guides {
-    /// Поверх усього зображення (будь-яким інструментом).
+    /// Over the whole image (with any tool).
     pub overlay: Overlay,
-    /// Що показувати Ctrl+' (останнє ввімкнене).
+    /// What Ctrl+' shows (the last one turned on).
     pub last: Overlay,
-    /// У рамці кадрування.
+    /// In the crop frame.
     pub crop: Overlay,
-    /// Орієнтація спіралі: 0–3 (віддзеркалення по горизонталі / вертикалі).
+    /// Spiral orientation: 0–3 (flip horizontally / vertically).
     pub turn: u8,
-    /// Клітинок у сітці по кожній осі.
+    /// Grid cells along each axis.
     pub grid: u32,
     pub rulers: bool,
 }
@@ -69,7 +69,7 @@ impl Default for Guides {
 }
 
 impl Guides {
-    /// Ctrl+' — показати / сховати напрямні поверх зображення.
+    /// Ctrl+' — show / hide the guides over the image.
     pub fn toggle(&mut self) {
         if self.overlay == Overlay::None {
             self.overlay = self.last;
@@ -87,8 +87,8 @@ impl Guides {
     }
 }
 
-/// Лінії й дуги напрямної в одиничному квадраті (0–1 по обох осях прямокутника):
-/// кожен елемент — ламана.
+/// Guide lines and arcs in the unit square (0–1 along both axes of the rectangle):
+/// each element is a polyline.
 pub fn lines(o: Overlay, grid: u32, turn: u8, landscape: bool) -> Vec<Vec<[f32; 2]>> {
     let cross = |ks: &[f32]| {
         let mut v = Vec::new();
@@ -112,8 +112,8 @@ pub fn lines(o: Overlay, grid: u32, turn: u8, landscape: bool) -> Vec<Vec<[f32; 
     }
 }
 
-/// Золота спіраль: квадрати, що відрізаються від золотого прямокутника, і чверті кіл у них.
-/// Будується в прямокутнику φ×1 і розтягується на рамку (для книжкової — транспонується).
+/// Golden spiral: squares cut off a golden rectangle, and quarter circles in them.
+/// Built in a φ×1 rectangle and stretched to the frame (transposed for portrait).
 fn spiral(turn: u8, landscape: bool) -> Vec<Vec<[f32; 2]>> {
     let phi = 1.0 / INV_PHI;
     let map = |p: [f32; 2]| {
@@ -126,7 +126,7 @@ fn spiral(turn: u8, landscape: bool) -> Vec<Vec<[f32; 2]>> {
     let (mut x, mut y, mut w, mut h) = (0.0f32, 0.0f32, phi, 1.0f32);
     let mut out = Vec::new();
     for i in 0..10 {
-        // Квадрат: зліва, згори, справа, знизу; центр дуги і її кути (за годинниковою).
+        // A square: left, top, right, bottom; the arc centre and its angles (clockwise).
         let (sq, c, a0, rest) = match i % 4 {
             0 => {
                 let s = h;
@@ -174,7 +174,7 @@ fn spiral(turn: u8, landscape: bool) -> Vec<Vec<[f32; 2]>> {
     out
 }
 
-/// Намалювати напрямну в екранному прямокутнику.
+/// Draw a guide in a screen rectangle.
 pub fn draw(painter: &egui::Painter, rect: Rect, o: Overlay, g: &Guides, strong: bool) {
     let landscape = rect.width() >= rect.height();
     let at = |p: [f32; 2]| {
@@ -197,7 +197,7 @@ pub fn draw(painter: &egui::Painter, rect: Rect, o: Overlay, g: &Guides, strong:
     }
 }
 
-/// Напрямна поверх зображення (будь-яким інструментом; під час кадрування — у рамці).
+/// The guide over the image (with any tool; during crop — in the frame).
 pub fn canvas_overlay(ui: &egui::Ui, s: &Shell, canvas: Rect) {
     if s.guides.overlay == Overlay::None || s.tool == crate::Tool::Crop {
         return;
@@ -214,7 +214,7 @@ pub fn canvas_overlay(ui: &egui::Ui, s: &Shell, canvas: Rect) {
     );
 }
 
-/// Крок поділок лінійки в px документа: «круглий», щоб між підписами було ≥ 60 px екрана.
+/// The ruler tick step in document px: a "round" one so there are ≥ 60 screen px between labels.
 pub fn ruler_step(zoom: f32) -> f32 {
     let min = 60.0 / zoom.max(1e-6);
     let mut k = 1.0f32;
@@ -228,10 +228,10 @@ pub fn ruler_step(zoom: f32) -> f32 {
     }
 }
 
-/// Товщина лінійок, екранні px.
+/// Ruler thickness, screen px.
 pub const RULER: f32 = 18.0;
 
-/// Лінійки згори й зліва полотна (координати документа), позначка курсора.
+/// Rulers at the top and left of the canvas (document coordinates), the cursor mark.
 pub fn rulers(ui: &egui::Ui, s: &Shell, canvas: Rect) {
     if !s.guides.rulers {
         return;
@@ -251,7 +251,7 @@ pub fn rulers(ui: &egui::Ui, s: &Shell, canvas: Rect) {
     let step = ruler_step(zoom);
     let minor = step / 5.0;
     let font = egui::FontId::proportional(10.0);
-    // Від першої видимої поділки до останньої.
+    // From the first visible tick to the last.
     let span = |from: f32, to: f32, origin: f32| {
         let a = ((from - origin) / zoom / minor).floor() as i64;
         let b = ((to - origin) / zoom / minor).ceil() as i64;
@@ -288,7 +288,7 @@ pub fn rulers(ui: &egui::Ui, s: &Shell, canvas: Rect) {
         let len = if major { RULER } else { RULER * 0.3 };
         painter.hline((left.max.x - len)..=left.max.x, y, Stroke::new(1.0, tick));
         if major {
-            // Підпис повернуто на 90°, як у фоторедакторах.
+            // The label is rotated by 90°, as in photo editors.
             let g = painter.layout_no_wrap(format!("{}", v.round() as i64), font.clone(), text);
             let at = pos2(left.min.x + 1.0, y + 2.0 + g.size().x);
             painter.add(
@@ -307,7 +307,7 @@ pub fn rulers(ui: &egui::Ui, s: &Shell, canvas: Rect) {
         Stroke::new(1.0, crate::theme::BORDER),
     );
     painter.rect_filled(Rect::from_min_size(canvas.min, vec2(RULER, RULER)), 0.0, bg);
-    // Позначка курсора.
+    // The cursor mark.
     if let Some(p) = ui.input(|i| i.pointer.hover_pos())
         && canvas.contains(p)
     {
@@ -321,7 +321,7 @@ pub fn rulers(ui: &egui::Ui, s: &Shell, canvas: Rect) {
     }
 }
 
-/// Пункти меню «Вигляд»: напрямні, сітка, лінійки.
+/// "View" menu items: guides, grid, rulers.
 pub fn view_menu(ui: &mut egui::Ui, s: &mut Shell, has_doc: bool) {
     let mut rulers = s.guides.rulers;
     if ui
@@ -352,7 +352,7 @@ pub fn view_menu(ui: &mut egui::Ui, s: &mut Shell, has_doc: bool) {
     });
 }
 
-/// Кількість клітинок сітки й поворот спіралі.
+/// The grid cell count and the spiral rotation.
 pub fn grid_and_turn(ui: &mut egui::Ui, s: &mut Shell) {
     ui.horizontal(|ui| {
         ui.label(s.tr("guide-grid-n"));
@@ -401,7 +401,7 @@ mod tests {
                 }
             }
         }
-        // Перший квадрат у альбомній рамці — ліворуч на всю висоту.
+        // The first square in a landscape frame is on the left at full height.
         let sq = &lines(Overlay::Spiral, 4, 0, true)[0];
         assert!((sq[1][0] - INV_PHI).abs() < 1e-4 && (sq[2][1] - 1.0).abs() < 1e-4);
     }

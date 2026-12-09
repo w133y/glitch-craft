@@ -1,5 +1,5 @@
-//! Спільні пікселі з копіюванням при записі: копія документа, кроку історії чи запиту рендеру
-//! не дублює зображення й маски, доки хтось їх не змінить.
+//! Shared copy-on-write pixels: a copy of a document, a history step or a render request
+//! does not duplicate images and masks until someone changes them.
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
@@ -11,19 +11,19 @@ impl<T> Shared<T> {
         Self(Arc::new(v))
     }
 
-    /// Ті самі дані як `Arc` (без копіювання).
+    /// The same data as an `Arc` (without copying).
     pub fn arc(&self) -> Arc<T> {
         self.0.clone()
     }
 
-    /// Чи два значення ділять одні дані.
+    /// Whether two values share the same data.
     pub fn ptr_eq(a: &Self, b: &Self) -> bool {
         Arc::ptr_eq(&a.0, &b.0)
     }
 }
 
 impl<T: Clone> Shared<T> {
-    /// Власні дані (копія, лише якщо їх ще хтось тримає).
+    /// Owned data (a copy only if someone else still holds it).
     pub fn into_inner(self) -> T {
         Arc::unwrap_or_clone(self.0)
     }
@@ -42,7 +42,7 @@ impl<T> Deref for Shared<T> {
     }
 }
 
-/// Запис копіює дані, якщо їх ділить ще хтось.
+/// Writing copies the data if someone else shares it.
 impl<T: Clone> DerefMut for Shared<T> {
     fn deref_mut(&mut self) -> &mut T {
         Arc::make_mut(&mut self.0)

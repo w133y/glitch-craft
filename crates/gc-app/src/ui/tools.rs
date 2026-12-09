@@ -1,5 +1,5 @@
-//! Інструменти на полотні: виділення (прямокутник / еліпс / ласо), кисть і гумка маски шару,
-//! «мурахи» по контуру виділення, червоне накладення поза маскою, курсор-коло кисті.
+//! Tools on the canvas: selection (rectangle / ellipse / lasso), the layer mask brush and eraser,
+//! "marching ants" along the selection outline, a red overlay outside the mask, the brush circle cursor.
 use crate::selection::{SelOp, Selection, Shape};
 use crate::{Shell, Tool, theme};
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, pos2};
@@ -29,7 +29,7 @@ fn drag_shape(tool: Tool, pts: &[[f32; 2]]) -> Option<Shape> {
     })
 }
 
-/// Обробка інструментів для відповіді полотна (після навігації).
+/// Tool handling for the canvas response (after navigation).
 pub fn canvas(ui: &mut egui::Ui, s: &mut Shell, resp: &egui::Response, pan_mode: bool) {
     let canvas = resp.rect;
     let Some((r, zoom)) = img_rect(s, canvas) else {
@@ -38,7 +38,7 @@ pub fn canvas(ui: &mut egui::Ui, s: &mut Shell, resp: &egui::Response, pan_mode:
     let pointer = ui.input(|i| i.pointer.hover_pos());
     let primary_down = ui.input(|i| i.pointer.primary_down());
     let tool = s.tool;
-    // Піпетка палітри перехоплює клік будь-яким інструментом.
+    // The palette eyedropper intercepts a click with any tool.
     if s.palette_editor.eyedropper && !pan_mode {
         resp.clone().on_hover_cursor(egui::CursorIcon::Crosshair);
         if resp.clicked()
@@ -48,13 +48,13 @@ pub fn canvas(ui: &mut egui::Ui, s: &mut Shell, resp: &egui::Response, pan_mode:
         }
         return;
     }
-    // Вільна трансформація перехоплює мишу будь-яким інструментом.
+    // Free transform intercepts the mouse with any tool.
     let xform = !pan_mode && super::xform::canvas(ui, s, resp, r, zoom);
     if !pan_mode && !xform {
         match tool {
             Tool::Crop => super::crop::canvas(ui, s, resp, r, zoom),
             Tool::RectSelect | Tool::EllipseSelect | Tool::Lasso => {
-                // Початок — точка натискання, а не місце, де спрацював поріг перетягування.
+                // The start is the press point, not where the drag threshold triggered.
                 if resp.drag_started_by(egui::PointerButton::Primary)
                     && let Some(p) = ui
                         .input(|i| i.pointer.press_origin())
@@ -89,7 +89,7 @@ pub fn canvas(ui: &mut egui::Ui, s: &mut Shell, resp: &egui::Response, pan_mode:
                         s.with_tab(|t| t.selection = None);
                     }
                 }
-                // Клік без модифікаторів знімає виділення.
+                // A click without modifiers removes the selection.
                 if resp.clicked() && ui.input(|i| i.modifiers.is_none()) {
                     s.with_tab(|t| t.selection = None);
                 }
@@ -115,7 +115,7 @@ pub fn canvas(ui: &mut egui::Ui, s: &mut Shell, resp: &egui::Response, pan_mode:
                 }
             }
             Tool::Move => {
-                // Ручки розподілу й рамки тексту мають перевагу над переміщенням шару.
+                // Blend handles and text box handles take precedence over moving the layer.
                 if !super::falloff::canvas_handles(ui, s, resp, r, zoom)
                     && !super::text_tool::frame_handles(ui, s, resp, r, zoom, false)
                 {
@@ -153,7 +153,7 @@ pub fn canvas(ui: &mut egui::Ui, s: &mut Shell, resp: &egui::Response, pan_mode:
     overlays(ui, s, canvas, r, zoom, pointer, pan_mode);
 }
 
-/// Позиція шару, який тягне «Переміщення» (картинка — кут, текст — центр, округлено).
+/// The position of the layer "Move" drags (a picture — the corner, text — the centre, rounded).
 fn movable_pos(l: &gc_core::Layer) -> Option<(i32, i32)> {
     match &l.kind {
         LayerKind::Image(im) => Some((im.x, im.y)),
@@ -166,7 +166,7 @@ fn movable_pos(l: &gc_core::Layer) -> Option<(i32, i32)> {
     }
 }
 
-/// Рамка шару в px документа: чотири кути за годинниковою стрілкою.
+/// The layer box in document px: four corners clockwise.
 pub(super) fn layer_frame(l: &gc_core::Layer) -> Option<[[f32; 2]; 4]> {
     match &l.kind {
         LayerKind::Image(im) => {
@@ -189,7 +189,7 @@ pub(super) fn layer_frame(l: &gc_core::Layer) -> Option<[[f32; 2]; 4]> {
     }
 }
 
-/// «Переміщення»: тягнути вибраний шар-зображення або текст (один крок історії), рамка навколо.
+/// "Move": drag the selected image or text layer (one history step), with a box around it.
 fn move_image(
     ui: &egui::Ui,
     s: &mut Shell,
@@ -238,7 +238,7 @@ fn move_image(
     if resp.drag_stopped() && s.move_drag.take().is_some() {
         s.with_tab(|t| t.commit_edit());
     }
-    // Рамка шару (позиція — вже після зсуву цього кадру).
+    // The layer box (the position is already after this frame's move).
     let frame = s.tab().and_then(|t| layer_frame(t.doc.find(t.selected?)?));
     if let Some(c) = frame {
         let pts: Vec<Pos2> = c.iter().map(|&p| to_screen(p, r, zoom)).collect();
@@ -262,7 +262,7 @@ fn overlays(
     pan_mode: bool,
 ) {
     let painter = ui.painter_at(canvas);
-    // Маска вибраного шару (поза маскою — червоним), коли активна кисть або гумка.
+    // The selected layer's mask (outside the mask — in red), when the brush or eraser is active.
     if matches!(s.tool, Tool::Brush | Tool::Eraser)
         && let Some(tex) = s.mask_overlay(ui.ctx())
     {
@@ -273,12 +273,12 @@ fn overlays(
             Color32::WHITE,
         );
     }
-    // Виділення: поточне і те, що тягнуть (з Shift / Alt видно обидва).
+    // Selection: the current one and the one being dragged (with Shift / Alt both are visible).
     let current = s
         .tab()
         .and_then(|t| t.selection.as_ref().map(|x| x.shape.clone()));
     let dragged = s.sel_drag.as_ref().and_then(|pts| drag_shape(s.tool, pts));
-    // Під час кадрування з нахилом контур виділення не збігся б із повернутим зображенням.
+    // During crop with straighten the selection outline would not match the rotated image.
     let current = current.filter(|_| super::crop::view_angle(s) == 0.0);
     let shapes = match (current, dragged) {
         (c, Some(d)) if s.sel_op != SelOp::Replace => vec![c, Some(d)],
@@ -321,7 +321,7 @@ fn overlays(
     if s.tool == Tool::Pen {
         super::pen::overlay(s, &painter, r, zoom, pointer);
     }
-    // Курсор кисті.
+    // The brush cursor.
     if matches!(s.tool, Tool::Brush | Tool::Eraser)
         && !pan_mode
         && let Some(p) = pointer

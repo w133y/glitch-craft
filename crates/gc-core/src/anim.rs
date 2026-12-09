@@ -1,16 +1,16 @@
-//! Анімація фото: тривалість і частота кадрів документа, «рух» шарів-ефектів.
+//! Photo animation: the document's duration and frame rate, the "motion" of effect layers.
 //!
-//! Анімація — безшовний цикл: кадр `k` має фазу `k / frames` у [0, 1), а всі коливання
-//! роблять цілу кількість циклів, тож останній кадр стикується з першим.
+//! The animation is a seamless loop: frame `k` has phase `k / frames` in [0, 1), and all oscillations
+//! make a whole number of cycles, so the last frame joins the first.
 use serde::{Deserialize, Serialize};
 
-/// Налаштування анімації документа.
+/// The document's animation settings.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Animation {
-    /// Тривалість циклу, секунди (0.5–60).
+    /// Cycle duration, seconds (0.5–60).
     pub duration: f32,
-    /// Кадрів за секунду (1–60).
+    /// Frames per second (1–60).
     pub fps: u32,
 }
 
@@ -40,35 +40,35 @@ impl Animation {
         }
     }
 
-    /// Кадрів у циклі (≥ 1).
+    /// Frames in the cycle (≥ 1).
     pub fn frames(&self) -> u32 {
         ((self.duration() * self.fps() as f32).round() as u32).max(1)
     }
 
-    /// Фаза кадру `k` у [0, 1).
+    /// The phase of frame `k` in [0, 1).
     pub fn phase(&self, k: u32) -> f32 {
         let n = self.frames();
         (k % n) as f32 / n as f32
     }
 
-    /// Кадр для часу `t` секунд (цикл повторюється).
+    /// The frame for time `t` seconds (the cycle repeats).
     pub fn frame_at(&self, t: f32) -> u32 {
         ((t.max(0.0) * self.fps() as f32) as u32) % self.frames()
     }
 }
 
-/// Форма коливання: значення 0…1 на фазі циклу.
+/// The oscillation shape: a value 0…1 at the cycle phase.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Wave {
-    /// Плавно туди й назад (починає з «від»).
+    /// Smoothly there and back (starts from "from").
     #[default]
     Sine,
-    /// Рівномірно туди й назад.
+    /// Linearly there and back.
     Triangle,
-    /// Рівномірно туди, стрибок назад.
+    /// Linearly there, a jump back.
     Saw,
-    /// Половину циклу «від», половину «до».
+    /// Half the cycle "from", half "to".
     Square,
 }
 
@@ -84,7 +84,7 @@ impl Wave {
         }
     }
 
-    /// Значення 0…1 у точці `x` (у циклах; ціла частина відкидається).
+    /// The value 0…1 at point `x` (in cycles; the whole part is dropped).
     pub fn at(self, x: f32) -> f32 {
         let f = x.rem_euclid(1.0);
         match self {
@@ -102,19 +102,19 @@ impl Wave {
     }
 }
 
-/// Коливання одного числового параметра між `from` і `to`.
+/// The oscillation of one numeric parameter between `from` and `to`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Lfo {
-    /// Що змінюється: id контролу ефекту (`cellSize`), шлях у налаштуваннях шару-ефекту
-    /// (`post.glow.intensity`, `pre.brightness`, `lum_threshold`) або `opacity` шару.
+    /// What changes: an effect control id (`cellSize`), a path in the effect layer settings
+    /// (`post.glow.intensity`, `pre.brightness`, `lum_threshold`) or the layer's `opacity`.
     pub target: String,
     pub from: f64,
     pub to: f64,
-    /// Циклів за анімацію (≥ 1) — тому цикл безшовний.
+    /// Cycles per animation (≥ 1) — that is why the loop is seamless.
     pub cycles: u32,
     pub wave: Wave,
-    /// Зсув фази, частка циклу 0…1.
+    /// The phase offset, a fraction of the cycle 0…1.
     pub offset: f32,
 }
 
@@ -132,7 +132,7 @@ impl Default for Lfo {
 }
 
 impl Lfo {
-    /// Значення на фазі анімації `phase` (0…1).
+    /// The value at animation phase `phase` (0…1).
     pub fn value(&self, phase: f32) -> f64 {
         let k = self
             .wave
@@ -141,11 +141,11 @@ impl Lfo {
     }
 }
 
-/// Рух шару-ефекту.
+/// The motion of an effect layer.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Motion {
-    /// «Кипіння»: новий візерунок (seed) кожні N кадрів; 0 — вимкнено.
+    /// "Boiling": a new pattern (seed) every N frames; 0 — off.
     pub boil: u32,
     pub lfos: Vec<Lfo>,
 }
@@ -155,7 +155,7 @@ impl Motion {
         self.boil == 0 && self.lfos.is_empty()
     }
 
-    /// Seed для кадру `k`: незмінний без кипіння, на кадрі 0 — базовий.
+    /// The seed for frame `k`: unchanged without boiling, the base one at frame 0.
     pub fn seed_at(&self, seed: u64, k: u32) -> u64 {
         if self.boil == 0 {
             return seed;

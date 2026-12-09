@@ -1,5 +1,5 @@
-//! Хвиля 1 — фото й плівка: плівка 35 мм, зерно, засвітка, ч/б вінтаж, опік плівки,
-//! перенесення тонера, ціанотипія, тепловізор і градієнтна карта.
+//! Wave 1 — photo and film: 35 mm film, grain, light leak, b/w vintage, film burn,
+//! toner transfer, cyanotype, thermal camera and gradient map.
 use super::{
     Src, blur1, c3, contrast, gauss, luma, luma_of, mix3, pct, ramp, ramp_colors, render, screen,
     smoothstep, vignette,
@@ -13,7 +13,7 @@ fn too_small(img: &Image) -> bool {
     img.width() < 2 || img.height() < 2
 }
 
-/// Зерно плівки: кластери розміру `size` px, сильніше в середніх тонах і тінях.
+/// Film grain: clusters of `size` px, stronger in midtones and shadows.
 fn grain_at(x: u32, y: u32, size: f32, seed: u64) -> f32 {
     if size <= 1.05 {
         return gauss(x, y, seed);
@@ -24,7 +24,7 @@ fn grain_at(x: u32, y: u32, size: f32, seed: u64) -> f32 {
     (a * 1.4 + b * 0.9) * 1.3 + gauss(x, y, seed ^ 0x77) * 0.25
 }
 
-// ---------- Плівка 35 мм ----------
+// ---------- 35 mm film ----------
 
 pub struct Film35;
 
@@ -49,7 +49,7 @@ static FILM35_META: EffectMeta = EffectMeta {
     ],
 };
 
-/// Пляма засвітки біля краю кадру: `(x, y, радіус)` у пікселях.
+/// A light leak spot near the frame edge: `(x, y, radius)` in pixels.
 fn leak_spots(w: f32, h: f32, seed: u64, edge: &str, size: f32) -> Vec<(f32, f32, f32, f32)> {
     let side = w.min(h);
     let pick = |k: u32| hash2(k, 11, seed);
@@ -69,19 +69,19 @@ fn leak_spots(w: f32, h: f32, seed: u64, edge: &str, size: f32) -> Vec<(f32, f32
                 _ => (w * (0.05 * t), h * (0.05 + 0.3 * t)),
             };
             let r = side * size * (0.25 + 0.3 * pick(i + 20));
-            // Еліпс уздовж краю: розтягнутий.
+            // An ellipse along the edge: stretched.
             let along = 1.6 + pick(i + 30);
             (x, y, r, along)
         })
         .collect()
 }
 
-/// Сила засвітки в точці: 0…1+.
+/// Light leak strength at a point: 0…1+.
 fn leak_at(spots: &[(f32, f32, f32, f32)], x: f32, y: f32, w: f32, h: f32) -> f32 {
     spots
         .iter()
         .map(|&(sx, sy, r, along)| {
-            // Вісь розтягу — уздовж найближчого краю.
+            // The stretch axis runs along the nearest edge.
             let vertical = sx <= 0.0 || sx >= w;
             let (dx, dy) = if vertical {
                 ((x - sx) / r, (y - sy) / (r * along))
@@ -95,7 +95,7 @@ fn leak_at(spots: &[(f32, f32, f32, f32)], x: f32, y: f32, w: f32, h: f32) -> f3
         .sum()
 }
 
-/// Кольори засвітки від ядра до краю.
+/// Light leak colours from the core to the edge.
 fn leak_color(t: f32, tone: &str) -> [f32; 3] {
     let stops: [[f32; 3]; 3] = match tone {
         "red" => [c3(255, 236, 210), c3(255, 80, 40), c3(150, 10, 20)],
@@ -147,14 +147,14 @@ impl Effect for Film35 {
             let l = luma(c);
             for ch in &mut c {
                 *ch = contrast(*ch, k);
-                // Підняті тіні: чорне стає молочно-сірим, світле майже не змінюється.
+                // Lifted shadows: black becomes milky grey, highlights barely change.
                 *ch = lift * 0.14 + *ch * (1.0 - lift * 0.14);
             }
             let shade = (1.0 - l).powi(2);
             for i in 0..3 {
                 c[i] += tint[i] * shade * 1.6 - tint[i] * l * l * 0.5;
             }
-            // Теплі світлі тони, приглушена насиченість.
+            // Warm highlights, muted saturation.
             let m = luma(c);
             c = mix3([m; 3], c, 0.88);
             c[0] += 0.02 * l;
@@ -163,7 +163,7 @@ impl Effect for Film35 {
             for ch in &mut c {
                 *ch += g;
             }
-            // Пил: рідкісні темні й світлі цятки.
+            // Dust: rare dark and light specks.
             let (cx, cy) = ((x as f32 / speck) as u32, (y as f32 / speck) as u32);
             let r = hash2(cx, cy, seed ^ 0xD057);
             if r < dust * 0.004 {
@@ -182,7 +182,7 @@ impl Effect for Film35 {
     }
 }
 
-// ---------- Плівкове зерно ----------
+// ---------- Film grain ----------
 
 pub struct FilmGrain;
 
@@ -220,7 +220,7 @@ impl Effect for FilmGrain {
             let s = src.at(x as i32, y as i32);
             let c = [s[0], s[1], s[2]];
             let l = luma(c);
-            // Середні тони — найзернистіші; «проявлене» зерно — ще й у тінях.
+            // Midtones are the grainiest; "developed" grain also shows in the shadows.
             let mid = 4.0 * l * (1.0 - l);
             let wgt = mid * (1.0 - shadows) + ((1.0 - l).powf(0.6) * 1.2) * shadows;
             let k = amount * 0.22 * (0.15 + wgt);
@@ -239,7 +239,7 @@ impl Effect for FilmGrain {
     }
 }
 
-// ---------- Засвітка ----------
+// ---------- Light leak ----------
 
 pub struct LightLeak;
 
@@ -291,21 +291,21 @@ impl Effect for LightLeak {
             let s = src.at(x as i32, y as i32);
             let c = [s[0], s[1], s[2]];
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-            // Хвилястий край світла, як у справжньої засвітки.
+            // A wavy light edge, like a real light leak.
             let wob = 0.75 + 0.5 * fbm(px / side * 4.0, py / side * 4.0, seed ^ 0x1EA4, 3);
             let f = leak_at(&spots, px, py, wf, hf) * strength * wob;
             if f < 0.002 {
                 return c;
             }
-            // Колір засвітки фарбує картинку (а не лише висвітлює) — інакше на
-            // світлому тлі вона біла.
+            // The leak colour tints the picture (not just lightens it) — otherwise on
+            // a light background it is white.
             let col = leak_color(f * 0.6, tone);
             let mut o = mix3(
                 screen(c, col.map(|v| v * f.min(1.0) * 0.5)),
                 col,
                 (f * 0.8).min(0.85),
             );
-            // Перепал: ядро вигорає до білого.
+            // Overexposure: the core burns out to white.
             let core = smoothstep(0.9, 1.8, f) * burn;
             o = mix3(o, [1.0, 0.98, 0.93], core);
             o
@@ -313,7 +313,7 @@ impl Effect for LightLeak {
     }
 }
 
-// ---------- Ч/б вінтаж ----------
+// ---------- B/w vintage ----------
 
 pub struct BwVintage;
 
@@ -338,7 +338,7 @@ static BW_META: EffectMeta = EffectMeta {
     ],
 };
 
-/// Тонування: тіні, середина, світло.
+/// Toning: shadows, midtones, highlights.
 fn toning(name: &str) -> [[f32; 3]; 3] {
     match name {
         "selenium" => [c3(38, 22, 34), c3(128, 112, 120), c3(240, 236, 228)],
@@ -391,7 +391,7 @@ impl Effect for BwVintage {
     }
 }
 
-// ---------- Опік плівки ----------
+// ---------- Film burn ----------
 
 pub struct FilmBurn;
 
@@ -425,7 +425,7 @@ impl Effect for FilmBurn {
         let (amount, halo, fade) = (pct(p, "amount"), pct(p, "halo"), pct(p, "fade"));
         let size = side * (0.15 + pct(p, "size") * 0.6);
         let seed = ctx.seed;
-        // Осередки: один-два біля краю, один довільний.
+        // Hot spots: one or two near the edge, one anywhere.
         let centres: Vec<(f32, f32)> = (0..3)
             .map(|i| {
                 let (a, b) = (hash2(i, 1, seed), hash2(i, 2, seed));
@@ -451,7 +451,7 @@ impl Effect for FilmBurn {
                 .fold(f32::MIN, f32::max);
             let n = fbm(px / side * 5.0, py / side * 5.0, seed ^ 0xB0B, 4) - 0.5;
             let b = near + n * 0.7;
-            // Вицвітання: тепліше й блідіше.
+            // Fading: warmer and paler.
             let m = luma(c);
             c = mix3(c, [m * 1.05 + 0.04, m * 0.95 + 0.02, m * 0.8], fade * 0.6);
             let t = b - thresh;
@@ -459,15 +459,15 @@ impl Effect for FilmBurn {
                 return c;
             }
             if t > 0.07 {
-                // Пропалена дірка: світло лампи проектора.
+                // A burnt hole: the projector lamp's light.
                 let k = smoothstep(0.07, 0.3, t);
                 return mix3(c3(255, 200, 90), c3(255, 252, 238), k);
             }
             if t > 0.0 {
-                // Розжарений край.
+                // A glowing edge.
                 return mix3(c3(120, 20, 5), c3(255, 140, 30), t / 0.07);
             }
-            // Обвуглена смуга й помаранчевий ореол.
+            // A charred band and an orange halo.
             let char_k = smoothstep(-0.06, 0.0, t);
             c = mix3(c, mix3(c, c3(40, 18, 8), 0.85), char_k);
             let glow = (t / (0.25 + 0.2 * halo)).exp() * halo;
@@ -476,7 +476,7 @@ impl Effect for FilmBurn {
     }
 }
 
-// ---------- Перенесення тонера ----------
+// ---------- Toner transfer ----------
 
 pub struct TonerTransfer;
 
@@ -526,15 +526,15 @@ impl Effect for TonerTransfer {
         render(img, |x, y| {
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
             let v = l[y as usize * wu + x as usize];
-            // Поріг тремтить смугами — валик притискає нерівно.
+            // The threshold trembles in bands — the roller presses unevenly.
             let streak = fbm(px / side * 1.5, py / side * 24.0, seed ^ 0x7013, 3) - 0.5;
             let edge = (thr - 0.5) * 0.6 + 0.5 + streak * 0.12;
             let mut cover = 1.0 - smoothstep(edge - 0.03, edge + 0.03, v);
             cover *= 0.75 + density * 0.25;
-            // Прогалини: тонер не перейшов.
+            // Gaps: the toner did not transfer.
             let gap = fbm(px / side * 6.0, py / side * 3.0, seed ^ 0x6A9, 4);
             cover *= 1.0 - smoothstep(0.62 - gaps * 0.2, 0.7 - gaps * 0.2, gap) * gaps;
-            // Порошинки тонера на чистому папері.
+            // Toner specks on clean paper.
             let (cx, cy) = ((px / dot) as u32, (py / dot) as u32);
             if hash2(cx, cy, seed ^ 0x5EC) < speckle * speckle * 0.03 {
                 cover = cover.max(0.85);
@@ -546,7 +546,7 @@ impl Effect for TonerTransfer {
     }
 }
 
-// ---------- Ціанотипія ----------
+// ---------- Cyanotype ----------
 
 pub struct Cyanotype;
 
@@ -598,7 +598,7 @@ impl Effect for Cyanotype {
             } else {
                 mix3(mid, paper, smoothstep(0.55, 1.0, v))
             };
-            // Емульсія, нанесена пензлем: рваний край і горизонтальні мазки.
+            // Brushed emulsion: a ragged edge and horizontal strokes.
             let m = edge * 0.12 * side;
             let d = px.min(wf - px).min(py.min(hf - py));
             let brush = fbm(px / side * 2.0, py / side * 30.0, seed ^ 0xB1, 3) - 0.5;
@@ -610,7 +610,7 @@ impl Effect for Cyanotype {
     }
 }
 
-// ---------- Тепловізор ----------
+// ---------- Thermal camera ----------
 
 pub struct Thermal;
 
@@ -685,7 +685,7 @@ impl Effect for Thermal {
             hu,
             0.5 + pct(p, "softness") * side / 60.0,
         );
-        // Автодіапазон за 2-м і 98-м перцентилями — як у справжньої камери.
+        // Auto range by the 2nd and 98th percentiles — like a real camera.
         let mut sorted: Vec<f32> = l.iter().step_by(7).copied().collect();
         sorted.sort_by(f32::total_cmp);
         let lo = sorted[sorted.len() / 50];
@@ -702,7 +702,7 @@ impl Effect for Thermal {
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
             let mut t = (l[y as usize * wu + x as usize] - lo) / (hi - lo);
             t = contrast(t, k);
-            // Шум сенсора: попіксельний і смуги стовпців.
+            // Sensor noise: per pixel and column bands.
             t +=
                 gauss(x, y, seed) * noise * 0.05 + (hash2(x, 0, seed ^ 0xC01) - 0.5) * noise * 0.03;
             let mut c = ramp(&cols, t);
@@ -719,7 +719,7 @@ impl Effect for Thermal {
     }
 }
 
-// ---------- Градієнтна карта ----------
+// ---------- Gradient map ----------
 
 pub struct GradientMap;
 
@@ -806,7 +806,7 @@ mod tests {
             assert_eq!(out.dimensions(), img.dimensions(), "{id}");
             assert_ne!(out.as_raw(), img.as_raw(), "{id} changes the picture");
             assert!(out.pixels().all(|p| p[3] == 255), "{id} keeps alpha");
-            // Детермінованість.
+            // Determinism.
             let again = e.apply(&img, &ctx, &defaults(e.meta().controls));
             assert_eq!(out.as_raw(), again.as_raw(), "{id} is deterministic");
         }

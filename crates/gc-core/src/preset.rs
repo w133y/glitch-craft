@@ -1,5 +1,5 @@
-//! Пресети шару або стеку: `{version, kind: "layer"|"stack", layers}`.
-//! Маски не зберігаються, растрові шари пропускаються.
+//! Layer or stack presets: `{version, kind: "layer"|"stack", layers}`.
+//! Masks are not saved, raster layers are skipped.
 use crate::doc::{Layer, LayerKind, parse_layers};
 use serde::{Deserialize, Serialize};
 
@@ -64,7 +64,7 @@ impl Preset {
         serde_json::to_string_pretty(self).expect("preset serializes")
     }
 
-    /// Розбір із попередженнями: зіпсовані шари пропускаються, решта завантажується.
+    /// Parsing with warnings: corrupt layers are skipped, the rest is loaded.
     pub fn from_json(s: &str) -> Result<(Self, Vec<String>), PresetError> {
         let p: PresetIn = serde_json::from_str(s)?;
         if p.version > VERSION {

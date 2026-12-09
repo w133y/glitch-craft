@@ -1,6 +1,6 @@
-//! Хвиля 3 — скло, вода, вогонь: рифлене скло, склоблоки, лупа, матове скло,
-//! вітраж, розбите скло, мильна бульбашка, скляна панель, пресоване скло,
-//! хвилі на воді, нафтова плівка, пара й вогонь.
+//! Wave 3 — glass, water, fire: reeded glass, glass blocks, magnifier, frosted glass,
+//! stained glass, shattered glass, soap bubble, glass panel, pressed glass,
+//! water ripples, oil film, steam and fire.
 use super::{
     Src, TAU, blur1, c3, centre, luma, luma_of, mix3, pct, render, screen, smoothstep, thin_film,
     voronoi,
@@ -15,7 +15,7 @@ fn too_small(img: &Image) -> bool {
     img.width() < 2 || img.height() < 2
 }
 
-/// Фото, розмите на σ (або як є).
+/// The photo blurred by σ (or as is).
 fn soft_src(img: &Image, sigma: f32) -> Src {
     if sigma < 0.4 {
         return Src::new(img);
@@ -29,7 +29,7 @@ fn soft_src(img: &Image, sigma: f32) -> Src {
     )
 }
 
-/// Вибірка з кольоровим розщепленням уздовж зсуву.
+/// A sample with colour splitting along the offset.
 #[inline]
 fn split_sample(src: &Src, x: f32, y: f32, dx: f32, dy: f32, chroma: f32) -> [f32; 3] {
     let r = src.sample(x + dx * (1.0 + chroma), y + dy * (1.0 + chroma))[0];
@@ -38,7 +38,7 @@ fn split_sample(src: &Src, x: f32, y: f32, dx: f32, dy: f32, chroma: f32) -> [f3
     [r, g, b]
 }
 
-// ---------- Рифлене скло ----------
+// ---------- Reeded glass ----------
 
 pub struct ReededGlass;
 
@@ -89,7 +89,7 @@ impl Effect for ReededGlass {
                 _ => u,
             };
             let f = (u / rib).fract();
-            // Нахил поверхні ребра: циліндр (рейки), «гребінець» — пласкі з жолобками.
+            // Rib surface slope: a cylinder (rails), "comb" — flat with grooves.
             let slope = match pattern {
                 "comb" => {
                     if f < 0.18 {
@@ -105,7 +105,7 @@ impl Effect for ReededGlass {
             };
             let off = slope * refr;
             let mut c = split_sample(&src, px, py, off * ca, off * sa, chroma);
-            // Відблиск на краю ребра.
+            // A highlight on the rib edge.
             let edge = smoothstep(0.85, 1.0, f.max(1.0 - f) * 2.0 - 1.0 + 0.85);
             c = c.map(|k| k + edge * 0.08);
             c
@@ -113,7 +113,7 @@ impl Effect for ReededGlass {
     }
 }
 
-// ---------- Склоблоки ----------
+// ---------- Glass blocks ----------
 
 pub struct GlassBlocks;
 
@@ -158,7 +158,7 @@ impl Effect for GlassBlocks {
         let cast = p.text("cast");
         render(img, |x, y| {
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-            // Локальні координати в блоці −1…1 і центр блока.
+            // Local coordinates in the block −1…1 and the block centre.
             let (u, v, cx, cy, edge) = if hex {
                 let s = cell * 0.5;
                 let q = (px * 0.577_35 - py / 3.0) / s;
@@ -196,7 +196,7 @@ impl Effect for GlassBlocks {
                 return [g, g * 0.98, g * 0.94];
             }
             let half = cell * 0.5;
-            // Подушка: блок перевертає й стискає те, що за ним.
+            // Pillow: the block flips and squeezes what is behind it.
             let (mut sx, mut sy) = (cx - u * half * refr * 0.6, cy - v * half * refr * 0.6);
             let mut sx2 = px + (sx - px) * refr;
             let mut sy2 = py + (sy - py) * refr;
@@ -212,7 +212,7 @@ impl Effect for GlassBlocks {
                 sy2 = sy;
             }
             let mut c = split_sample(&src, sx2, sy2, 0.0, 0.0, 0.0);
-            // Фаска: світлий верхній лівий край, темний нижній правий.
+            // Bevel: a light top-left edge, a dark bottom-right one.
             let bevel = smoothstep(0.75 - mortar, 1.0 - mortar, edge);
             let lit = if u + v < 0.0 { 0.2 } else { -0.15 };
             c = c.map(|k| (k + bevel * lit) * 0.97 + 0.02);
@@ -221,7 +221,7 @@ impl Effect for GlassBlocks {
     }
 }
 
-// ---------- Лупа ----------
+// ---------- Magnifier ----------
 
 pub struct Magnifier;
 
@@ -265,19 +265,19 @@ impl Effect for Magnifier {
             let d = (dx * dx + dy * dy).sqrt();
             if d > rad + rim {
                 let s = src.at(x as i32, y as i32);
-                // Тінь від оправи.
+                // The rim's shadow.
                 let sh = 1.0 - 0.35 * smoothstep(rad + rim + side * 0.04, rad + rim, d);
                 return [s[0] * sh, s[1] * sh, s[2] * sh];
             }
             if d > rad {
-                // Металева оправа з відблиском.
+                // A metal rim with a highlight.
                 let t = (d - rad) / rim.max(1.0);
                 let ang = dy.atan2(dx);
                 let g = 0.35 + 0.4 * (1.0 - (t - 0.5).abs() * 2.0) + 0.2 * (ang + 2.3).cos();
                 return [g, g, g * 1.03];
             }
             let r = d / rad;
-            // Бочкове збільшення: у центрі сильніше, до краю — плавно.
+            // Barrel magnification: stronger in the centre, smoothly towards the edge.
             let k = 1.0 - power * 0.65 * (1.0 - r * r);
             let (ox, oy) = (dx * k - dx, dy * k - dy);
             let mut c = split_sample(&src, px, py, ox, oy, chroma * r);
@@ -289,7 +289,7 @@ impl Effect for Magnifier {
     }
 }
 
-// ---------- Матове скло ----------
+// ---------- Frosted glass ----------
 
 pub struct FrostedGlass;
 
@@ -340,7 +340,7 @@ impl Effect for FrostedGlass {
     }
 }
 
-// ---------- Вітраж ----------
+// ---------- Stained glass ----------
 
 pub struct StainedGlass;
 
@@ -384,7 +384,7 @@ impl Effect for StainedGlass {
             let mut c = [s[0], s[1], s[2]];
             let m = luma(c);
             c = c.map(|v| (m + (v - m) * (1.0 + sat * 1.5)).clamp(0.0, 1.0));
-            // Світло крізь скло: ясніше в середині шматка.
+            // Light through the glass: brighter in the middle of a piece.
             let centre = 1.0 - (d1 / cell).min(1.0);
             c = c.map(|v| v * (0.75 + 0.45 * glow * centre));
             let n = fbm(px / cell * 3.0, py / cell * 3.0, seed ^ 0x5A, 3) - 0.5;
@@ -395,7 +395,7 @@ impl Effect for StainedGlass {
     }
 }
 
-// ---------- Розбите скло ----------
+// ---------- Shattered glass ----------
 
 pub struct BrokenGlass;
 
@@ -430,7 +430,7 @@ impl Effect for BrokenGlass {
         let n = p.num("shards").round().clamp(4.0, 60.0) as u32;
         let seed = ctx.seed;
         let reach = wf.hypot(hf);
-        // Точки густіші біля удару.
+        // Points are denser near the impact.
         let pts: Vec<(f32, f32, f32, f32, f32)> = (0..n)
             .map(|i| {
                 let a = hash2(i, 1, seed) * TAU;
@@ -467,7 +467,7 @@ impl Effect for BrokenGlass {
             );
             let t = src.sample(sx, sy);
             let mut o = [t[0], t[1], t[2]];
-            // Тріщини між уламками й павутинка біля удару.
+            // Cracks between the shards and a web near the impact.
             let edge = (d2 - d1) * 0.5;
             let k = (1.0 - smoothstep(0.0, line * 1.5, edge)) * cracks;
             let r = (rx * rx + ry * ry).sqrt();
@@ -485,7 +485,7 @@ impl Effect for BrokenGlass {
     }
 }
 
-// ---------- Мильна бульбашка ----------
+// ---------- Soap bubble ----------
 
 pub struct SoapBubble;
 
@@ -537,7 +537,7 @@ impl Effect for SoapBubble {
             let z = (1.0 - r2).sqrt();
             let fres = (1.0 - z).powf(1.6);
             let mut c = split_sample(&src, px, py, dx * fres * refr, dy * fres * refr, 0.1);
-            // Плівка: товщина кружляє (повний оберт за цикл — безшовно).
+            // The film: its thickness swirls (a full turn per cycle — seamless).
             let (sx, sy) = (
                 dx * spin.cos() - dy * spin.sin(),
                 dx * spin.sin() + dy * spin.cos(),
@@ -546,7 +546,7 @@ impl Effect for SoapBubble {
                 1.2 + sy * 0.9 + (fbm(sx * 2.2 + 5.0, sy * 2.2 + 5.0, seed ^ 0xB0, 3) - 0.5) * 2.5;
             let col = thin_film(t);
             c = mix3(c, screen(c, col), film * (0.25 + 0.75 * fres));
-            // Обідок і блик.
+            // The rim and a highlight.
             c = c.map(|v| v + rim * smoothstep(0.82, 1.0, r2.sqrt()) * 0.35);
             let (hx, hy) = (dx + 0.4, dy + 0.45);
             let spot = (-(hx * hx + hy * hy) * 40.0).exp();
@@ -555,7 +555,7 @@ impl Effect for SoapBubble {
     }
 }
 
-// ---------- Скляна панель ----------
+// ---------- Glass panel ----------
 
 pub struct GlassPanel;
 
@@ -606,7 +606,7 @@ impl Effect for GlassPanel {
                 let sh = 1.0 - 0.3 * smoothstep(side * 0.05, 0.0, out);
                 return [s[0] * sh, s[1] * sh, s[2] * sh];
             }
-            // Біля краю скло заломлює до центру.
+            // Near the edge the glass refracts towards the centre.
             let e = smoothstep(-band, 0.0, out);
             let (nx, ny) = (
                 (px - cx).signum() * (qx > qy) as u8 as f32,
@@ -621,7 +621,7 @@ impl Effect for GlassPanel {
     }
 }
 
-// ---------- Пресоване скло ----------
+// ---------- Pressed glass ----------
 
 pub struct PressedGlass;
 
@@ -691,7 +691,7 @@ impl Effect for PressedGlass {
     }
 }
 
-// ---------- Хвилі на воді ----------
+// ---------- Water ripples ----------
 
 pub struct WaterRipples;
 
@@ -757,7 +757,7 @@ impl Effect for WaterRipples {
     }
 }
 
-// ---------- Нафтова плівка ----------
+// ---------- Oil film ----------
 
 pub struct OilSlick;
 
@@ -795,7 +795,7 @@ impl Effect for OilSlick {
         let src = Src::new(img);
         render(img, |x, y| {
             let (u, v) = (x as f32 / scale, y as f32 / scale);
-            // Викривлення простору шумом — кручені розводи.
+            // Space warped by noise — twisted swirls.
             let wx = fbm(u + 3.1, v + 1.7, seed ^ 1, 4) - 0.5;
             let wy = fbm(u - 2.3, v + 4.2, seed ^ 2, 4) - 0.5;
             let t = fbm(u + wx * swirl, v + wy * swirl, seed ^ 3, 5) * thick;
@@ -807,7 +807,7 @@ impl Effect for OilSlick {
     }
 }
 
-// ---------- Пара й туман ----------
+// ---------- Steam and fog ----------
 
 pub struct Steam;
 
@@ -862,7 +862,7 @@ impl Effect for Steam {
     }
 }
 
-// ---------- Вогонь ----------
+// ---------- Fire ----------
 
 pub struct Fire;
 
@@ -916,7 +916,7 @@ impl Effect for Fire {
         let burn = pct(p, "burn");
         let source = p.text("source");
         let src = Src::new(img);
-        // Для «яскравого»: полум'я над світлими ділянками (розмита яскравість).
+        // For "bright": flames over the light areas (blurred luminance).
         let bright = if source == "bright" {
             blur1(&luma_of(&src), wu, hu, side / 60.0)
         } else {
@@ -925,7 +925,7 @@ impl Effect for Fire {
         let seed = ctx.seed;
         render(img, |x, y| {
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-            // Відстань від джерела вогню.
+            // Distance from the fire source.
             let d = match source {
                 "edges" => px.min(wf - px).min(py.min(hf - py)) * 2.2,
                 "bright" => {
@@ -941,7 +941,7 @@ impl Effect for Fire {
             let heat = smoothstep(0.0, 1.0, f);
             let s = src.at(x as i32, y as i32);
             let mut c = [s[0], s[1], s[2]];
-            // Обвуглення поруч із полум'ям.
+            // Charring next to the flames.
             let char_k = smoothstep(-0.35, 0.05, f) * burn;
             c = c.map(|v| v * (1.0 - char_k * 0.85));
             if heat > 0.0 {

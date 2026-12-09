@@ -1,4 +1,4 @@
-//! Інтеграційні тести бінарника `glitch-craft-mcp` через stdio (сирий JSON-RPC).
+//! Integration tests of the `glitch-craft-mcp` binary over stdio (raw JSON-RPC).
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -12,7 +12,7 @@ struct Server {
 }
 
 impl Server {
-    /// Запустити з окремою текою налаштувань (не `%APPDATA%`, без справжньої програми).
+    /// Run with a separate settings folder (not `%APPDATA%`, without the real app).
     fn start(config: &Path) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_glitch-craft-mcp"))
             .env("GLITCH_CRAFT_CONFIG", config)
@@ -69,7 +69,7 @@ impl Server {
         }
     }
 
-    /// `tools/call` → (вміст, is_error).
+    /// `tools/call` → (content, is_error).
     fn call(&mut self, tool: &str, args: Value) -> (Vec<Value>, bool) {
         let r = self.request("tools/call", json!({ "name": tool, "arguments": args }));
         let res = &r["result"];
@@ -145,7 +145,7 @@ fn headless_initialize_list_preset_preview() {
     let decoded = image::load_from_memory(&png).unwrap();
     assert_eq!((decoded.width(), decoded.height()), (100, 66));
 
-    // Помилки інструментів — зрозумілий текст із допустимими значеннями.
+    // Tool errors are clear text with the allowed values.
     let (c, err) = s.call("add_preset", json!({ "preset": "nope" }));
     assert!(err);
     assert!(c[0]["text"].as_str().unwrap().contains("classic-1bit"));
@@ -157,7 +157,7 @@ fn headless_initialize_list_preset_preview() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Живий режим: «програма» — міст у цьому тесті; сервер знаходить його за файлом у теці.
+/// Live mode: the "app" is the bridge in this test; the server finds it by the file in the folder.
 #[test]
 fn live_mode_reaches_the_app() {
     use gc_app::ai::Reply;

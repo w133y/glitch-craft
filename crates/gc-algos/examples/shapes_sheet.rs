@@ -1,4 +1,4 @@
-//! Аркуш іконок усіх фігур: `cargo run -p gc-algos --example shapes_sheet -- out.png`.
+//! Icon sheet of all shapes: `cargo run -p gc-algos --example shapes_sheet -- out.png`.
 use gc_algos::motion::shapes::{SHAPES, shape_icon};
 
 fn main() {

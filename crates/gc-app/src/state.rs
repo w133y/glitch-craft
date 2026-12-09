@@ -1,4 +1,4 @@
-//! Стан застосунку без UI: документи, вибір, дії над шарами через історію, відкриття/збереження.
+//! App state without UI: documents, selection, layer actions through history, opening/saving.
 use crate::canvas::View;
 use crate::mask_paint::{Brush, Stroke};
 use crate::selection::Selection;
@@ -12,12 +12,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 pub const HISTORY_LIMIT: usize = 100;
 
-/// Ключ перекладу для мітки кроку історії ("Add layer" → "hist-add-layer").
+/// The translation key for a history step label ("Add layer" → "hist-add-layer").
 pub fn history_key(label: &str) -> String {
     format!("hist-{}", label.to_lowercase().replace(' ', "-"))
 }
 
-/// Серія змін одного шару (напр. перетягування повзунка) як один крок історії.
+/// A series of changes to one layer (e.g. dragging a slider) as one history step.
 #[derive(Default)]
 pub struct EditSession {
     snapshot: Option<Layer>,
@@ -31,40 +31,40 @@ impl EditSession {
 }
 
 pub struct DocTab {
-    /// Унікальний у межах процесу ідентифікатор вкладки.
+    /// A process-unique tab id.
     pub uid: u64,
     pub doc: Document,
     pub history: History,
-    /// Файл проєкту `.gcraft`, якщо збережено/відкрито.
+    /// The `.gcraft` project file, if saved/opened.
     pub path: Option<PathBuf>,
     pub title: String,
     pub dirty: bool,
-    /// Основний вибраний шар (його властивості показуються).
+    /// The primary selected layer (its properties are shown).
     pub selected: Option<LayerId>,
-    /// Додатково вибрані шари (Ctrl / Shift); без `selected`.
+    /// Additionally selected layers (Ctrl / Shift); without `selected`.
     pub extra: BTreeSet<LayerId>,
-    /// Згорнуті групи в панелі шарів.
+    /// Collapsed groups in the layer panel.
     pub collapsed: HashSet<LayerId>,
-    /// Ключ перекладу пояснення для рядка стану (напр. «шар заблоковано»).
+    /// The translation key of an explanation for the status bar (e.g. "layer locked").
     pub notice: Option<&'static str>,
     pub view: View,
-    /// Збільшується при кожній зміні документа (для фонового рендеру).
+    /// Incremented on every document change (for background rendering).
     pub generation: u64,
-    /// Збільшується при зміні джерела (кадр відео).
+    /// Incremented when the source changes (a video frame).
     pub source_gen: u64,
-    /// Скільки разів `generation` росло лише від кадру відтворення (анімація, відео), а не
-    /// від правки: різниця — «покоління правок» (див. `edits`).
+    /// How many times `generation` grew only from a playback frame (animation, video), not
+    /// from an edit: the difference is the "edit generation" (see `edits`).
     frames: u64,
     pub edit: EditSession,
-    /// Активне виділення (область для наступного ефекту / маски).
+    /// The active selection (the area for the next effect / mask).
     pub selection: Option<Selection>,
-    /// Штрих кисті маски, що триває: (шар, штрих, маска створена цим штрихом — знімок шару без неї).
+    /// A mask brush stroke in progress: (layer, stroke, mask created by this stroke — a snapshot of the layer without it).
     stroke: Option<(LayerId, Stroke, Option<Layer>)>,
-    /// Відео-джерело: `doc.source` — поточний кадр.
+    /// A video source: `doc.source` is the current frame.
     pub video: Option<crate::video::VideoTab>,
-    /// Зменшений кадр відтворення (проксі), що замінює `doc.source` у рендері.
+    /// A reduced playback frame (proxy) that replaces `doc.source` in rendering.
     pub proxy: Option<std::sync::Arc<gc_core::Image>>,
-    /// Відтворення анімації фото.
+    /// Photo animation playback.
     pub anim: crate::anim::AnimPlayer,
 }
 
@@ -95,25 +95,25 @@ impl DocTab {
         }
     }
 
-    /// Позначити документ зміненим.
+    /// Mark the document as modified.
     pub fn changed(&mut self) {
         self.dirty = true;
         self.generation += 1;
     }
 
-    /// Покоління без змін кадру відтворення: росте лише від правок документа. Примірка
-    /// прив'язана до нього, тож відтворення її не скасовує.
+    /// The generation without playback frame changes: it grows only from document edits. The try-on
+    /// is tied to it, so playback does not cancel it.
     pub fn edits(&self) -> u64 {
         self.generation - self.frames
     }
 
-    /// Показано інший кадр (анімації чи відео): перерендерити, але це не правка.
+    /// A different frame is shown (animation or video): re-render, but this is not an edit.
     fn new_frame(&mut self) {
         self.generation += 1;
         self.frames += 1;
     }
 
-    /// Наступний кадр відтворення анімації фото.
+    /// The next photo animation playback frame.
     pub fn advance_anim(&mut self, k: u32) {
         if self.anim.frame != k {
             self.anim.frame = k;
@@ -121,19 +121,19 @@ impl DocTab {
         }
     }
 
-    /// Новий кадр відео як джерело документа.
+    /// A new video frame as the document source.
     pub fn set_video_frame(&mut self, img: impl Into<gc_core::Shared<gc_core::Image>>) {
         self.set_source(img);
         self.frames += 1;
     }
 
-    /// Змінилося джерело (кадр відео): перерендерити без позначки «не збережено».
-    /// Фото з анімованими шарами (у відео анімація не застосовується).
+    /// The source changed (a video frame): re-render without the "unsaved" mark.
+    /// A photo with animated layers (animation is not applied in video).
     pub fn is_animated(&self) -> bool {
         self.video.is_none() && gc_algos::anim::is_animated(&self.doc)
     }
 
-    /// Документ на поточному кадрі анімації (без анімації — сам документ).
+    /// The document at the current animation frame (without animation — the document itself).
     pub fn doc_now(&self) -> Document {
         let mut d = self.doc.clone();
         if self.is_animated() {
@@ -142,7 +142,7 @@ impl DocTab {
         d
     }
 
-    /// Показати кадр анімації `k`.
+    /// Show animation frame `k`.
     pub fn seek_anim(&mut self, k: u32) {
         let a = self.doc.anim;
         let before = self.anim.frame;
@@ -152,7 +152,7 @@ impl DocTab {
         }
     }
 
-    /// Змінити тривалість / частоту кадрів (крок історії).
+    /// Change the duration / frame rate (a history step).
     pub fn set_animation(&mut self, a: gc_core::Animation) -> bool {
         if a == self.doc.anim {
             return false;
@@ -170,7 +170,7 @@ impl DocTab {
         self.source_gen += 1;
     }
 
-    /// Показати зменшений кадр відтворення (джерело документа лишається попереднім).
+    /// Show a reduced playback frame (the document source stays the previous one).
     pub fn set_proxy(&mut self, img: std::sync::Arc<gc_core::Image>) {
         self.proxy = Some(img);
         self.new_frame();
@@ -178,7 +178,7 @@ impl DocTab {
     }
 
     pub(crate) fn fix_selection(&mut self) {
-        // Вибраного шару немає (видалено / ще не було) — вибрати верхній.
+        // The selected layer is gone (deleted / never existed) — select the top one.
         if self.selected.is_none_or(|id| self.doc.find(id).is_none()) {
             self.selected = self.doc.layers.last().map(|l| l.id);
         }
@@ -187,7 +187,7 @@ impl DocTab {
             .retain(|&id| Some(id) != sel && doc.find(id).is_some());
     }
 
-    /// Виконати команду з записом в історію.
+    /// Run a command, recording it in history.
     pub fn push(&mut self, cmd: Box<dyn Command>) -> bool {
         self.commit_edit();
         let ok = self.history.push(cmd, &mut self.doc).is_ok();
@@ -234,7 +234,7 @@ impl DocTab {
         }
     }
 
-    /// Розмір документа змінився (трансформація / її скасування) — вписати заново.
+    /// The document size changed (a transform / its undo) — fit again.
     fn refit_if_resized(&mut self, before: (u32, u32)) {
         if before != (self.doc.width, self.doc.height) {
             self.view.fit_pending = true;
@@ -242,21 +242,21 @@ impl DocTab {
         }
     }
 
-    /// Фото замінив крок історії (трансформація, її скасування) — оновити кеші, що від
-    /// нього залежать (оригінал для порівняння, гістограма, мініатюри шарів).
+    /// A history step replaced the photo (a transform, its undo) — update the caches that
+    /// depend on it (the original for comparison, the histogram, layer thumbnails).
     fn source_swapped(&mut self, before: &gc_core::Shared<gc_core::Image>) {
         if !gc_core::Shared::ptr_eq(before, &self.doc.source) {
             self.source_gen += 1;
         }
     }
 
-    /// Повернути, віддзеркалити, обрізати чи змінити розмір документа (один крок історії).
-    /// Для відео недоступно: кадри приходять у вихідному розмірі.
+    /// Rotate, flip, crop or resize the document (one history step).
+    /// Not available for video: frames come at the original size.
     pub fn transform(&mut self, t: gc_core::transform::Transform, label: &str) -> bool {
         self.transform_chain(&[t], label)
     }
 
-    /// Кілька трансформацій поспіль одним кроком історії (кадрування з нахилом).
+    /// Several transforms in a row as one history step (crop with straighten).
     pub fn transform_chain(&mut self, ts: &[gc_core::transform::Transform], label: &str) -> bool {
         if self.video.is_some() || ts.is_empty() {
             return false;
@@ -280,13 +280,13 @@ impl DocTab {
         ok
     }
 
-    /// Нове виділення: замінити наявне, додати до нього чи відняти.
+    /// A new selection: replace the existing one, add to it or subtract from it.
     pub fn set_selection(&mut self, sel: Selection, op: crate::selection::SelOp) {
         let (w, h) = (self.doc.width, self.doc.height);
         self.selection = Selection::combine(self.selection.as_ref(), op, sel, w, h);
     }
 
-    /// Межі виділення (x, y, ширина, висота) у пікселях документа.
+    /// Selection bounds (x, y, width, height) in document pixels.
     pub fn selection_bounds(&self) -> Option<(u32, u32, u32, u32)> {
         let m = self
             .selection
@@ -304,13 +304,13 @@ impl DocTab {
         (x0 <= x1).then(|| (x0, y0, x1 - x0 + 1, y1 - y0 + 1))
     }
 
-    /// Викликати перед живою зміною шару `id` з UI: перший виклик серії запам'ятовує стан
-    /// шару до змін (один знімок на серію, без клонування на кожному кадрі).
+    /// Call before a live change of layer `id` from the UI: the first call of a series remembers the layer's
+    /// state before the changes (one snapshot per series, no cloning every frame).
     pub fn begin_edit(&mut self, id: LayerId) {
         self.begin_edit_as(id, "Edit");
     }
 
-    /// Як `begin_edit`, з власною міткою кроку історії.
+    /// Like `begin_edit`, with a custom history step label.
     pub fn begin_edit_as(&mut self, id: LayerId, label: &'static str) {
         if self
             .edit
@@ -327,7 +327,7 @@ impl DocTab {
         self.changed();
     }
 
-    /// Завершити серію змін: один крок історії (якщо шар справді змінився).
+    /// Finish a series of changes: one history step (if the layer really changed).
     pub fn commit_edit(&mut self) {
         let Some(before) = self.edit.snapshot.take() else {
             return;
@@ -338,7 +338,7 @@ impl DocTab {
         }
     }
 
-    /// Батьківська група й позиція для вставки нового шару: над вибраним або нагорі.
+    /// The parent group and position for inserting a new layer: above the selected one or at the top.
     pub(crate) fn insert_point(&self) -> (Option<LayerId>, usize) {
         match self.selected.and_then(|id| self.doc.locate(id)) {
             Some((parent, i)) => (parent, i + 1),
@@ -350,7 +350,7 @@ impl DocTab {
         self.add_layer_masked(kind, name, None)
     }
 
-    /// Новий шар над вибраним (маска входить у команду історії).
+    /// A new layer above the selected one (the mask is part of the history command).
     pub fn add_layer_masked(
         &mut self,
         kind: LayerKind,
@@ -377,13 +377,13 @@ impl DocTab {
         self.add_layer_masked(LayerKind::Effect(Box::new(inst)), name, mask)
     }
 
-    /// Додати ефект новим шаром над вибраним (з виділенням — лише в цій області).
-    /// Наявні шари ніколи не замінюються; алгоритм міняється лише явно (`replace_algorithm`).
+    /// Add an effect as a new layer above the selected one (with a selection — only in that area).
+    /// Existing layers are never replaced; the algorithm changes only explicitly (`replace_algorithm`).
     pub fn apply_effect(&mut self, algo_id: &str) -> LayerId {
         self.apply_addition(&Addition::Effect(algo_id.into()))
     }
 
-    /// Додати готові шари (пресет) групою над вибраним; з виділенням — група отримує маску.
+    /// Add ready-made layers (a preset) as a group above the selected one; with a selection the group gets a mask.
     pub fn add_group(&mut self, name: &str, layers: Vec<Layer>) -> LayerId {
         self.apply_addition(&Addition::Group {
             name: name.into(),
@@ -391,7 +391,7 @@ impl DocTab {
         })
     }
 
-    /// Застосувати добавку: один крок історії; виділення стає маскою й знімається.
+    /// Apply an addition: one history step; the selection becomes a mask and is removed.
     pub fn apply_addition(&mut self, a: &Addition) -> LayerId {
         if let Addition::Style(st) = a {
             let id = self.selected.unwrap_or_default();
@@ -407,7 +407,7 @@ impl DocTab {
         id
     }
 
-    /// Копія документа з добавкою — для примірки (історія й документ не змінюються).
+    /// A copy of the document with an addition — for a try-on (history and the document do not change).
     pub fn preview_addition(&self, a: &Addition) -> Document {
         let mut doc = self.doc.clone();
         if let Addition::Style(st) = a {
@@ -436,7 +436,7 @@ impl DocTab {
         self.push(Box::new(ReplaceLayer::new(layer, label)))
     }
 
-    /// Палітра вибраного шару-ефекту (один крок історії).
+    /// The palette of the selected effect layer (one history step).
     pub fn set_effect_palette(&mut self, p: &gc_palette::Palette) -> bool {
         let is_effect = self
             .selected
@@ -450,7 +450,7 @@ impl DocTab {
             })
     }
 
-    /// Маска вибраного шару з поточного виділення.
+    /// A mask for the selected layer from the current selection.
     pub fn mask_from_selection(&mut self) {
         let Some(sel) = self.selection.clone() else {
             return;
@@ -484,8 +484,8 @@ impl DocTab {
         }
     }
 
-    /// Почати штрих по масці вибраного шару: `reveal` — кисть (показати ефект), інакше гумка.
-    /// Шар без маски отримує нову: для кисті — порожню (ефект лише там, де малюють), для гумки — повну.
+    /// Start a stroke on the selected layer's mask: `reveal` — brush (show the effect), otherwise eraser.
+    /// A layer without a mask gets a new one: for the brush — empty (the effect only where painted), for the eraser — full.
     pub fn begin_stroke(&mut self, reveal: bool, brush: Brush) -> bool {
         self.commit_edit();
         self.end_stroke();
@@ -528,7 +528,7 @@ impl DocTab {
         self.stroke.is_some()
     }
 
-    /// Завершити штрих: один крок історії.
+    /// Finish a stroke: one history step.
     pub fn end_stroke(&mut self) {
         let Some((id, stroke, created)) = self.stroke.take() else {
             return;
@@ -548,7 +548,7 @@ impl DocTab {
         self.add_layer(LayerKind::Adjustment(Adjustments::default()), name)
     }
 
-    /// Інструмент лінзи: шар корекції з готовим розподілом (один крок історії).
+    /// The lens tool: an adjustment layer with a ready blend (one history step).
     pub fn add_lens_tool(&mut self, tool: crate::ui::falloff::LensTool, name: &str) -> LayerId {
         let (adj, falloff) = tool.layer();
         let id = self.doc.alloc_id();
@@ -560,7 +560,7 @@ impl DocTab {
         id
     }
 
-    /// Підняти (`up = true`) або опустити вибраний шар серед сусідів.
+    /// Raise (`up = true`) or lower the selected layer among its siblings.
     pub fn move_selected(&mut self, up: bool) {
         let Some(id) = self.selected else { return };
         if self.check_locked(id) {
@@ -583,7 +583,7 @@ impl DocTab {
         }
     }
 
-    /// Замінити алгоритм вибраного шару-ефекту (параметри — за замовчуванням нового алгоритму).
+    /// Replace the algorithm of the selected effect layer (parameters — the new algorithm's defaults).
     pub fn replace_algorithm(&mut self, algo_id: &str) {
         let Some(id) = self.selected else { return };
         if self.check_locked(id) {
@@ -606,7 +606,7 @@ impl DocTab {
     }
 }
 
-/// Повний набір параметрів ефекту зі значеннями за замовчуванням.
+/// A full set of effect parameters with default values.
 pub fn default_params(algo_id: &str) -> gc_core::params::ParamMap {
     gc_algos::get(algo_id).map_or_else(Default::default, |e| {
         gc_core::params::sanitize(e.meta().controls, &Default::default())
@@ -616,8 +616,8 @@ pub fn default_params(algo_id: &str) -> gc_core::params::ParamMap {
 #[derive(Debug)]
 pub struct OpenError(pub String);
 
-/// Відкрити зображення або проєкт `.gcraft`. Повертає вкладку й попередження.
-/// Що додає галерея ефектів / пресетів.
+/// Open an image or a `.gcraft` project. Returns the tab and warnings.
+/// What the effect / preset gallery adds.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Addition {
     Effect(String),
@@ -625,11 +625,11 @@ pub enum Addition {
         name: String,
         layers: Vec<Layer>,
     },
-    /// Стиль для вибраного шару (не новий шар).
+    /// A style for the selected layer (not a new layer).
     Style(Box<gc_core::LayerStyle>),
 }
 
-/// Шар добавки з новими id у `doc` і маскою з виділення.
+/// The addition layer with new ids in `doc` and a mask from the selection.
 fn make_addition(a: &Addition, selection: Option<&Selection>, doc: &mut Document) -> Layer {
     let mut layer = match a {
         Addition::Effect(algo) => {
@@ -751,7 +751,7 @@ mod tests {
         assert_eq!(t.history.labels().last().unwrap(), "Edit");
         t.undo();
         assert_eq!(t.doc.find(id).unwrap().opacity, 1.0);
-        // Зміна, повернута до вихідного стану, не створює кроку.
+        // A change returned to its original state does not create a step.
         t.begin_edit(id);
         t.commit_edit();
         assert_eq!(t.history.position(), steps);
@@ -806,13 +806,13 @@ mod tests {
         t.apply_effect("atkinson");
         assert!(t.selection.is_none());
         let id = t.selected.unwrap();
-        // Маска переживає undo/redo додавання шару.
+        // The mask survives undo/redo of adding a layer.
         t.undo();
         t.redo();
         assert!(t.doc.find(id).unwrap().mask.is_some());
         let m = t.doc.find(id).unwrap().mask.clone().unwrap();
         assert_eq!((m.get(5, 5), m.get(30, 5)), (255, 0));
-        // Наступний ефект без виділення — новий шар без маски; перший не змінюється.
+        // The next effect without a selection — a new layer without a mask; the first one does not change.
         let second = t.apply_effect("bayer-matrix");
         assert_eq!(t.doc.layers.len(), 2);
         assert!(t.doc.find(second).unwrap().mask.is_none());
@@ -841,7 +841,7 @@ mod tests {
             hardness: 1.0,
             flow: 1.0,
         };
-        // Перший штрих кистю створює порожню маску й малює.
+        // The first brush stroke creates an empty mask and paints.
         assert!(t.begin_stroke(true, b));
         for x in 5..30 {
             t.stroke_to([x as f32, 10.0]);
@@ -850,7 +850,7 @@ mod tests {
         assert_eq!(t.history.position(), steps + 1);
         let m = t.doc.find(id).unwrap().mask.clone().unwrap();
         assert_eq!((m.get(10, 10), m.get(50, 50)), (255, 0));
-        // Другий штрих гумкою — MaskPatch.
+        // The second stroke with the eraser — MaskPatch.
         t.begin_stroke(false, b);
         t.stroke_to([10.0, 10.0]);
         t.end_stroke();
@@ -904,7 +904,7 @@ mod tests {
         t.undo();
         assert_eq!((t.doc.width, t.doc.height), (40, 30));
         assert_eq!(t.doc.layers.len(), 1);
-        // Обрізання по межах виділення.
+        // Cropping to the selection bounds.
         t.selection = Some(Selection::new(
             Shape::Rect {
                 a: [5.0, 4.0],

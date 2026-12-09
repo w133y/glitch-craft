@@ -1,7 +1,7 @@
 use crate::{Palette, Rgb};
 use std::sync::OnceLock;
 
-/// (назва, категорія, кольори). Усі палітри — власні для Glitch Craft.
+/// (name, category, colours). All palettes are Glitch Craft's own.
 const TABLE: &[(&str, &str, &str)] = &[
     // Grayscale
     ("1-Bit", "Grayscale", "#000000 #ffffff"),

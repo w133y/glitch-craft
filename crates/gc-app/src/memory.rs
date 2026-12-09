@@ -1,18 +1,18 @@
-//! Межі кешів: автоматично за обсягом оперативної пам'яті або з налаштувань користувача
-//! (`memory.json` у теці налаштувань), і скільки зараз зайнято.
+//! Cache limits: automatic by the amount of RAM or from the user's settings
+//! (`memory.json` in the settings folder), and how much is used now.
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 const MB: u64 = 1 << 20;
 
-/// Налаштування пам'яті; 0 МБ — «авто».
+/// Memory settings; 0 MB — "auto".
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MemoryPrefs {
     pub layer_mb: u32,
     pub frame_mb: u32,
-    /// Кадри відео на диску (переживають перезапуск).
+    /// Video frames on disk (they survive a restart).
     pub disk: bool,
     pub disk_mb: u32,
 }
@@ -29,7 +29,7 @@ impl Default for MemoryPrefs {
 }
 
 impl MemoryPrefs {
-    /// Файл налаштувань у теці програми.
+    /// The settings file in the app folder.
     pub fn default_file() -> Option<PathBuf> {
         crate::palettes::config_dir().map(|d| d.join("memory.json"))
     }
@@ -49,7 +49,7 @@ impl MemoryPrefs {
         }
     }
 
-    /// Межа кешу шарів у байтах.
+    /// The layer cache limit in bytes.
     pub fn layer_bytes(&self) -> usize {
         if self.layer_mb == 0 {
             auto_layer_cache_bytes()
@@ -58,7 +58,7 @@ impl MemoryPrefs {
         }
     }
 
-    /// Межа кешу кадрів у пам'яті в байтах.
+    /// The in-memory frame cache limit in bytes.
     pub fn frame_bytes(&self) -> usize {
         if self.frame_mb == 0 {
             auto_frame_cache_bytes()
@@ -67,7 +67,7 @@ impl MemoryPrefs {
         }
     }
 
-    /// Межа дискового кешу кадрів у байтах (0 — вимкнено).
+    /// The disk frame cache limit in bytes (0 — off).
     pub fn disk_bytes(&self) -> u64 {
         if self.disk {
             self.disk_mb as u64 * MB
@@ -77,8 +77,8 @@ impl MemoryPrefs {
     }
 }
 
-/// Тека дискового кешу кадрів (`%LOCALAPPDATA%\GlitchCraft\frame-cache`; у тестах — поруч
-/// із налаштуваннями з `GLITCH_CRAFT_CONFIG`).
+/// The disk frame cache folder (`%LOCALAPPDATA%\GlitchCraft\frame-cache`; in tests — next to
+/// the settings from `GLITCH_CRAFT_CONFIG`).
 pub fn disk_cache_dir() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("GLITCH_CRAFT_CONFIG") {
         return Some(PathBuf::from(d).join("frame-cache"));
@@ -88,16 +88,16 @@ pub fn disk_cache_dir() -> Option<PathBuf> {
         .map(|d| PathBuf::from(d).join("GlitchCraft").join("frame-cache"))
 }
 
-/// Межа кешу шарів, яку бачать потоки рендера (0 — авто).
+/// The layer cache limit seen by the render threads (0 — auto).
 static LAYER_LIMIT: AtomicUsize = AtomicUsize::new(0);
-/// Скільки зараз займає кеш шарів (обидва рендери).
+/// How much the layer cache uses now (both renderers).
 static LAYER_USED: AtomicU64 = AtomicU64::new(0);
 
 pub fn set_layer_limit(bytes: usize) {
     LAYER_LIMIT.store(bytes, Ordering::Relaxed);
 }
 
-/// Поточна межа кешу шарів у байтах.
+/// The current layer cache limit in bytes.
 pub fn layer_cache_bytes() -> usize {
     match LAYER_LIMIT.load(Ordering::Relaxed) {
         0 => auto_layer_cache_bytes(),
@@ -113,7 +113,7 @@ pub fn layer_cache_used() -> u64 {
     LAYER_USED.load(Ordering::Relaxed)
 }
 
-/// Робоча пам'ять процесу (байти), якщо відома.
+/// The process working set (bytes), if known.
 pub fn process_ram() -> Option<u64> {
     #[cfg(windows)]
     {
@@ -146,7 +146,7 @@ pub fn process_ram() -> Option<u64> {
             pagefile: 0,
             peak_pagefile: 0,
         };
-        // SAFETY: розкладка PROCESS_MEMORY_COUNTERS, `cb` заповнено; псевдодескриптор процесу.
+        // SAFETY: the PROCESS_MEMORY_COUNTERS layout, `cb` is filled in; the process pseudo-handle.
         if unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, c.cb) } != 0 {
             return Some(c.working_set as u64);
         }
@@ -154,7 +154,7 @@ pub fn process_ram() -> Option<u64> {
     None
 }
 
-/// Фізична пам'ять у байтах (якщо невідомо — 8 ГБ).
+/// Physical memory in bytes (8 GB if unknown).
 pub fn physical_ram() -> u64 {
     #[cfg(windows)]
     {
@@ -184,7 +184,7 @@ pub fn physical_ram() -> u64 {
             avail_virtual: 0,
             avail_ext_virtual: 0,
         };
-        // SAFETY: структура має розкладку MEMORYSTATUSEX, `length` заповнено.
+        // SAFETY: the struct has the MEMORYSTATUSEX layout, `length` is filled in.
         if unsafe { GlobalMemoryStatusEx(&mut s) } != 0 && s.total_phys > 0 {
             return s.total_phys;
         }
@@ -192,12 +192,12 @@ pub fn physical_ram() -> u64 {
     8 << 30
 }
 
-/// Кеш шарів повної роздільності «авто»: 1/24 пам'яті, від 256 МБ до 768 МБ.
+/// The full-resolution layer cache "auto": 1/24 of memory, from 256 MB to 768 MB.
 pub fn auto_layer_cache_bytes() -> usize {
     (physical_ram() / 24).clamp(256 << 20, 768 << 20) as usize
 }
 
-/// Кеш готових кадрів відео (стиснутих) «авто»: 1/16 пам'яті, від 256 МБ до 1,5 ГБ.
+/// The ready video frame cache (compressed) "auto": 1/16 of memory, from 256 MB to 1.5 GB.
 pub fn auto_frame_cache_bytes() -> usize {
     (physical_ram() / 16).clamp(256 << 20, 1536 << 20) as usize
 }
