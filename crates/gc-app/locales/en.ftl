@@ -1198,6 +1198,13 @@ mem-menu = Memory and cache…
 settings-menu = Settings…
 settings-title = Settings
 settings-memory = Memory
+quit-title = Unsaved changes
+quit-unsaved = { $n ->
+    [one] This document has unsaved changes: { $names }.
+   *[other] { $n } documents have unsaved changes: { $names }.
+}
+quit-export = An export is still running — closing will stop it.
+quit-discard = Close without saving
 mem-title = Memory and cache
 mem-tip = Memory the app is using right now. Click to set up the caches.
 mem-auto = Auto

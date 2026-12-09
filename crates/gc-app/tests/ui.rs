@@ -3200,3 +3200,33 @@ fn size_dialogs_link_width_and_height() {
     h.run_steps(2);
     assert_eq!(doc_size(&h), (480, 320));
 }
+
+/// Quitting with unsaved changes asks first; without them the window closes right away.
+#[test]
+fn quit_asks_about_unsaved_changes() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    h.state_mut().shell.tabs[0].dirty = false;
+    assert!(h.state_mut().shell.allow_quit());
+    // An edit — the close request is held and the question opens.
+    h.state_mut().shell.tabs[0].dirty = true;
+    assert!(!h.state_mut().shell.allow_quit());
+    h.run_steps(2);
+    assert!(h.query_by_label("Unsaved changes").is_some());
+    snap(&mut h, "53-quit-unsaved");
+    // Cancel — stay.
+    h.get_by_label("Cancel").click();
+    h.run_steps(2);
+    assert!(!h.state().shell.quit_confirm);
+    assert!(!h.state().shell.quit_ok);
+    // Close without saving — the next request goes through.
+    assert!(!h.state_mut().shell.allow_quit());
+    h.run_steps(2);
+    h.get_by_label("Close without saving").click();
+    h.run_steps(2);
+    assert!(h.state().shell.quit_ok);
+    assert!(h.state_mut().shell.allow_quit());
+}

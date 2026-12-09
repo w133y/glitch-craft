@@ -1136,7 +1136,6 @@ fn memory_indicator(ui: &mut egui::Ui, s: &mut Shell) {
         .request_repaint_after(std::time::Duration::from_secs(3));
 }
 
-/// The "Memory and cache" window: cache limits, current usage, the disk frame cache.
 /// The "Settings" window: the UI language (remembered) and a link to memory.
 pub fn settings_window(ctx: &egui::Context, s: &mut Shell) {
     if !s.show_settings {
@@ -1179,6 +1178,51 @@ pub fn settings_window(ctx: &egui::Context, s: &mut Shell) {
     }
 }
 
+/// "Unsaved changes" on quitting: which documents are not saved, close anyway or stay.
+pub fn quit_window(ctx: &egui::Context, s: &mut Shell) {
+    if !s.quit_confirm {
+        return;
+    }
+    let names = s.unsaved();
+    let text = s.i18n.tr_args(
+        "quit-unsaved",
+        &[
+            ("n", names.len().into()),
+            ("names", names.join(", ").into()),
+        ],
+    );
+    let exporting = s.export.progress().is_some();
+    let mut open = true;
+    let (mut quit, mut stay) = (false, false);
+    egui::Window::new(s.tr("quit-title"))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ctx, |ui| {
+            ui.set_max_width(380.0);
+            if !names.is_empty() {
+                ui.label(text);
+            }
+            if exporting {
+                ui.label(s.tr("quit-export"));
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                quit = ui.button(s.tr("quit-discard")).clicked();
+                stay = ui.button(s.tr("exp-cancel")).clicked();
+            });
+        });
+    if quit {
+        s.quit_confirm = false;
+        s.quit_ok = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    } else if stay || !open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        s.quit_confirm = false;
+    }
+}
+
+/// The "Memory and cache" window: cache limits, current usage, the disk frame cache.
 pub fn memory_window(ctx: &egui::Context, s: &mut Shell) {
     if !s.show_memory {
         return;

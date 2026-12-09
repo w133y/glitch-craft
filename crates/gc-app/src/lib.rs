@@ -155,6 +155,10 @@ pub struct Shell {
     pub show_memory: bool,
     /// The "Settings" window.
     pub show_settings: bool,
+    /// The "Unsaved changes" question on quitting is open.
+    pub quit_confirm: bool,
+    /// The user agreed to quit: the next close request goes through.
+    pub quit_ok: bool,
     /// Where to save the app settings (`None` — nowhere, as in tests).
     pub settings_file: Option<PathBuf>,
     /// Cache limits (saved in `memory.json`).
@@ -300,6 +304,8 @@ impl Shell {
             show_about: false,
             show_memory: false,
             show_settings: false,
+            quit_confirm: false,
+            quit_ok: false,
             settings_file: None,
             memory: memory::MemoryPrefs::default(),
             memory_file: None,
@@ -447,6 +453,25 @@ impl Shell {
     pub fn add_tab(&mut self, tab: DocTab) {
         self.tabs.push(tab);
         self.active = self.tabs.len() - 1;
+    }
+
+    /// Titles of the documents with unsaved changes.
+    pub fn unsaved(&self) -> Vec<String> {
+        self.tabs
+            .iter()
+            .filter(|t| t.dirty)
+            .map(|t| t.title.clone())
+            .collect()
+    }
+
+    /// A request to close the window: `true` — it may close now; otherwise (unsaved
+    /// documents, an export in progress) the "Unsaved changes" question opens first.
+    pub fn allow_quit(&mut self) -> bool {
+        if self.quit_ok || (self.unsaved().is_empty() && self.export.progress().is_none()) {
+            return true;
+        }
+        self.quit_confirm = true;
+        false
     }
 
     pub fn close_tab(&mut self, i: usize) {
@@ -2447,6 +2472,9 @@ impl GlitchApp {
     /// One UI frame (shared by eframe and tests).
     pub fn frame(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        if ctx.input(|i| i.viewport().close_requested()) && !self.shell.allow_quit() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
         self.shell.update(&ctx);
         ui::show(ui, &mut self.shell, &mut self.dock);
         if let Some(w) = self.shell.workspace.take() {

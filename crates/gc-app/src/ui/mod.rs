@@ -289,6 +289,7 @@ pub fn show(ui: &mut egui::Ui, shell: &mut Shell, dock: &mut DockState<Panel>) {
         });
     chrome::about(ui.ctx(), shell);
     chrome::settings_window(ui.ctx(), shell);
+    chrome::quit_window(ui.ctx(), shell);
     chrome::memory_window(ui.ctx(), shell);
     export::window(ui.ctx(), shell);
     palettes::window(ui.ctx(), shell);
