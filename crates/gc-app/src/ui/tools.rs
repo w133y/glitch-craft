@@ -48,8 +48,11 @@ pub fn canvas(ui: &mut egui::Ui, s: &mut Shell, resp: &egui::Response, pan_mode:
         }
         return;
     }
-    if !pan_mode {
+    // Вільна трансформація перехоплює мишу будь-яким інструментом.
+    let xform = !pan_mode && super::xform::canvas(ui, s, resp, r, zoom);
+    if !pan_mode && !xform {
         match tool {
+            Tool::Crop => super::crop::canvas(ui, s, resp, r, zoom),
             Tool::RectSelect | Tool::EllipseSelect | Tool::Lasso => {
                 // Початок — точка натискання, а не місце, де спрацював поріг перетягування.
                 if resp.drag_started_by(egui::PointerButton::Primary)
@@ -144,6 +147,7 @@ pub fn canvas(ui: &mut egui::Ui, s: &mut Shell, resp: &egui::Response, pan_mode:
     if !primary_down {
         s.with_tab(|t| t.end_stroke());
     }
+    super::xform::update(s);
     super::text_tool::session_ui(ui, s, r, zoom);
     overlays(ui, s, canvas, r, zoom, pointer, pan_mode);
 }
@@ -273,6 +277,8 @@ fn overlays(
         .tab()
         .and_then(|t| t.selection.as_ref().map(|x| x.shape.clone()));
     let dragged = s.sel_drag.as_ref().and_then(|pts| drag_shape(s.tool, pts));
+    // Під час кадрування з нахилом контур виділення не збігся б із повернутим зображенням.
+    let current = current.filter(|_| super::crop::view_angle(s) == 0.0);
     let shapes = match (current, dragged) {
         (c, Some(d)) if s.sel_op != SelOp::Replace => vec![c, Some(d)],
         (c, None) => vec![c],

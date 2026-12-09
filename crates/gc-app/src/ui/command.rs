@@ -34,8 +34,7 @@ enum Cmd {
     Paste,
     Layer(Act),
     Transform(Transform, &'static str),
-    Crop,
-    Resize,
+    Img(super::image_menu::ImgAct),
     Compare,
     Random,
     Shortcuts,
@@ -160,9 +159,21 @@ fn entries(s: &Shell) -> Vec<Entry> {
     ] {
         add(s.tr(key), "", Cmd::Transform(t, label), still);
     }
-    let has_sel = s.tab().is_some_and(|t| t.selection.is_some());
-    add(s.tr("image-crop"), "", Cmd::Crop, still && has_sel);
-    add(s.tr("image-resize"), "", Cmd::Resize, still);
+    {
+        use super::image_menu::ImgAct;
+        for a in [
+            ImgAct::New,
+            ImgAct::ImageSize,
+            ImgAct::CanvasSize,
+            ImgAct::RotateAngle,
+            ImgAct::CropTool,
+            ImgAct::CropSelection,
+            ImgAct::Trim,
+            ImgAct::FreeTransform,
+        ] {
+            add(s.tr(a.key()), a.shortcut(), Cmd::Img(a), a.enabled(s));
+        }
+    }
     add(s.tr("opt-compare"), "\\", Cmd::Compare, has_doc);
     let can_random = s.tab().is_some_and(|t| {
         t.selected.and_then(|id| t.doc.find(id)).is_some_and(|l| {
@@ -178,6 +189,7 @@ fn entries(s: &Shell) -> Vec<Entry> {
     add(s.tr("menu-palettes"), "", Cmd::Palettes, true);
     for t in [
         Tool::Text,
+        Tool::Crop,
         Tool::Move,
         Tool::Hand,
         Tool::Zoom,
@@ -240,22 +252,7 @@ fn run(s: &mut Shell, cmd: Cmd, label: String) {
         Cmd::Transform(t, name) => s.with_tab(|tab| {
             tab.transform(t, name);
         }),
-        Cmd::Crop => {
-            if let Some((x, y, w, h)) = s.tab().and_then(|t| t.selection_bounds()) {
-                s.with_tab(|tab| {
-                    tab.transform(Transform::Crop { x, y, w, h }, "Crop");
-                });
-            }
-        }
-        Cmd::Resize => {
-            if let Some((w, h)) = s.tab().map(|t| (t.doc.width, t.doc.height)) {
-                s.resize_dialog = Some(super::image_menu::ResizeDialog {
-                    w,
-                    h,
-                    keep_ratio: true,
-                });
-            }
-        }
+        Cmd::Img(a) => super::image_menu::run(s, a),
         Cmd::Compare => s.compare = if s.compare.is_some() { None } else { Some(0.5) },
         Cmd::Random => {
             let seed = crate::random::fresh_seed();

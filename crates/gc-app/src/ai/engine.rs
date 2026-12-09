@@ -1258,8 +1258,12 @@ fn stack_for(host: &mut dyn Host, preset: Option<&str>) -> R<LayersFor> {
         if (w, h) == (doc.width, doc.height) {
             doc.layers.clone()
         } else {
-            doc.transformed(gc_core::transform::Transform::Resize { w, h })
-                .layers
+            doc.transformed(gc_core::transform::Transform::Resize {
+                w,
+                h,
+                filter: gc_core::transform::Resample::Lanczos,
+            })
+            .layers
         }
     }))
 }

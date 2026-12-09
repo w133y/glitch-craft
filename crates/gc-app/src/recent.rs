@@ -45,6 +45,11 @@ impl Recent {
         self.save();
     }
 
+    pub fn clear(&mut self) {
+        self.items.clear();
+        self.save();
+    }
+
     pub fn remove(&mut self, path: &Path) {
         self.items.retain(|p| p != path);
         self.save();

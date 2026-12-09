@@ -2,6 +2,7 @@
 mod ai;
 mod chrome;
 pub mod command;
+pub mod crop;
 pub mod curves;
 mod export;
 pub mod falloff;
@@ -23,6 +24,7 @@ mod tools;
 pub mod tour;
 pub use chrome::TIPS;
 pub mod widgets;
+pub mod xform;
 
 use crate::{Shell, theme};
 use eframe::egui;
@@ -289,7 +291,7 @@ pub fn show(ui: &mut egui::Ui, shell: &mut Shell, dock: &mut DockState<Panel>) {
     export::window(ui.ctx(), shell);
     palettes::window(ui.ctx(), shell);
     style::window(ui.ctx(), shell);
-    image_menu::resize_window(ui.ctx(), shell);
+    image_menu::windows(ui.ctx(), shell);
     help::window(ui.ctx(), shell);
     command::window(ui.ctx(), shell);
     ai::window(ui.ctx(), shell);
