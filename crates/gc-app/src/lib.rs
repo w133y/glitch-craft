@@ -187,6 +187,8 @@ pub struct Shell {
     /// Кадрування: рамка поточної вкладки і налаштування інструмента.
     pub crop: Option<ui::crop::Crop>,
     pub crop_prefs: ui::crop::CropPrefs,
+    /// Напрямні композиції й лінійки.
+    pub guides: ui::guides::Guides,
     /// Вільна трансформація (Ctrl+T), що триває.
     pub xform: Option<ui::xform::Session>,
     /// Останнє зняте виділення (Ctrl+Shift+D повертає).
@@ -303,6 +305,7 @@ impl Shell {
             untitled: 0,
             crop: None,
             crop_prefs: Default::default(),
+            guides: Default::default(),
             xform: None,
             last_selection: None,
             compare: None,
@@ -1413,6 +1416,19 @@ impl Shell {
                 self.with_tab(DocTab::undo);
             }
             self.photo_keys(ctx);
+            if pressed(sc(cmd, Key::R)) {
+                self.guides.rulers = !self.guides.rulers;
+            }
+            if pressed(sc(cmd, Key::Quote)) {
+                self.guides.toggle();
+            }
+            // O — повернути золоту спіраль (у відео O — кінець обрізки).
+            let spiral = self.guides.overlay == ui::guides::Overlay::Spiral
+                || (self.tool == Tool::Crop && self.guides.crop == ui::guides::Overlay::Spiral);
+            let video = self.tab().is_some_and(|t| t.video.is_some());
+            if spiral && !video && pressed(sc(Modifiers::NONE, Key::O)) {
+                self.guides.turn = (self.guides.turn + 1) % 4;
+            }
             if pressed(sc(cmd_shift, Key::C)) {
                 self.copy_result();
             }

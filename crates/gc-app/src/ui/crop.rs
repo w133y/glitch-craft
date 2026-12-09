@@ -28,20 +28,10 @@ pub const RATIOS: [Ratio; 9] = [
     Ratio::Fixed(16, 9),
 ];
 
-/// Налаштування інструмента, що переживають сеанс.
-#[derive(Clone, Copy, Debug)]
+/// Налаштування інструмента, що переживають сеанс (напрямна рамки — у `Shell::guides`).
+#[derive(Clone, Copy, Debug, Default)]
 pub struct CropPrefs {
     pub ratio: Ratio,
-    pub thirds: bool,
-}
-
-impl Default for CropPrefs {
-    fn default() -> Self {
-        Self {
-            ratio: Ratio::Free,
-            thirds: true,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -442,7 +432,7 @@ pub fn canvas(ui: &egui::Ui, s: &mut Shell, resp: &egui::Response, r: Rect, zoom
         return;
     }
     let aspect_pref = s.crop_prefs.ratio;
-    let thirds = s.crop_prefs.thirds;
+    let guides = s.guides;
     let c = s.crop.as_mut().expect("crop");
     let (sw, sh) = c.space();
     let m = Map {
@@ -559,18 +549,12 @@ pub fn canvas(ui: &egui::Ui, s: &mut Shell, resp: &egui::Response, r: Rect, zoom
         }
     }
     let dragging = c.drag.is_some();
-    if thirds || dragging {
-        let line = Stroke::new(
-            1.0,
-            Color32::from_white_alpha(if dragging { 140 } else { 90 }),
-        );
-        for k in [1.0 / 3.0, 2.0 / 3.0] {
-            let x = sr.min.x + sr.width() * k;
-            let y = sr.min.y + sr.height() * k;
-            painter.vline(x, sr.y_range(), line);
-            painter.hline(sr.x_range(), y, line);
-        }
-    }
+    // Напрямна в рамці; без неї під час перетягування — третини.
+    let overlay = match guides.crop {
+        super::guides::Overlay::None if dragging => super::guides::Overlay::Thirds,
+        o => o,
+    };
+    super::guides::draw(&painter, sr, overlay, &guides, dragging);
     painter.rect_stroke(
         sr,
         0.0,
@@ -645,11 +629,11 @@ pub fn options(ui: &mut egui::Ui, s: &mut Shell) {
         return;
     }
     let labels: Vec<String> = RATIOS.iter().map(|&r| ratio_label(s, r)).collect();
-    let (tratio, tswap, tangle, tthirds, tok, treset, hint) = (
+    let (tratio, tswap, tangle, tguide, tok, treset, hint) = (
         s.tr("crop-ratio"),
         s.tr("crop-swap"),
         s.tr("crop-angle"),
-        s.tr("crop-thirds"),
+        s.tr("crop-overlay"),
         s.tr("crop-apply"),
         s.tr("crop-reset"),
         s.tr("crop-hint"),
@@ -688,6 +672,7 @@ pub fn options(ui: &mut egui::Ui, s: &mut Shell) {
     ui.label(tangle);
     if let Some(c) = s.crop.as_mut() {
         let mut a = c.angle;
+        ui.spacing_mut().slider_width = 90.0;
         let resp = ui.add(
             egui::Slider::new(&mut a, -45.0..=45.0)
                 .fixed_decimals(1)
@@ -697,12 +682,54 @@ pub fn options(ui: &mut egui::Ui, s: &mut Shell) {
             c.set_angle(a);
         }
     }
-    ui.checkbox(&mut s.crop_prefs.thirds, tthirds);
+    ui.label(tguide);
+    let names: Vec<String> = super::guides::Overlay::ALL
+        .iter()
+        .map(|o| s.tr(o.key()))
+        .collect();
+    let cur = super::guides::Overlay::ALL
+        .iter()
+        .position(|&o| o == s.guides.crop)
+        .unwrap_or(0);
+    egui::ComboBox::from_id_salt("crop-overlay")
+        .width(110.0)
+        .selected_text(&names[cur])
+        .show_ui(ui, |ui| {
+            for (o, n) in super::guides::Overlay::ALL.iter().zip(&names) {
+                ui.selectable_value(&mut s.guides.crop, *o, n);
+            }
+        });
+    if s.guides.crop == super::guides::Overlay::Spiral
+        && ui
+            .button("⟳")
+            .on_hover_text(format!("{} (O)", s.tr("guide-turn")))
+            .clicked()
+    {
+        s.guides.turn = (s.guides.turn + 1) % 4;
+    }
+    if s.guides.crop == super::guides::Overlay::Grid {
+        let mut n = s.guides.grid;
+        if ui
+            .add(egui::DragValue::new(&mut n).range(2..=32).suffix("×"))
+            .on_hover_text(s.tr("guide-grid-n"))
+            .changed()
+        {
+            s.guides.grid = n;
+        }
+    }
     super::widgets::info(ui, &hint);
-    if ui.button(format!("✔ {tok}")).clicked() {
+    if ui
+        .button("✔")
+        .on_hover_text(format!("{tok} (Enter)"))
+        .clicked()
+    {
         apply(s);
     }
-    if ui.button(format!("↺ {treset}")).clicked() {
+    if ui
+        .button("↺")
+        .on_hover_text(format!("{treset} (Esc)"))
+        .clicked()
+    {
         reset(s);
     }
     ui.separator();

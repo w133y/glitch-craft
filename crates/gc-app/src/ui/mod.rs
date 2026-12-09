@@ -6,6 +6,7 @@ pub mod crop;
 pub mod curves;
 mod export;
 pub mod falloff;
+pub mod guides;
 mod help;
 pub mod history;
 pub mod image_menu;
