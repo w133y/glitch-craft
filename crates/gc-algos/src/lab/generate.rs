@@ -155,7 +155,7 @@ static TREE_META: EffectMeta = EffectMeta {
             "photo",
         ),
         slider("sway", "Sway", 0.0, 100.0, 1.0, 30.0),
-        slider("speed", "Speed", 1.0, 6.0, 1.0, 1.0),
+        slider("speed", "Speed", -5.0, 6.0, 1.0, 1.0),
         slider("variant", "Variant", 0.0, 99.0, 1.0, 0.0),
     ],
 };
@@ -352,7 +352,7 @@ impl Effect for TreeBranches {
         let (wf, hf) = (w as f32, h as f32);
         let side = wf.min(hf);
         let levels = p.num("levels").round().clamp(1.0, 9.0) as u32;
-        let speed = p.num("speed").round().max(1.0) as f32;
+        let speed = crate::motion::speed_of(p);
         let thick = pct(p, "thickening");
         let g = Grow {
             levels,

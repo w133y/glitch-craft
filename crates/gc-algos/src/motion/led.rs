@@ -86,7 +86,7 @@ static LED_META: EffectMeta = EffectMeta {
         slider("animAmount", "Animation Amount", 0.0, 100.0, 1.0, 50.0),
         slider("scan", "Scan Bands", 0.0, 100.0, 1.0, 30.0),
         slider("bands", "Band Count", 1.0, 12.0, 1.0, 3.0),
-        slider("speed", "Speed", 1.0, 6.0, 1.0, 1.0),
+        slider("speed", "Speed", -5.0, 6.0, 1.0, 1.0),
         slider("flicker", "Flicker", 0.0, 100.0, 1.0, 10.0),
     ],
 };
@@ -192,7 +192,7 @@ impl Effect for LedScreen {
         let (gw, gh) = (cols as usize + 1, rows as usize);
         let seed = ctx.seed;
         let phase = ctx.phase;
-        let speed = p.num("speed").round().max(1.0) as f32;
+        let speed = crate::motion::speed_of(p);
         // Список фігур суміші.
         let mixing = p.text("mix") != "off";
         let names: Vec<&str> = if !mixing {

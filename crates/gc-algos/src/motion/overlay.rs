@@ -27,7 +27,7 @@ static RAIN_META: EffectMeta = EffectMeta {
     features: PALETTE_ONLY,
     controls: &[
         slider("columns", "Columns", 16.0, 320.0, 1.0, 64.0),
-        slider("speed", "Speed", 1.0, 8.0, 1.0, 2.0),
+        slider("speed", "Speed", -5.0, 8.0, 1.0, 2.0),
         slider("density", "Density", 0.0, 100.0, 1.0, 60.0),
         slider("trail", "Trail Length", 5.0, 100.0, 1.0, 40.0),
         slider("image", "Image Influence", 0.0, 100.0, 1.0, 85.0),
@@ -86,7 +86,7 @@ impl Effect for DigitalRain {
                 s / 4.0
             })
             .collect();
-        let speed = p.num("speed").round().max(1.0) as f32;
+        let speed = crate::motion::speed_of(p);
         let density = (p.num("density") / 100.0) as f32;
         let trail = (rows as f32 * (p.num("trail") / 100.0) as f32 * 0.7).max(2.0);
         let infl = (p.num("image") / 100.0) as f32;
@@ -179,7 +179,7 @@ static DUST_META: EffectMeta = EffectMeta {
         slider("amount", "Amount", 10.0, 800.0, 1.0, 180.0),
         slider("size", "Size", 1.0, 100.0, 1.0, 40.0),
         slider("softness", "Softness", 0.0, 100.0, 1.0, 60.0),
-        slider("speed", "Speed", 1.0, 6.0, 1.0, 1.0),
+        slider("speed", "Speed", -5.0, 6.0, 1.0, 1.0),
         dropdown(
             "direction",
             "Direction",
@@ -215,7 +215,7 @@ impl Effect for FloatingDust {
         let n = p.num("amount").round().max(0.0) as u32;
         let base_r = side * (0.002 + (p.num("size") / 100.0) as f32 * 0.03);
         let soft = 0.12 + 0.88 * (p.num("softness") / 100.0) as f32;
-        let speed = p.num("speed").round().max(1.0) as f32;
+        let speed = crate::motion::speed_of(p);
         let tw = (p.num("twinkle") / 100.0) as f32;
         let depth = (p.num("depth") / 100.0) as f32;
         let bright = (p.num("brightness") / 100.0) as f32;
@@ -445,7 +445,7 @@ static VHS_META: EffectMeta = EffectMeta {
         slider("bleed", "Colour Bleed", 0.0, 100.0, 1.0, 50.0),
         slider("noise", "Noise", 0.0, 100.0, 1.0, 30.0),
         slider("scanlines", "Scanlines", 0.0, 100.0, 1.0, 30.0),
-        slider("speed", "Roll Speed", 1.0, 4.0, 1.0, 1.0),
+        slider("speed", "Roll Speed", -5.0, 4.0, 1.0, 1.0),
     ],
 };
 
@@ -468,7 +468,7 @@ impl Effect for VhsTracking {
             v("noise"),
             v("scanlines"),
         );
-        let speed = p.num("speed").round().max(1.0) as f32;
+        let speed = crate::motion::speed_of(p);
         let phase = ctx.phase;
         let fs = frame_seed(ctx.seed, phase);
         let band_y = ((phase * speed + 0.3).rem_euclid(1.0) * 1.3 - 0.15) * hf;
