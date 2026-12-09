@@ -17,6 +17,8 @@ pub enum Category {
     Motion,
     /// «Лабораторія»: фото й плівка.
     Film,
+    /// Генератори: малюють власне зображення (гілки, візерунки…).
+    Generate,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -54,12 +56,12 @@ pub struct EffectMeta {
 impl Category {
     /// Категорії «Лабораторії» (власні ефекти поза специфікацією етапу 1).
     pub fn is_lab(self) -> bool {
-        matches!(self, Category::Film)
+        matches!(self, Category::Film | Category::Generate)
     }
 }
 
 /// Ефекти поза «Рухом», що теж змінюються з фазою (дощ, вогонь, генератори…).
-const MOVING: &[&str] = &[];
+const MOVING: &[&str] = &["tree-branches"];
 
 impl EffectMeta {
     /// Чи змінюється ефект із фазою анімації (документ з ним — анімований).

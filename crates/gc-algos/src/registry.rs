@@ -110,6 +110,7 @@ static ALL: &[&dyn Effect] = &[
     &lab::Cyanotype,
     &lab::Thermal,
     &lab::GradientMap,
+    &lab::TreeBranches,
 ];
 
 pub fn all() -> &'static [&'static dyn Effect] {

@@ -1,13 +1,15 @@
 //! «Лабораторія»: фото й плівка, друк, скло, матеріали, ріст і генератори.
 //! Алгоритми власні; розміри — відносно кадру, тож прев'ю й експорт однакові.
 mod film;
+mod generate;
 
 pub use film::{
     BwVintage, Cyanotype, Film35, FilmBurn, FilmGrain, GradientMap, LightLeak, Thermal,
     TonerTransfer,
 };
+pub use generate::TreeBranches;
 
-pub(crate) use crate::motion::{Src, mix3, ramp, ramp_colors, render, smoothstep};
+pub(crate) use crate::motion::{Src, TAU, mix3, ramp, ramp_colors, render, smoothstep};
 use crate::util::hash2;
 use gc_core::ParamMap;
 
