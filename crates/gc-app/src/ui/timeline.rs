@@ -27,11 +27,34 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     if !s.tab().is_some_and(|t| t.video.is_some()) {
         return anim_bar(ui, s, &labels);
     }
+    let cached = s
+        .video_fx(s.active)
+        .map(|fx| s.frame_cache.frames(&fx))
+        .unwrap_or_default();
+    let mut toggle_cache = false;
     let Some(v) = s.tab_mut().and_then(|t| t.video.as_mut()) else {
         return;
     };
     ui.horizontal(|ui| {
         buttons(ui, v, &labels);
+        let running = v.precache.as_ref().filter(|p| !p.finished()).map(|p| {
+            let (d, t) = (
+                p.progress.done.load(std::sync::atomic::Ordering::Relaxed),
+                p.progress.total.load(std::sync::atomic::Ordering::Relaxed),
+            );
+            d * 100 / t.max(1)
+        });
+        let text = match running {
+            Some(pct) => labels.cache_stop.replace("{pct}", &pct.to_string()),
+            None => labels.cache.clone(),
+        };
+        if ui
+            .small_button(text)
+            .on_hover_text(&labels.cache_tip)
+            .clicked()
+        {
+            toggle_cache = true;
+        }
         ui.separator();
         let total = v.last_frame();
         ui.label(
@@ -44,16 +67,14 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         );
         ui.label(RichText::new(&labels.frame).color(theme::TEXT_DIM));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(
-                RichText::new(format!(
-                    "{} {} – {} ({})",
+            // Коротко — кількість кадрів; час обрізки — у підказці (межі видно на шкалі).
+            ui.label(RichText::new(&labels.frames).color(theme::TEXT_DIM))
+                .on_hover_text(format!(
+                    "{} {} – {}",
                     labels.trim,
                     v.timecode(v.in_point),
                     v.timecode(v.out_point + 1),
-                    labels.frames
-                ))
-                .color(theme::TEXT_DIM),
-            );
+                ));
             if ui
                 .small_button(&labels.set_out)
                 .on_hover_text(&labels.set_out_tip)
@@ -70,7 +91,10 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
             }
         });
     });
-    scale(ui, v);
+    scale(ui, v, &cached);
+    if toggle_cache {
+        s.toggle_precache();
+    }
 }
 
 /// Таймлайн анімації фото: відтворення, кадр, тривалість, частота, експорт.
@@ -259,7 +283,8 @@ fn buttons(ui: &mut egui::Ui, v: &mut VideoTab, l: &Labels) {
     }
 }
 
-fn scale(ui: &mut egui::Ui, v: &mut VideoTab) {
+/// Готові кадри в кеші: (кадр, повна роздільність), за зростанням.
+fn scale(ui: &mut egui::Ui, v: &mut VideoTab, cached: &[(u64, bool)]) {
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 30.0), Sense::click_and_drag());
     let bar = rect.shrink2(Vec2::new(8.0, 0.0));
@@ -306,6 +331,30 @@ fn scale(ui: &mut egui::Ui, v: &mut VideoTab) {
     // Обрізана ділянка.
     let kept = Rect::from_x_y_ranges(x_of(v.in_point)..=x_of(v.out_point + 1), track.y_range());
     painter.rect_filled(kept, 3.0, theme::ACCENT.gamma_multiply(0.45));
+    // Готові кадри — смужка внизу доріжки (тьмяніша — лише зменшені кадри відтворення).
+    let mut i = 0;
+    while i < cached.len() {
+        let (start, full) = cached[i];
+        let mut j = i + 1;
+        while j < cached.len() && cached[j] == (cached[j - 1].0 + 1, full) {
+            j += 1;
+        }
+        let end = cached[j - 1].0 + 1;
+        let color = if full {
+            Color32::from_rgb(90, 200, 120)
+        } else {
+            Color32::from_rgb(60, 120, 80)
+        };
+        painter.rect_filled(
+            Rect::from_x_y_ranges(
+                x_of(start)..=x_of(end),
+                track.bottom() - 3.0..=track.bottom(),
+            ),
+            0.0,
+            color,
+        );
+        i = j;
+    }
     // Поділки: ~ кожні 60 px.
     let step = ((n as f32) * 60.0 / bar.width()).max(1.0).ceil() as u64;
     let mut k = 0;
@@ -367,6 +416,9 @@ struct Labels {
     trim: String,
     frame: String,
     frames: String,
+    cache: String,
+    cache_stop: String,
+    cache_tip: String,
 }
 impl Labels {
     fn new(s: &Shell) -> Self {
@@ -386,6 +438,9 @@ impl Labels {
             trim: s.tr("tl-trim"),
             frame: String::new(),
             frames: String::new(),
+            cache: s.tr("tl-cache"),
+            cache_stop: s.tr1("tl-cache-stop", "pct", "{pct}"),
+            cache_tip: s.tr("tl-cache-tip"),
         }
     }
 }

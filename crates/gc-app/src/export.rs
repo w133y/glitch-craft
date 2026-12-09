@@ -57,6 +57,8 @@ pub struct Request {
     pub layers: Vec<Layer>,
     pub accel: Option<Arc<dyn Accel>>,
     pub out: PathBuf,
+    /// Кеш готових кадрів і ключ стеку.
+    pub cache: Option<(Arc<gc_video::FrameCache>, gc_video::FxKey)>,
 }
 
 impl ExportState {
@@ -80,6 +82,7 @@ impl ExportState {
                     layers: &req.layers,
                     opts: &opts,
                     out: &req.out,
+                    cache: req.cache.as_ref().map(|(c, k)| (c.as_ref(), *k)),
                 };
                 let r = gc_video::export_video(&req.tools, &job, req.accel, &p, &c);
                 let _ = tx.send(r);

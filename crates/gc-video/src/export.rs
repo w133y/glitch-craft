@@ -1,4 +1,5 @@
 //! Експорт: кадри джерела → стек шарів документа → кодер.
+use crate::cache::{FrameCache, FxKey};
 use crate::encode::{AudioSource, Encoder, ExportOptions};
 use crate::ffmpeg::{Tools, VideoInfo};
 use crate::reader::FrameReader;
@@ -24,6 +25,8 @@ pub struct ExportJob<'a> {
     pub layers: &'a [Layer],
     pub opts: &'a ExportOptions,
     pub out: &'a Path,
+    /// Готові кадри: беруться звідси, нові — кладуться сюди.
+    pub cache: Option<(&'a FrameCache, FxKey)>,
 }
 
 pub fn export_video(
@@ -62,10 +65,20 @@ pub fn export_video(
         next_id: 1,
         anim: Default::default(),
     };
-    for _ in a..b {
+    for k in a..b {
         if cancel.load(Ordering::Relaxed) {
             enc.abort();
             return Err("cancelled".into());
+        }
+        if let Some((c, fx)) = &job.cache
+            && let Some((img, _)) = c.get(fx, k, true)
+        {
+            if !reader.skip_frame() {
+                break;
+            }
+            enc.write_frame(&img)?;
+            progress.done.fetch_add(1, Ordering::Relaxed);
+            continue;
         }
         // Коротше, ніж обіцяв контейнер — просто завершуємо.
         let Some(frame) = reader.next_frame() else {
@@ -78,6 +91,8 @@ pub fn export_video(
         };
         if !out.errors.is_empty() {
             progress.frames_with_errors.fetch_add(1, Ordering::Relaxed);
+        } else if let Some((c, fx)) = &job.cache {
+            c.insert(*fx, k, &out.image, true);
         }
         enc.write_frame(&out.image)?;
         // Кадри не повторюються — кеш лише заважає.
@@ -85,6 +100,80 @@ pub fn export_video(
         progress.done.fetch_add(1, Ordering::Relaxed);
     }
     enc.finish()
+}
+
+/// Підготувати кадри [in, out) у кеш (уже наявні пропускаються). `progress.done` — скільки
+/// кадрів пройдено. Повертає `false`, якщо скасовано.
+pub struct PrecacheJob<'a> {
+    pub source: &'a Path,
+    pub info: &'a VideoInfo,
+    /// Кадри [in, out).
+    pub range: (u64, u64),
+    pub layers: &'a [Layer],
+    pub cache: (&'a FrameCache, FxKey),
+}
+
+pub fn precache(
+    tools: &Tools,
+    job: &PrecacheJob,
+    accel: Option<Arc<dyn Accel>>,
+    progress: &Progress,
+    cancel: &AtomicBool,
+) -> bool {
+    let PrecacheJob {
+        source,
+        info,
+        range,
+        layers,
+        cache,
+    } = *job;
+    let (a, b) = range;
+    let b = b.min(info.frames).max(a + 1);
+    progress.total.store(b - a, Ordering::Relaxed);
+    progress.done.store(0, Ordering::Relaxed);
+    let (c, fx) = cache;
+    let Some(first) = (a..b).find(|&k| !c.contains(&fx, k, true)) else {
+        progress.done.store(b - a, Ordering::Relaxed);
+        return true;
+    };
+    progress.done.store(first - a, Ordering::Relaxed);
+    let Ok(mut reader) = FrameReader::open(tools, source, info, first) else {
+        return false;
+    };
+    let mut r = Renderer::new(256 << 20);
+    r.set_accel(accel);
+    let mut doc = Document {
+        width: info.width,
+        height: info.height,
+        source: Image::new(1, 1).into(),
+        layers: layers.to_vec(),
+        next_id: 1,
+        anim: Default::default(),
+    };
+    for k in first..b {
+        if cancel.load(Ordering::Relaxed) {
+            return false;
+        }
+        if c.contains(&fx, k, true) {
+            if !reader.skip_frame() {
+                break;
+            }
+        } else {
+            let Some(frame) = reader.next_frame() else {
+                break;
+            };
+            doc.source = frame.into();
+            let Some(out) = r.render_cancellable(&doc, cancel) else {
+                return false;
+            };
+            if out.errors.is_empty() {
+                c.insert(fx, k, &out.image, true);
+            }
+            r.clear();
+        }
+        progress.done.fetch_add(1, Ordering::Relaxed);
+    }
+    true
 }
 
 /// Анімація фото для експорту.

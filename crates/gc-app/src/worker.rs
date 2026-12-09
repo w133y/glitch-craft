@@ -13,10 +13,8 @@ use std::time::{Duration, Instant};
 
 /// Бюджет пікселів preview.
 pub const PREVIEW_PX: u64 = 2_000_000;
-const FULL_CACHE: usize = 1 << 30;
-const PREVIEW_CACHE: usize = 256 << 20;
 
-const MIP_MIN_SIDE: u32 = 64;
+pub const MIP_MIN_SIDE: u32 = 64;
 
 /// Зменшення вдвічі усередненням 2×2 (непарний край — з повторенням останнього пікселя).
 pub fn half(img: &Image) -> Image {
@@ -79,6 +77,8 @@ struct Job {
     doc: Arc<Document>,
     ticket: u64,
     mode: Mode,
+    /// Кадр відтворення відео: проміжні результати попередніх кадрів забуваються.
+    transient: bool,
     cancel: Arc<AtomicBool>,
 }
 
@@ -106,9 +106,10 @@ impl Thread {
             r.set_accel(accel.clone());
             r
         };
+        let full = crate::memory::layer_cache_bytes();
         Self {
-            full: mk(FULL_CACHE),
-            preview: mk(PREVIEW_CACHE),
+            full: mk(full),
+            preview: mk(full / 4),
             accel,
             scaled_source: None,
         }
@@ -132,6 +133,7 @@ impl Thread {
 
     fn run(&mut self, job: &Job, preview: bool, last: bool) -> Option<RenderResult> {
         let t0 = Instant::now();
+        let since = (self.full.tick(), self.preview.tick());
         let out = catch_unwind(AssertUnwindSafe(|| {
             if preview {
                 let d = self.preview_doc(&job.doc);
@@ -140,6 +142,10 @@ impl Thread {
                 self.full.render_cancellable(&job.doc, &job.cancel)
             }
         }));
+        if job.transient {
+            self.full.forget_before(since.0);
+            self.preview.forget_before(since.1);
+        }
         let rendered = match out {
             Ok(r) => r?,
             Err(p) => {
@@ -216,6 +222,12 @@ impl RenderWorker {
 
     /// Новий запит з квитком `ticket` (квитки зростають); попередній скасовується.
     pub fn request(&mut self, doc: Arc<Document>, ticket: u64, mode: Mode) {
+        self.request_with(doc, ticket, mode, false);
+    }
+
+    /// Як [`RenderWorker::request`]; `transient` — кадр відтворення відео (кеш шарів не
+    /// накопичує попередні кадри).
+    pub fn request_with(&mut self, doc: Arc<Document>, ticket: u64, mode: Mode, transient: bool) {
         self.cancel.store(true, Ordering::Relaxed);
         self.cancel = Arc::new(AtomicBool::new(false));
         self.latest = Some(ticket);
@@ -224,6 +236,7 @@ impl RenderWorker {
                 doc,
                 ticket,
                 mode,
+                transient,
                 cancel: self.cancel.clone(),
             });
         }

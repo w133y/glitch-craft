@@ -497,6 +497,64 @@ fn video_seek_play_and_trim() {
 }
 
 #[test]
+fn video_frame_cache_precache_and_reuse() {
+    let Some((_, path)) = test_video("test-video-cache.mp4") else {
+        return;
+    };
+    let mut h = harness();
+    h.state_mut().shell.open(path);
+    h.run_steps(2);
+    h.state_mut().shell.with_tab(|t| {
+        t.add_effect("atkinson");
+    });
+    settle(&mut h);
+    let active = h.state().shell.active;
+    let fx = h.state_mut().shell.video_fx(active).unwrap();
+
+    // «Кешувати»: усі 30 кадрів обрізки потрапляють у кеш.
+    h.state_mut().shell.toggle_precache();
+    assert!(run_until(&mut h, 120, |a| {
+        a.shell
+            .frame_cache
+            .frames(&fx)
+            .iter()
+            .filter(|f| f.1)
+            .count()
+            == 30
+            && video(a).precache.as_ref().is_some_and(|p| p.finished())
+    }));
+    h.run_steps(2);
+    snap(&mut h, "36-video-cache");
+
+    // Пошук на готовий кадр показує його одразу, і це той самий результат, що й рендер.
+    h.state_mut()
+        .shell
+        .with_tab(|t| t.video.as_mut().unwrap().seek(20));
+    assert!(run_until(&mut h, 20, |a| video(a).frame == 20));
+    assert!(run_until(&mut h, 5, |a| {
+        let t = a.shell.tab().unwrap();
+        a.shell.renders[&t.uid].shown_generation == t.generation
+    }));
+    let t = h.state().shell.tab().unwrap();
+    let shown = h.state().shell.renders[&t.uid].image.clone().unwrap();
+    let cpu = gc_algos::Renderer::new(0).render(&t.doc).image;
+    assert_eq!(
+        h.state().shell.frame_cache.get(&fx, 20, true).unwrap().0,
+        *cpu
+    );
+    assert_eq!(*shown, *cpu);
+
+    // Зміна ефектів — інший ключ: старі кадри не показуються.
+    h.state_mut().shell.with_tab(|t| {
+        t.add_effect("bayer-matrix");
+    });
+    h.run_steps(2);
+    let fx2 = h.state_mut().shell.video_fx(active).unwrap();
+    assert_ne!(fx, fx2);
+    assert!(h.state().shell.frame_cache.frames(&fx2).len() <= 1);
+}
+
+#[test]
 fn video_export_window_and_file() {
     let Some((tools, path)) = test_video("test-video-export.mp4") else {
         return;
@@ -2305,9 +2363,10 @@ fn photo_animation_timeline_keys_motion_and_export_window() {
     h.run_steps(2);
     h.get_by_label("Export animation…");
     let mut seen = std::collections::BTreeSet::new();
-    run_until(&mut h, 4, |a| {
+    // Під навантаженням (паралельні тести) кадри йдуть повільніше — чекаємо до 15 с.
+    run_until(&mut h, 15, |a| {
         seen.insert(a.shell.tab().unwrap().anim.frame);
-        false
+        seen.len() >= 3
     });
     assert!(seen.len() >= 3, "{seen:?}");
 

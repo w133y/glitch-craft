@@ -5,6 +5,9 @@ use gc_core::{Document, EffectInstance, Image, Layer, LayerKind, Mask};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+#[global_allocator]
+static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[repr(C)]
 #[derive(Default)]
 struct Counters {
@@ -115,7 +118,7 @@ fn main() {
         let frame = Image::from_fn(1920, 1080, |x, y| *base.get_pixel((x + k * 7) % 1920, y));
         vid.set_source(frame);
         ticket += 1;
-        w.request(Arc::new(vid.doc.clone()), ticket, Mode::Full);
+        w.request_with(Arc::new(vid.doc.clone()), ticket, Mode::Full, true);
         wait(&mut w);
     }
     report("video", t0);
@@ -123,4 +126,11 @@ fn main() {
     drop(vid);
     drop(w);
     report("closed", t0);
+    // Програма живе далі: дрібні виділення пам'яті щокадру (як інтерфейс), ~1 с.
+    for _ in 0..100 {
+        std::thread::sleep(Duration::from_millis(10));
+        let v: Vec<Vec<u8>> = (0..64).map(|i| vec![i as u8; 4096]).collect();
+        std::hint::black_box(v);
+    }
+    report("idle 1s", t0);
 }
