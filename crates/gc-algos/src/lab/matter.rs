@@ -4,8 +4,8 @@
 //! пікселів, рекурсія «картина в картині», відблиски лінзи, кріотріщини,
 //! бульбашкова плівка, плазмова дуга, феррорідина й поділ клітин.
 use super::{
-    Rng, Src, TAU, blur1, centre, gradient, luma, luma_of, mix3, pct, render, screen, smoothstep,
-    stamp_segment, thin_film, voronoi,
+    Rng, Src, TAU, blur1, centre, gradient, hex_center, luma, luma_of, mix3, pct, render, screen,
+    smoothstep, stamp_segment, thin_film, voronoi,
 };
 use crate::motion::{frame_seed, pnoise, rnd, speed_of};
 use crate::util::{fbm, hash2, value_noise};
@@ -37,27 +37,6 @@ fn spectral(r_nm: f32) -> [f32; 3] {
             .sum::<f32>()
             / 3.0
     })
-}
-
-/// Найближчий центр шестикутної ґратки з кроком `a`: (cx, cy, рядок, стовпець).
-fn hex_center(px: f32, py: f32, a: f32) -> (f32, f32, i64, i64) {
-    let rh = a * 0.866;
-    let r0 = (py / rh).round() as i64;
-    let mut best = (0.0, 0.0, 0, 0);
-    let mut bd = f32::MAX;
-    for r in r0 - 1..=r0 + 1 {
-        let off = if r.rem_euclid(2) == 1 { a * 0.5 } else { 0.0 };
-        let c = ((px - off) / a).round() as i64;
-        for cc in c - 1..=c + 1 {
-            let (cx, cy) = (cc as f32 * a + off, r as f32 * rh);
-            let d = (px - cx).powi(2) + (py - cy).powi(2);
-            if d < bd {
-                bd = d;
-                best = (cx, cy, r, cc);
-            }
-        }
-    }
-    best
 }
 
 // ---------- Розбитий РК-екран ----------
@@ -1634,7 +1613,7 @@ impl Effect for BubbleWrap {
         let r = a * 0.42;
         render(img, |x, y| {
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-            let (cx, cy, row, col) = hex_center(px, py, a);
+            let (cx, cy, row, col, _) = hex_center(px, py, a);
             let (dx, dy) = (px - cx, py - cy);
             let d = (dx * dx + dy * dy).sqrt();
             let id = hash2(col as i32 as u32, row as i32 as u32, seed);
@@ -1858,7 +1837,7 @@ impl Effect for Ferrofluid {
             .into_par_iter()
             .map(|i| {
                 let (px, py) = ((i % w) as f32 + 0.5, (i / w) as f32 + 0.5);
-                let (cx, cy, _, _) = hex_center(px, py, a);
+                let (cx, cy, _, _, _) = hex_center(px, py, a);
                 let d = (px - cx).hypot(py - cy);
                 let ci = (cy.clamp(0.0, h as f32 - 1.0) as usize) * w
                     + cx.clamp(0.0, w as f32 - 1.0) as usize;
