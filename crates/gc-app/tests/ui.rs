@@ -1171,8 +1171,17 @@ fn image_export_picks_size_and_frame() {
         t.add_effect("confetti");
     });
     h.run_steps(2);
+    // Кадр у вікні — активний зараз; перемотали таймлайн — кадр іде за ним.
+    h.state_mut().shell.with_tab(|t| {
+        t.anim.pause();
+        t.seek_anim(5);
+    });
     h.state_mut().shell.open_export();
     h.state_mut().shell.export.anim = false;
+    assert_eq!(h.state().shell.export.frame, 5);
+    h.state_mut().shell.with_tab(|t| t.seek_anim(12));
+    h.run_steps(2);
+    assert_eq!(h.state().shell.export.frame, 12);
     assert!(h.state().shell.still_frames() > 10);
     h.state_mut().shell.export.image.format = ImageFormat::Tiff;
     h.state_mut().shell.export.image.scale = 0.25;
