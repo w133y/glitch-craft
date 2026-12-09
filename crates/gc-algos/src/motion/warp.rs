@@ -23,7 +23,7 @@ static CAMERA_META: EffectMeta = EffectMeta {
             "push",
         ),
         slider("amount", "Amount", 0.0, 100.0, 1.0, 40.0),
-        slider("speed", "Speed", 1.0, 4.0, 1.0, 1.0),
+        slider("speed", "Speed", -5.0, 4.0, 1.0, 1.0),
     ],
 };
 
@@ -38,7 +38,7 @@ impl Effect for CameraMove {
             return img.clone();
         }
         let a = (p.num("amount") / 100.0) as f32;
-        let k = p.num("speed").round().max(1.0) as f32;
+        let k = crate::motion::speed_of(p);
         let th = TAU * ctx.phase * k;
         let wave = 0.5 - 0.5 * th.cos();
         // (масштаб, поворот, зсув x, зсув y) — зсув у частках кадру.
@@ -93,7 +93,7 @@ static GLASS_META: EffectMeta = EffectMeta {
         slider("rain", "Running Drops", 0.0, 100.0, 1.0, 60.0),
         slider("beads", "Still Drops", 0.0, 100.0, 1.0, 55.0),
         slider("size", "Drop Size", 0.0, 100.0, 1.0, 40.0),
-        slider("speed", "Speed", 1.0, 6.0, 1.0, 2.0),
+        slider("speed", "Speed", -5.0, 6.0, 1.0, 2.0),
         slider("fog", "Fog", 0.0, 100.0, 1.0, 55.0),
         slider("refraction", "Refraction", 0.0, 100.0, 1.0, 60.0),
     ],
@@ -121,7 +121,7 @@ impl Effect for RainOnGlass {
         let v = |k: &str| (p.num(k) / 100.0) as f32;
         let (rain, beads, size, fog, refr) =
             (v("rain"), v("beads"), v("size"), v("fog"), v("refraction"));
-        let speed = p.num("speed").round().max(1.0) as u32;
+        let speed = crate::motion::speed_of(p);
         let g = side * (0.035 + size * 0.07);
         let cols = (wf / g).ceil() as u32;
         let seed = ctx.seed;
@@ -142,7 +142,11 @@ impl Effect for RainOnGlass {
                 (0..per_col)
                     .filter(|&d| rain > 0.0 && rnd(c, d + 50, seed) < 0.3 + 0.7 * rain)
                     .map(|d| {
-                        let sp = (1 + (rnd(c, d + 60, seed) * speed as f32) as u32) as f32;
+                        let sp = if speed >= 1.0 {
+                            (1 + (rnd(c, d + 60, seed) * speed) as u32) as f32
+                        } else {
+                            speed
+                        };
                         let y =
                             (rnd(c, d + 70, seed) + phase * sp).rem_euclid(1.0) * span - 1.5 * g;
                         let x = (c as f32 + 0.5) * g
@@ -226,7 +230,7 @@ static HAZE_META: EffectMeta = EffectMeta {
     controls: &[
         slider("strength", "Strength", 0.0, 100.0, 1.0, 40.0),
         slider("scale", "Scale", 1.0, 100.0, 1.0, 40.0),
-        slider("speed", "Speed", 1.0, 6.0, 1.0, 2.0),
+        slider("speed", "Speed", -5.0, 6.0, 1.0, 2.0),
         slider("chroma", "Colour Split", 0.0, 100.0, 1.0, 30.0),
         slider("vapor", "Vapour", 0.0, 100.0, 1.0, 25.0),
         slider("bottom", "From Bottom", 0.0, 100.0, 1.0, 50.0),
@@ -250,8 +254,8 @@ impl Effect for HeatHaze {
             (v("strength"), v("chroma"), v("vapor"), v("bottom"));
         let cell = side * (0.02 + v("scale") * 0.15);
         let period = (hf / cell).ceil() as u32 + 2;
-        let speed = p.num("speed").round().max(1.0);
-        let lift = ctx.phase * speed as f32 * period as f32;
+        let speed = crate::motion::speed_of(p);
+        let lift = ctx.phase * speed * period as f32;
         let seed = ctx.seed;
         let amp = strength * cell * 0.9;
         let field = Field::<3>::new(w, h, (cell / 6.0).max(2.0), |x, y| {
@@ -294,7 +298,7 @@ static LIQUID_META: EffectMeta = EffectMeta {
     controls: &[
         slider("strength", "Strength", 0.0, 100.0, 1.0, 60.0),
         slider("scale", "Scale", 1.0, 100.0, 1.0, 35.0),
-        slider("speed", "Speed", 1.0, 4.0, 1.0, 1.0),
+        slider("speed", "Speed", -5.0, 4.0, 1.0, 1.0),
         slider("iridescence", "Iridescence", 0.0, 100.0, 1.0, 35.0),
         slider("chroma", "Colour Split", 0.0, 100.0, 1.0, 30.0),
     ],
@@ -314,7 +318,7 @@ impl Effect for LiquidGlass {
         let v = |k: &str| (p.num(k) / 100.0) as f32;
         let (strength, irid, chroma) = (v("strength"), v("iridescence"), v("chroma"));
         let cell = side * (0.05 + v("scale") * 0.4);
-        let th = TAU * ctx.phase * p.num("speed").round().max(1.0) as f32;
+        let th = TAU * ctx.phase * crate::motion::speed_of(p);
         let (o1, o2) = ((th.cos(), th.sin()), ((th + 2.1).cos(), (th + 2.1).sin()));
         let seed = ctx.seed;
         // Подвійна деформація простору шуму; рух — по колу в просторі шуму, тож цикл замкнений.
@@ -385,7 +389,7 @@ static SHEEN_META: EffectMeta = EffectMeta {
         slider("strength", "Strength", 0.0, 100.0, 1.0, 55.0),
         slider("bands", "Bands", 1.0, 20.0, 1.0, 4.0),
         dial("angle", "Angle", 35.0),
-        slider("speed", "Speed", 1.0, 4.0, 1.0, 1.0),
+        slider("speed", "Speed", -5.0, 4.0, 1.0, 1.0),
         slider("highlights", "Highlights Only", 0.0, 100.0, 1.0, 50.0),
     ],
 };
@@ -405,7 +409,7 @@ impl Effect for IridescentSheen {
         let bands = p.num("bands") as f32;
         let a = (p.num("angle") as f32).to_radians();
         let (ax, ay) = (a.cos(), a.sin());
-        let shift = ctx.phase * p.num("speed").round().max(1.0) as f32;
+        let shift = ctx.phase * crate::motion::speed_of(p);
         let thr = 1.0 - (p.num("highlights") / 100.0) as f32;
         let seed = ctx.seed;
         let src = Src::new(img);

@@ -89,7 +89,7 @@ static META: EffectMeta = EffectMeta {
             &["shine", "pulse", "twinkle", "none"],
             "shine",
         ),
-        slider("speed", "Speed", 1.0, 6.0, 1.0, 1.0),
+        slider("speed", "Speed", -5.0, 6.0, 1.0, 1.0),
         dropdown(
             "background",
             "Background",
@@ -2468,7 +2468,7 @@ impl Effect for Ornaments {
             p.text("symmetry")
         };
         let nsym = (p.num("copies").round() as usize).clamp(2, 16);
-        let k = p.num("speed").round().max(1.0) as f32;
+        let k = crate::motion::speed_of(p);
         let anim = p.text("animation");
         let pulse = if anim == "pulse" {
             1.0 + 0.22 * (TAU * ctx.phase * k).sin()

@@ -149,6 +149,13 @@ impl<const N: usize> Field<N> {
     }
 }
 
+/// «Швидкість»: 1…N — стільки циклів руху за петлю анімації; 0 і менше — повільніше
+/// (0 → ½, −1 → ⅓ … −5 → ⅐ циклу). Дробова швидкість не замикає петлю безшовно.
+pub fn speed_of(p: &gc_core::ParamMap) -> f32 {
+    let v = p.num("speed").round() as f32;
+    if v >= 1.0 { v } else { 1.0 / (2.0 - v) }
+}
+
 /// Seed конкретного кадру: фаза в кожному кадрі своя.
 pub(crate) fn frame_seed(seed: u64, phase: f32) -> u64 {
     seed ^ (phase.to_bits() as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)
@@ -291,6 +298,40 @@ mod tests {
             .filter(|e| e.meta().category == Category::Motion)
             .map(|e| e.meta().id)
             .collect()
+    }
+
+    #[test]
+    fn slow_speeds_run_and_move_less() {
+        let mut p = gc_core::ParamMap::new();
+        for (v, want) in [
+            (3.0, 3.0),
+            (1.0, 1.0),
+            (0.0, 0.5),
+            (-1.0, 1.0 / 3.0),
+            (-5.0, 1.0 / 7.0),
+        ] {
+            p.set("speed", v);
+            assert!((speed_of(&p) - want).abs() < 1e-6, "{v}");
+        }
+        // Кожен ефект із «Швидкістю» працює й на найповільнішій.
+        let img = photo(64, 40);
+        let pal = gc_palette::find_builtin("Green Phosphor").unwrap().clone();
+        for e in registry::all() {
+            let m = e.meta();
+            if !m.controls.iter().any(|c| c.id == "speed") {
+                continue;
+            }
+            let mut q = defaults(m.controls);
+            q.set("speed", -5.0);
+            let ctx = EffectCtx {
+                palette: &pal,
+                seed: 5,
+                phase: 0.37,
+                accel: None,
+            };
+            let out = e.apply(&img, &ctx, &q);
+            assert_eq!(out.dimensions(), img.dimensions(), "{}", m.id);
+        }
     }
 
     #[test]

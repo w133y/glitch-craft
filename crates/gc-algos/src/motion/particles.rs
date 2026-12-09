@@ -228,7 +228,7 @@ fn film(t: f32) -> [f32; 3] {
 }
 
 fn cycles(p: &ParamMap) -> f32 {
-    p.num("speed").round().max(1.0) as f32
+    crate::motion::speed_of(p)
 }
 
 fn pct(p: &ParamMap, id: &str) -> f32 {
@@ -239,7 +239,10 @@ fn pct(p: &ParamMap, id: &str) -> f32 {
 fn life(i: u32, phase: f32, k: f32, seed: u64) -> (f32, u32) {
     let u = phase * k + rnd(i, 0, seed);
     let g = u.floor();
-    (u - g, (g as i64).rem_euclid(k as i64) as u32)
+    (
+        u - g,
+        (g as i64).rem_euclid((k.ceil() as i64).max(1)) as u32,
+    )
 }
 
 /// Випадкове для частинки `i` у поколінні `g`.
@@ -296,7 +299,7 @@ fn setup(img: &Image) -> Option<(f32, f32, f32, Src, Canvas)> {
 }
 
 const fn speed() -> gc_core::ControlDef {
-    slider("speed", "Speed", 1.0, 6.0, 1.0, 1.0)
+    slider("speed", "Speed", -5.0, 6.0, 1.0, 1.0)
 }
 
 // ---------- Жарини ----------
@@ -864,7 +867,7 @@ impl Effect for Meteors {
             if pr >= dur {
                 continue;
             }
-            let g = (gf as i64).rem_euclid(k as i64) as u32;
+            let g = (gf as i64).rem_euclid((k.ceil() as i64).max(1)) as u32;
             let r = |c| rg(i, g, c, seed);
             let pg = pr / dur;
             let (mx, my) = (r(1) * w, r(2) * h * 0.8);
