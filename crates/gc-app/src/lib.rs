@@ -814,9 +814,42 @@ impl Shell {
     /// Вікно «Експорт відео» (лише для вкладки з відео).
     /// Вікно експорту: для відео — відео, для фото — картинка.
     pub fn open_export(&mut self) {
-        if self.tab().is_some() {
+        if let Some(t) = self.tab() {
+            // Кадр картинки — показаний зараз.
+            self.export.frame = match &t.video {
+                Some(v) => v.frame,
+                None => t.anim.frame as u64,
+            };
             self.export.open = true;
         }
+    }
+
+    /// Скільки кадрів можна експортувати картинкою (1 — фото без анімації).
+    pub fn still_frames(&self) -> u64 {
+        self.tab().map_or(1, |t| match &t.video {
+            Some(v) => v.info.frames.max(1),
+            None if t.is_animated() => t.doc.anim.frames() as u64,
+            None => 1,
+        })
+    }
+
+    /// Документ активної вкладки на кадрі `frame` (відео — кадр файлу, анімація — фаза).
+    fn still_doc(&self, frame: u64) -> Option<gc_core::Document> {
+        let t = self.tab()?;
+        let mut d = t.doc.clone();
+        if let Some(v) = &t.video {
+            // Показаний кадр — уже джерело (якщо не зменшена копія відтворення).
+            if frame != v.frame || t.proxy.is_some() {
+                let img = gc_video::reader::read_frame(&v.tools, &v.path, &v.info, frame)?;
+                if img.dimensions() != (d.width, d.height) {
+                    return None;
+                }
+                d.source = img.into();
+            }
+        } else if t.is_animated() {
+            gc_algos::anim::apply_frame(&mut d.layers, d.anim, frame as u32);
+        }
+        Some(d)
     }
 
     /// Діалог збереження картинки (тека — остання використана).
@@ -841,7 +874,13 @@ impl Shell {
             return false;
         };
         t.commit_edit();
-        let img = self.render_now(&self.tabs[self.active].doc);
+        let frame = self.export.frame.min(self.still_frames() - 1);
+        let Some(doc) = self.still_doc(frame) else {
+            let text = self.tr1("msg-export-failed", "err", self.tr("exp-frame-failed"));
+            self.notify(text, true);
+            return false;
+        };
+        let img = self.render_now(&doc);
         let file = out
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().to_string());

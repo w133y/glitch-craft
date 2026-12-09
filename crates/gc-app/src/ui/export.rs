@@ -20,6 +20,9 @@ pub fn window(ctx: &egui::Context, s: &mut Shell) {
         }
         return image_window(ctx, s);
     };
+    if s.export.still {
+        return image_window(ctx, s);
+    }
     let info = v.info.clone();
     let frames = v.out_point - v.in_point + 1;
     let range = format!(
@@ -38,6 +41,9 @@ pub fn window(ctx: &egui::Context, s: &mut Shell) {
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ctx, |ui| {
+            if progress.is_none() {
+                mode_switch(ui, s);
+            }
             ui.add_enabled_ui(progress.is_none(), |ui| {
                 let o = &mut s.export.opts;
                 egui::Grid::new("export-grid")
@@ -142,13 +148,21 @@ pub fn window(ctx: &egui::Context, s: &mut Shell) {
 
 /// Перемикач «Картинка / Анімація» для анімованого фото.
 fn mode_switch(ui: &mut egui::Ui, s: &mut Shell) {
-    if !s.tab().is_some_and(|t| t.is_animated()) {
+    let video = s.tab().is_some_and(|t| t.video.is_some());
+    if !video && !s.tab().is_some_and(|t| t.is_animated()) {
         return;
     }
-    let (img, anim) = (s.tr("exp-mode-image"), s.tr("exp-mode-anim"));
+    let img = s.tr("exp-mode-image");
     ui.horizontal(|ui| {
-        ui.selectable_value(&mut s.export.anim, false, img);
-        ui.selectable_value(&mut s.export.anim, true, anim);
+        if video {
+            let motion = s.tr("exp-mode-video");
+            ui.selectable_value(&mut s.export.still, true, img);
+            ui.selectable_value(&mut s.export.still, false, motion);
+        } else {
+            let motion = s.tr("exp-mode-anim");
+            ui.selectable_value(&mut s.export.anim, false, img);
+            ui.selectable_value(&mut s.export.anim, true, motion);
+        }
     });
     ui.separator();
 }
@@ -258,6 +272,7 @@ fn image_window(ctx: &egui::Context, s: &mut Shell) {
     let Some((w, h)) = s.tab().map(|t| (t.doc.width, t.doc.height)) else {
         return;
     };
+    let frames = s.still_frames();
     let mut open = true;
     let mut save = false;
     egui::Window::new(s.tr("exp-image-title"))
@@ -284,28 +299,50 @@ fn image_window(ctx: &egui::Context, s: &mut Shell) {
                         ui.add(egui::Slider::new(&mut o.quality, 1..=100));
                         ui.end_row();
                     }
-                    ui.label(s.i18n.tr("exp-scale"));
+                    // Розмір у пікселях: ширина й висота пов'язані пропорцією документа.
+                    ui.label(s.i18n.tr("exp-size"));
                     ui.horizontal(|ui| {
-                        let mut pct = (o.scale * 100.0).round() as u32;
-                        ui.add(egui::Slider::new(&mut pct, 25..=400).suffix(" %"));
-                        for p in [100, 200, 400] {
-                            if ui.small_button(format!("{p}%")).clicked() {
-                                pct = p;
-                            }
+                        let (mut sw, mut sh) = scaled_size(w, h, o.scale);
+                        let (lo, hi) = (|v: u32| (v / 20).max(1), |v: u32| v * 8);
+                        let rw = ui.add(egui::DragValue::new(&mut sw).range(lo(w)..=hi(w)));
+                        ui.label("×");
+                        let rh = ui.add(egui::DragValue::new(&mut sh).range(lo(h)..=hi(h)));
+                        ui.label("px");
+                        if rw.changed() {
+                            o.scale = sw as f32 / w as f32;
+                        } else if rh.changed() {
+                            o.scale = sh as f32 / h as f32;
                         }
-                        o.scale = pct as f32 / 100.0;
                     });
                     ui.end_row();
-                    let (sw, sh) = scaled_size(w, h, o.scale);
-                    ui.label("");
-                    ui.label(RichText::new(format!("{sw} × {sh} px")).color(theme::TEXT_DIM));
+                    ui.label(s.i18n.tr("exp-scale"));
+                    ui.horizontal(|ui| {
+                        for p in [25u32, 50, 100, 200, 400] {
+                            let on = (o.scale * 100.0 - p as f32).abs() < 0.01;
+                            if ui.selectable_label(on, format!("{p}%")).clicked() {
+                                o.scale = p as f32 / 100.0;
+                            }
+                        }
+                    });
                     ui.end_row();
+                    if frames > 1 {
+                        ui.label(s.i18n.tr("exp-frame"));
+                        ui.horizontal(|ui| {
+                            let mut k = s.export.frame.min(frames - 1) + 1;
+                            ui.add(egui::Slider::new(&mut k, 1..=frames));
+                            ui.label(
+                                RichText::new(
+                                    s.i18n.tr_args("exp-frame-of", &[("n", frames.into())]),
+                                )
+                                .color(theme::TEXT_DIM),
+                            );
+                            s.export.frame = k - 1;
+                        });
+                        ui.end_row();
+                    }
                 });
-            let hint = match o.format {
-                ImageFormat::Png => "exp-hint-png",
-                ImageFormat::Jpeg => "exp-hint-jpeg",
-                ImageFormat::WebP => "exp-hint-webp",
-            };
+            let o = &s.export.image;
+            let hint = o.format.hint_key();
             ui.label(
                 RichText::new(s.i18n.tr(hint))
                     .color(theme::TEXT_DIM)
