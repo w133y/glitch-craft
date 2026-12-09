@@ -272,6 +272,7 @@ fn image_window(ctx: &egui::Context, s: &mut Shell) {
     let Some((w, h)) = s.tab().map(|t| (t.doc.width, t.doc.height)) else {
         return;
     };
+    s.follow_shown_frame();
     let frames = s.still_frames();
     let mut open = true;
     let mut save = false;

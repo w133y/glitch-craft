@@ -814,13 +814,28 @@ impl Shell {
     /// Вікно «Експорт відео» (лише для вкладки з відео).
     /// Вікно експорту: для відео — відео, для фото — картинка.
     pub fn open_export(&mut self) {
-        if let Some(t) = self.tab() {
+        if let Some(k) = self.shown_frame() {
             // Кадр картинки — показаний зараз.
-            self.export.frame = match &t.video {
-                Some(v) => v.frame,
-                None => t.anim.frame as u64,
-            };
+            (self.export.frame, self.export.frame_shown) = (k, k);
             self.export.open = true;
+        }
+    }
+
+    /// Показаний кадр активної вкладки (відео чи анімації; фото — 0).
+    pub fn shown_frame(&self) -> Option<u64> {
+        let t = self.tab()?;
+        Some(match &t.video {
+            Some(v) => v.frame,
+            None => t.anim.frame as u64,
+        })
+    }
+
+    /// Поки вікно експорту відкрите, кадр картинки йде за показаним (перемотали таймлайн).
+    pub fn follow_shown_frame(&mut self) {
+        if let Some(k) = self.shown_frame()
+            && k != self.export.frame_shown
+        {
+            (self.export.frame, self.export.frame_shown) = (k, k);
         }
     }
 

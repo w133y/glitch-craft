@@ -40,6 +40,9 @@ pub struct ExportState {
     pub still: bool,
     /// Кадр для експорту картинки (анімація фото чи відео), з 0.
     pub frame: u64,
+    /// Показаний кадр, за яким `frame` востаннє вирівнявся: інший показаний кадр
+    /// (перемотали таймлайн) знову ставить `frame` на нього.
+    pub frame_shown: u64,
     /// Повторів циклу анімації у файлі.
     pub repeat: u32,
 }
@@ -184,6 +187,7 @@ impl Default for ExportState {
             anim: true,
             still: false,
             frame: 0,
+            frame_shown: 0,
             repeat: 3,
         }
     }
