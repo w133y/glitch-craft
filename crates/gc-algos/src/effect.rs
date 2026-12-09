@@ -23,6 +23,8 @@ pub enum Category {
     Print,
     /// «Лабораторія»: скло, вода, вогонь.
     Glass,
+    /// «Лабораторія»: наука й матеріали.
+    Matter,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -62,7 +64,11 @@ impl Category {
     pub fn is_lab(self) -> bool {
         matches!(
             self,
-            Category::Film | Category::Generate | Category::Print | Category::Glass
+            Category::Film
+                | Category::Generate
+                | Category::Print
+                | Category::Glass
+                | Category::Matter
         )
     }
 }
@@ -74,6 +80,12 @@ const MOVING: &[&str] = &[
     "water-ripples",
     "steam",
     "fire",
+    "volcanic-ash",
+    "aurora-shimmer",
+    "radioactive-decay",
+    "droste",
+    "plasma-arc",
+    "cell-division",
 ];
 
 impl EffectMeta {

@@ -2,8 +2,8 @@
 //! японська гравюра, ризограф, тушевий розмив, гільйош, ксерокс, копірка,
 //! літографія, імпресіоністські мазки, тиснення й контури.
 use super::{
-    Src, TAU, blur1, c3, contrast, gauss, luma, luma_of, mix3, pct, ramp, ramp_colors, render,
-    smoothstep,
+    Src, TAU, blur1, c3, contrast, gauss, gradient, luma, luma_of, mix3, pct, ramp, ramp_colors,
+    render, smoothstep,
 };
 use crate::util::{fbm, hash2, value_noise};
 use crate::{Category, Effect, EffectCtx, EffectMeta, Features};
@@ -20,26 +20,6 @@ const PAL: Features = Features {
 
 fn too_small(img: &Image) -> bool {
     img.width() < 2 || img.height() < 2
-}
-
-/// Градієнт скалярного поля (Собель): `(gx, gy)` для кожного пікселя.
-fn gradient(l: &[f32], w: usize, h: usize) -> Vec<(f32, f32)> {
-    (0..w * h)
-        .into_par_iter()
-        .map(|i| {
-            let (x, y) = ((i % w) as i64, (i / w) as i64);
-            let at = |dx: i64, dy: i64| {
-                let xx = (x + dx).clamp(0, w as i64 - 1) as usize;
-                let yy = (y + dy).clamp(0, h as i64 - 1) as usize;
-                l[yy * w + xx]
-            };
-            let gx =
-                at(1, -1) + 2.0 * at(1, 0) + at(1, 1) - at(-1, -1) - 2.0 * at(-1, 0) - at(-1, 1);
-            let gy =
-                at(-1, 1) + 2.0 * at(0, 1) + at(1, 1) - at(-1, -1) - 2.0 * at(0, -1) - at(1, -1);
-            (gx * 0.25, gy * 0.25)
-        })
-        .collect()
 }
 
 /// Папір: легкий теплий тон із волокнами.

@@ -3,6 +3,7 @@
 mod film;
 mod generate;
 mod glass;
+mod matter;
 mod print;
 
 pub use film::{
@@ -14,6 +15,11 @@ pub use glass::{
     BrokenGlass, Fire, FrostedGlass, GlassBlocks, GlassPanel, Magnifier, OilSlick, PressedGlass,
     ReededGlass, SoapBubble, StainedGlass, Steam, WaterRipples,
 };
+pub use matter::{
+    AnodizedTitanium, AuroraShimmer, BismuthCrystals, BrokenLcd, BubbleWrap, CellDivision,
+    CryoCracks, Droste, Ferrofluid, GoldSputter, LensFlare, LiquidMercury, MirrorIce,
+    PhosphorTrail, PixelSort, PlasmaArc, PolarizedLight, RadioactiveDecay, VolcanicAsh,
+};
 pub use print::{
     CarbonCopy, CopperEngraving, EdgeLines, Emboss, Guilloche, Impressionist, InkBleed, InkWash,
     Lithograph, PaperTexture, Riso, StencilSpray, Woodblock, XeroxMelt,
@@ -22,6 +28,7 @@ pub use print::{
 pub(crate) use crate::motion::{Src, TAU, mix3, ramp, ramp_colors, render, smoothstep};
 use crate::util::hash2;
 use gc_core::ParamMap;
+use rayon::prelude::*;
 
 /// Слайдер 0…100 як частка 0…1.
 #[inline]
@@ -110,4 +117,65 @@ pub(crate) fn blur1(v: &[f32], w: usize, h: usize, sigma: f32) -> Vec<f32> {
         .into_iter()
         .map(|c| c[0])
         .collect()
+}
+
+/// Градієнт скалярного поля (Собель): `(gx, gy)` для кожного пікселя.
+pub(crate) fn gradient(l: &[f32], w: usize, h: usize) -> Vec<(f32, f32)> {
+    (0..w * h)
+        .into_par_iter()
+        .map(|i| {
+            let (x, y) = ((i % w) as i64, (i / w) as i64);
+            let at = |dx: i64, dy: i64| {
+                let xx = (x + dx).clamp(0, w as i64 - 1) as usize;
+                let yy = (y + dy).clamp(0, h as i64 - 1) as usize;
+                l[yy * w + xx]
+            };
+            let gx =
+                at(1, -1) + 2.0 * at(1, 0) + at(1, 1) - at(-1, -1) - 2.0 * at(-1, 0) - at(-1, 1);
+            let gy =
+                at(-1, 1) + 2.0 * at(0, 1) + at(1, 1) - at(-1, -1) - 2.0 * at(0, -1) - at(1, -1);
+            (gx * 0.25, gy * 0.25)
+        })
+        .collect()
+}
+
+/// Комірки Вороного на сітці з тремтінням: (найближча точка, d1, d2).
+pub(crate) fn voronoi(px: f32, py: f32, cell: f32, seed: u64) -> ((f32, f32), f32, f32) {
+    let (gx, gy) = ((px / cell).floor() as i64, (py / cell).floor() as i64);
+    let mut best = ((0.0, 0.0), f32::MAX);
+    let mut second = f32::MAX;
+    for dy in -1..=1 {
+        for dx in -1..=1 {
+            let (cx, cy) = (gx + dx, gy + dy);
+            let (hx, hy) = (cx as u32, cy as u32);
+            let sx = (cx as f32 + 0.1 + 0.8 * hash2(hx, hy, seed)) * cell;
+            let sy = (cy as f32 + 0.1 + 0.8 * hash2(hx, hy, seed ^ 0x77)) * cell;
+            let d = ((px - sx).powi(2) + (py - sy).powi(2)).sqrt();
+            if d < best.1 {
+                second = best.1;
+                best = ((sx, sy), d);
+            } else if d < second {
+                second = d;
+            }
+        }
+    }
+    (best.0, best.1, second)
+}
+
+/// Колір тонкої плівки (інтерференція) для товщини `t`.
+#[inline]
+pub(crate) fn thin_film(t: f32) -> [f32; 3] {
+    [
+        0.5 + 0.5 * (TAU * (t * 1.0)).cos(),
+        0.5 + 0.5 * (TAU * (t * 1.18 + 0.15)).cos(),
+        0.5 + 0.5 * (TAU * (t * 1.42 + 0.3)).cos(),
+    ]
+}
+
+/// Центр за повзунками −100…100 (0 — центр кадру).
+pub(crate) fn centre(p: &ParamMap, w: f32, h: f32) -> (f32, f32) {
+    (
+        w * (0.5 + pct(p, "centerX") * 0.5),
+        h * (0.5 + pct(p, "centerY") * 0.5),
+    )
 }
