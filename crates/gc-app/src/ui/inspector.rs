@@ -476,7 +476,7 @@ fn effect_sections(
         }
     }
     let n = super::motion::active_count(e);
-    let natural = meta.is_some_and(|m| m.category == gc_algos::Category::Motion);
+    let natural = meta.is_some_and(|m| m.animated());
     let title = if n > 0 {
         format!("{} ({n})", t.tr("insp-motion"))
     } else {

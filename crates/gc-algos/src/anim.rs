@@ -1,10 +1,10 @@
 //! Знімок документа на кадр анімації: фаза для ефектів «Руху», кипіння, коливання.
-use crate::{Category, get};
+use crate::get;
 use gc_core::{Animation, Document, EffectInstance, Layer, LayerKind, ParamValue};
 
 /// Чи змінюється шар-ефект з часом.
 pub fn effect_animated(e: &EffectInstance) -> bool {
-    !e.motion.is_off() || get(&e.algo_id).is_some_and(|f| f.meta().category == Category::Motion)
+    !e.motion.is_off() || get(&e.algo_id).is_some_and(|f| f.meta().animated())
 }
 
 /// Чи є в документі хоч один шар, що змінюється з часом.
