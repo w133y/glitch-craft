@@ -152,6 +152,14 @@ pub struct Shell {
     pub memory_file: Option<PathBuf>,
     /// Тека дискового кешу кадрів (`None` — без нього, як у тестах).
     pub frame_disk_dir: Option<PathBuf>,
+    /// Крок туру першого запуску (`None` — тур закрито).
+    pub tour: Option<usize>,
+    /// Позначка «тур пройдено» (`None` — нікуди, як у тестах).
+    pub tour_file: Option<PathBuf>,
+    /// Де на екрані цілі кроків туру (оновлюються щокадру).
+    pub tour_rects: [Option<egui::Rect>; ui::tour::STEPS],
+    /// Зсув порад у рядку стану (клік — наступна).
+    pub tip_offset: usize,
     /// Вікно «Гарячі клавіші» (F1).
     pub show_shortcuts: bool,
     /// Недавні файли (стартовий екран).
@@ -262,6 +270,10 @@ impl Shell {
             memory: memory::MemoryPrefs::default(),
             memory_file: None,
             frame_disk_dir: None,
+            tour: None,
+            tour_file: None,
+            tour_rects: [None; ui::tour::STEPS],
+            tip_offset: 0,
             show_shortcuts: false,
             recent: recent::Recent::in_memory(),
             sample_tex: Vec::new(),
@@ -1972,6 +1984,10 @@ impl GlitchApp {
         app.shell.frame_disk_dir = memory::disk_cache_dir();
         app.shell.memory = memory::MemoryPrefs::load(app.shell.memory_file.as_deref());
         app.shell.apply_memory();
+        app.shell.tour_file = palettes::config_dir().map(|d| d.join("tour-done"));
+        if app.shell.tour_file.as_ref().is_some_and(|f| !f.exists()) {
+            ui::tour::start(&mut app.shell);
+        }
         app.shell.ai = ai::live::AiState::load(palettes::config_dir(), Some(cc.egui_ctx.clone()));
         app.layout_file = palettes::config_dir().map(|d| d.join("layout-v2.json"));
         if let Some(d) = app
