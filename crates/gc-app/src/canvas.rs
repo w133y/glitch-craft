@@ -127,6 +127,19 @@ pub struct CanvasInput<'a> {
     /// і текстура оригіналу. `force_full` — показати оригінал повністю (утримання `\`).
     pub compare: Option<(&'a mut f32, &'a TextureHandle)>,
     pub force_full: Option<&'a TextureHandle>,
+    /// Показати зображення повернутим на стільки градусів навколо центру (нахил кадрування).
+    pub rotation: f32,
+}
+
+/// Текстура в прямокутнику `rect`, повернута на `deg`° навколо його центру.
+fn rotated_image(painter: &egui::Painter, tex: egui::TextureId, rect: Rect, uv: Rect, deg: f32) {
+    let mut mesh = egui::Mesh::with_texture(tex);
+    mesh.add_rect_with_uv(rect, uv, Color32::WHITE);
+    mesh.rotate(
+        egui::emath::Rot2::from_angle(deg.to_radians()),
+        rect.center(),
+    );
+    painter.add(mesh);
 }
 
 /// Намалювати полотно й обробити навігацію. Повертає відповідь області полотна.
@@ -167,6 +180,15 @@ pub fn show(
     let r = view.image_rect(canvas, img_size);
     // Шахівниця: клітинка 8 екранних пікселів.
     let uv = Rect::from_min_size(Pos2::ZERO, r.size() / 16.0);
+    if input.rotation != 0.0 {
+        rotated_image(&painter, checker.id(), r, uv, input.rotation);
+        if let Some(t0) = textures.first() {
+            let k = mip_level(r.width() / t0.resolution()[0] as f32, textures.len());
+            let full = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            rotated_image(&painter, textures[k].id(), r, full, input.rotation);
+        }
+        return resp;
+    }
     painter.image(checker.id(), r, uv, Color32::WHITE);
     if let Some(t0) = textures.first() {
         let k = mip_level(r.width() / t0.resolution()[0] as f32, textures.len());

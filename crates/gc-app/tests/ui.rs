@@ -2732,3 +2732,146 @@ fn first_run_tour_walks_five_steps_and_tips_rotate() {
     let second = tip(&h).expect("still a tip");
     assert_ne!(first, second);
 }
+
+/// Екранна точка пікселя документа на полотні.
+fn doc_to_screen(h: &Harness<'static, GlitchApp>, p: [f32; 2]) -> egui::Pos2 {
+    let canvas = h
+        .ctx
+        .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("canvas-rect")))
+        .expect("canvas");
+    let t = h.state().shell.tab().unwrap();
+    let img = egui::vec2(t.doc.width as f32, t.doc.height as f32);
+    let r = t.view.image_rect(canvas, img);
+    r.min + egui::vec2(p[0], p[1]) * t.view.zoom
+}
+
+fn doc_size(h: &Harness<'static, GlitchApp>) -> (u32, u32) {
+    let t = h.state().shell.tab().unwrap();
+    (t.doc.width, t.doc.height)
+}
+
+#[test]
+fn photo_basics_new_canvas_size_and_crop() {
+    use egui::{Key, Modifiers};
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.run_steps(1);
+    // Ctrl+N — вікно «Новий документ», Enter — квадрат 1080 з білим тлом.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::N);
+    h.run_steps(2);
+    assert!(h.state().shell.new_dialog.is_some());
+    snap(&mut h, "40-new-document");
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+    assert_eq!(doc_size(&h), (1080, 1080));
+    assert_eq!(h.state().shell.tab().unwrap().title, "Untitled 1.png");
+    h.state_mut().shell.close_tab(0);
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+
+    // Ctrl+Alt+C — розмір полотна, краї продовжено.
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::C);
+    h.run_steps(2);
+    {
+        let d = h.state_mut().shell.canvas_dialog.as_mut().expect("dialog");
+        d.w = 1060;
+        d.fill = gc_app::ui::image_menu::FillKind::Edge;
+    }
+    h.run_steps(1);
+    snap(&mut h, "41-canvas-size");
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+    assert_eq!(doc_size(&h), (1060, 640));
+    assert_eq!(
+        h.state().shell.tab().unwrap().doc.source.get_pixel(0, 0).0[3],
+        255
+    );
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run_steps(2);
+    assert_eq!(doc_size(&h), (960, 640));
+
+    // C — кадрування: тягнемо правий нижній кут усередину, Enter.
+    h.key_press(Key::C);
+    h.run_steps(2);
+    assert_eq!(h.state().shell.tool, gc_app::Tool::Crop);
+    let zoom = h.state().shell.tab().unwrap().view.zoom;
+    let br = doc_to_screen(&h, [960.0, 640.0]);
+    drag(&mut h, br, br - egui::vec2(200.0, 100.0) * zoom);
+    settle(&mut h);
+    snap(&mut h, "42-crop");
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+    let (w, hh) = doc_size(&h);
+    assert!(w.abs_diff(760) <= 2 && hh.abs_diff(540) <= 2, "{w}×{hh}");
+
+    // Нахил: рамка зменшується, у результаті немає прозорих кутів.
+    h.run_steps(1);
+    h.state_mut()
+        .shell
+        .crop
+        .as_mut()
+        .expect("crop")
+        .set_angle(8.0);
+    settle(&mut h);
+    snap(&mut h, "43-crop-straighten");
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+    let t = h.state().shell.tab().unwrap();
+    assert!(t.doc.width < w && t.doc.height < hh);
+    let (cw, ch) = (t.doc.width - 1, t.doc.height - 1);
+    for (x, y) in [(0, 0), (cw, 0), (0, ch), (cw, ch)] {
+        assert_eq!(t.doc.source.get_pixel(x, y).0[3], 255, "corner {x},{y}");
+    }
+}
+
+#[test]
+fn free_transform_scales_layer_and_cancels() {
+    use egui::{Key, Modifiers};
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    let png = out_dir().join("test-xform.png");
+    Image::from_fn(200, 120, |x, _| image::Rgba([250, x as u8, 60, 255]))
+        .save(&png)
+        .unwrap();
+    h.state_mut().shell.place_image_path(&png);
+    h.run_steps(2);
+    let layer = |h: &Harness<'static, GlitchApp>| {
+        let t = h.state().shell.tab().unwrap();
+        match &t.doc.find(t.selected.unwrap()).unwrap().kind {
+            gc_core::LayerKind::Image(im) => (im.image.width(), im.image.height(), im.x, im.y),
+            _ => panic!("not an image layer"),
+        }
+    };
+    assert_eq!(layer(&h), (200, 120, 380, 260));
+    let steps = h.state().shell.tab().unwrap().history.position();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::T);
+    h.run_steps(2);
+    assert!(h.state().shell.xform.is_some());
+    // Правий нижній кут (580, 380) → (680, 440): пропорційно ×1,5 від лівого верхнього.
+    let from = doc_to_screen(&h, [580.0, 380.0]);
+    let to = doc_to_screen(&h, [680.0, 440.0]);
+    drag(&mut h, from, to);
+    settle(&mut h);
+    snap(&mut h, "44-free-transform");
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+    assert!(h.state().shell.xform.is_none());
+    let (w, hh, x, y) = layer(&h);
+    assert!(w.abs_diff(300) <= 2 && hh.abs_diff(180) <= 2, "{w}×{hh}");
+    assert!((x - 380).abs() <= 1 && (y - 260).abs() <= 1, "{x},{y}");
+    assert_eq!(h.state().shell.tab().unwrap().history.position(), steps + 1);
+    // Ще раз: поворот поза рамкою, Esc — усе як було, без кроку історії.
+    let before = layer(&h);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::T);
+    h.run_steps(2);
+    let outside = doc_to_screen(&h, [900.0, 100.0]);
+    drag(&mut h, outside, outside + egui::vec2(0.0, 120.0));
+    h.run_steps(1);
+    assert_ne!(layer(&h), before);
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    assert_eq!(layer(&h), before);
+    assert_eq!(h.state().shell.tab().unwrap().history.position(), steps + 1);
+}

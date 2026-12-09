@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 gc-palette.workspace = true
 image.workspace = true
+rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

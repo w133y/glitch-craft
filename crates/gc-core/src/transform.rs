@@ -1,10 +1,55 @@
-//! Трансформації документа: поворот, віддзеркалення, обрізання, зміна розміру.
+//! Трансформації документа: поворот (на 90° і довільний кут), віддзеркалення, обрізання,
+//! зміна розміру зображення й полотна.
 //! Змінюються джерело, маски й шари-зображення (разом із позиціями); ефекти — без змін.
 use crate::doc::{Document, Layer, LayerKind, Mask};
 use crate::history::Command;
 use crate::{DocError, Image};
-use image::GrayImage;
 use image::imageops::{self, FilterType};
+use image::{GrayImage, ImageBuffer, Pixel};
+use rayon::prelude::*;
+
+/// Метод перерахунку пікселів при зміні розміру.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Resample {
+    /// Найближчий сусід: чіткі пікселі (піксель-арт, дизеринг).
+    Nearest,
+    Bilinear,
+    /// Найчіткіше для фото.
+    #[default]
+    Lanczos,
+}
+
+impl Resample {
+    pub const ALL: [Resample; 3] = [Resample::Lanczos, Resample::Bilinear, Resample::Nearest];
+
+    fn filter(self) -> FilterType {
+        match self {
+            Resample::Nearest => FilterType::Nearest,
+            Resample::Bilinear => FilterType::Triangle,
+            Resample::Lanczos => FilterType::Lanczos3,
+        }
+    }
+}
+
+/// Чим заповнити нове місце полотна.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Fill {
+    #[default]
+    Transparent,
+    Color([u8; 4]),
+    /// Продовжити крайні пікселі.
+    Edge,
+}
+
+/// Що робити з кутами після повороту на довільний кут.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RotateFit {
+    /// Розширити полотно, кути — прозорі.
+    #[default]
+    Expand,
+    /// Обрізати до найбільшого вписаного прямокутника з пропорціями документа.
+    Crop,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Transform {
@@ -24,7 +69,179 @@ pub enum Transform {
     Resize {
         w: u32,
         h: u32,
+        filter: Resample,
     },
+    /// Розмір полотна: старий вміст лягає в (x, y) нового полотна `w`×`h`
+    /// (від'ємний зсув або менше полотно — обрізання).
+    Canvas {
+        w: u32,
+        h: u32,
+        x: i32,
+        y: i32,
+        fill: Fill,
+    },
+    /// Поворот за годинниковою стрілкою на `centi` сотих градуса.
+    Rotate {
+        centi: i32,
+        fit: RotateFit,
+    },
+}
+
+/// Розмір обмежувального прямокутника документа `w`×`h`, поверненого на `deg`°.
+pub fn rotated_size(w: u32, h: u32, deg: f32) -> (u32, u32) {
+    let (s, c) = deg.to_radians().sin_cos();
+    let (s, c) = (s.abs(), c.abs());
+    let f = |v: f32| ((v - 1e-3).ceil() as u32).max(1);
+    let (w, h) = (w as f32, h as f32);
+    (f(w * c + h * s), f(w * s + h * c))
+}
+
+/// Найбільший прямокутник із пропорціями `aw`:`ah`, що вміщується в документ `w`×`h`,
+/// повернений на `deg`° (центри збігаються). Повертає його ширину й висоту.
+pub fn inscribed(w: u32, h: u32, deg: f32, aw: f32, ah: f32) -> (f32, f32) {
+    let (s, c) = deg.to_radians().sin_cos();
+    let (s, c) = (s.abs(), c.abs());
+    let (w, h) = (w as f32, h as f32);
+    let k = (w / (aw * c + ah * s)).min(h / (aw * s + ah * c));
+    (aw * k, ah * k)
+}
+
+/// Межі вмісту (x, y, ширина, висота) без однотонних полів: тло — колір лівого верхнього
+/// пікселя (прозоре, якщо він прозорий), `tol` — допуск каналу. `None` — обрізати нічого.
+pub fn trim_bounds(img: &Image, tol: u8) -> Option<(u32, u32, u32, u32)> {
+    let (w, h) = img.dimensions();
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let bg = img.get_pixel(0, 0).0;
+    let clear = bg[3] <= tol;
+    let content = |p: &[u8; 4]| {
+        if clear {
+            p[3] > tol
+        } else {
+            p.iter().zip(bg).any(|(&a, b)| a.abs_diff(b) > tol)
+        }
+    };
+    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+    for (x, y, p) in img.enumerate_pixels() {
+        if content(&p.0) {
+            (x0, y0) = (x0.min(x), y0.min(y));
+            (x1, y1) = (x1.max(x + 1), y1.max(y + 1));
+        }
+    }
+    if x0 >= x1 || (x0, y0, x1, y1) == (0, 0, w, h) {
+        return None;
+    }
+    Some((x0, y0, x1 - x0, y1 - y0))
+}
+
+/// Перетворення координат при повороті документа `w`×`h` на `deg`° із розширенням полотна.
+#[derive(Clone, Copy)]
+struct Rot {
+    sin: f32,
+    cos: f32,
+    /// Центри старого й нового полотна.
+    c0: [f32; 2],
+    c1: [f32; 2],
+}
+
+impl Rot {
+    fn new(w: u32, h: u32, deg: f32) -> Self {
+        let (sin, cos) = deg.to_radians().sin_cos();
+        let (nw, nh) = rotated_size(w, h, deg);
+        Self {
+            sin,
+            cos,
+            c0: [w as f32 / 2.0, h as f32 / 2.0],
+            c1: [nw as f32 / 2.0, nh as f32 / 2.0],
+        }
+    }
+    fn fwd(&self, x: f32, y: f32) -> (f32, f32) {
+        let (dx, dy) = (x - self.c0[0], y - self.c0[1]);
+        (
+            self.c1[0] + dx * self.cos - dy * self.sin,
+            self.c1[1] + dx * self.sin + dy * self.cos,
+        )
+    }
+    fn inv(&self, x: f32, y: f32) -> (f32, f32) {
+        let (dx, dy) = (x - self.c1[0], y - self.c1[1]);
+        (
+            self.c0[0] + dx * self.cos + dy * self.sin,
+            self.c0[1] - dx * self.sin + dy * self.cos,
+        )
+    }
+}
+
+/// Перерахувати зображення через обернене відображення `inv` (центр вихідного пікселя →
+/// точка джерела) білінійно. Поза джерелом — прозоро (`edge` — продовжити краї).
+/// RGBA змішується з передмноженою альфою, щоб краї не темніли.
+pub fn warp<P>(
+    img: &ImageBuffer<P, Vec<u8>>,
+    out_w: u32,
+    out_h: u32,
+    inv: impl Fn(f32, f32) -> (f32, f32) + Sync,
+    edge: bool,
+) -> ImageBuffer<P, Vec<u8>>
+where
+    P: Pixel<Subpixel = u8> + Send + Sync,
+{
+    let n = P::CHANNEL_COUNT as usize;
+    let alpha = n == 4;
+    let (iw, ih) = (img.width() as i64, img.height() as i64);
+    let src = img.as_raw();
+    let mut out = vec![0u8; out_w as usize * out_h as usize * n];
+    if iw == 0 || ih == 0 || out.is_empty() {
+        return ImageBuffer::from_raw(out_w, out_h, out).expect("size");
+    }
+    let px = |x: i64, y: i64, acc: &mut [f32; 4], wt: f32| {
+        let (x, y) = if edge {
+            (x.clamp(0, iw - 1), y.clamp(0, ih - 1))
+        } else if x < 0 || y < 0 || x >= iw || y >= ih {
+            return;
+        } else {
+            (x, y)
+        };
+        let i = (y * iw + x) as usize * n;
+        let a = if alpha {
+            src[i + 3] as f32 / 255.0
+        } else {
+            1.0
+        };
+        for c in 0..n {
+            let v = src[i + c] as f32;
+            acc[c] += wt * if alpha && c < 3 { v * a } else { v };
+        }
+    };
+    out.par_chunks_mut(out_w as usize * n)
+        .enumerate()
+        .for_each(|(y, row)| {
+            for x in 0..out_w as usize {
+                let (sx, sy) = inv(x as f32 + 0.5, y as f32 + 0.5);
+                let (sx, sy) = (sx - 0.5, sy - 0.5);
+                let (fx, fy) = (sx.floor(), sy.floor());
+                let (tx, ty) = (sx - fx, sy - fy);
+                let (x0, y0) = (fx as i64, fy as i64);
+                let mut acc = [0f32; 4];
+                px(x0, y0, &mut acc, (1.0 - tx) * (1.0 - ty));
+                px(x0 + 1, y0, &mut acc, tx * (1.0 - ty));
+                px(x0, y0 + 1, &mut acc, (1.0 - tx) * ty);
+                px(x0 + 1, y0 + 1, &mut acc, tx * ty);
+                let o = &mut row[x * n..x * n + n];
+                if alpha {
+                    let a = acc[3];
+                    let k = if a > 0.0 { 255.0 / a } else { 0.0 };
+                    for c in 0..3 {
+                        o[c] = (acc[c] * k).round().clamp(0.0, 255.0) as u8;
+                    }
+                    o[3] = a.round().clamp(0.0, 255.0) as u8;
+                } else {
+                    for c in 0..n {
+                        o[c] = acc[c].round().clamp(0.0, 255.0) as u8;
+                    }
+                }
+            }
+        });
+    ImageBuffer::from_raw(out_w, out_h, out).expect("size")
 }
 
 impl Transform {
@@ -33,10 +250,14 @@ impl Transform {
         match self {
             Transform::Rot90 | Transform::Rot270 => (h, w),
             Transform::Rot180 | Transform::FlipH | Transform::FlipV => (w, h),
-            Transform::Crop { w, h, .. } | Transform::Resize { w, h } => (w.max(1), h.max(1)),
+            Transform::Crop { w, h, .. }
+            | Transform::Resize { w, h, .. }
+            | Transform::Canvas { w, h, .. } => (w.max(1), h.max(1)),
+            Transform::Rotate { centi, .. } => rotated_size(w, h, centi as f32 / 100.0),
         }
     }
 
+    /// Джерело, маска чи шар-зображення (лише Rot*, Flip*, Crop, Resize).
     fn image<P: image::Pixel + 'static>(
         self,
         img: &image::ImageBuffer<P, Vec<P::Subpixel>>,
@@ -51,9 +272,12 @@ impl Transform {
             Transform::FlipH => imageops::flip_horizontal(img),
             Transform::FlipV => imageops::flip_vertical(img),
             Transform::Crop { x, y, w, h } => imageops::crop_imm(img, x, y, w, h).to_image(),
-            Transform::Resize { w, h } => {
+            Transform::Resize { w, h, .. } => {
                 let (iw, ih) = scaled(img.width(), img.height(), doc_w, doc_h, w, h);
                 imageops::resize(img, iw, ih, filter)
+            }
+            Transform::Canvas { .. } | Transform::Rotate { .. } => {
+                unreachable!("canvas / rotate are handled separately")
             }
         }
     }
@@ -68,10 +292,12 @@ impl Transform {
             Transform::FlipH => (w - (x + iw), y),
             Transform::FlipV => (x, h - (y + ih)),
             Transform::Crop { x: cx, y: cy, .. } => (x - cx as i32, y - cy as i32),
-            Transform::Resize { w: nw, h: nh } => (
+            Transform::Resize { w: nw, h: nh, .. } => (
                 (x as f64 * nw as f64 / w as f64).round() as i32,
                 (y as f64 * nh as f64 / h as f64).round() as i32,
             ),
+            Transform::Canvas { x: dx, y: dy, .. } => (x + dx, y + dy),
+            Transform::Rotate { .. } => (x, y),
         }
     }
 }
@@ -86,7 +312,11 @@ fn point(t: Transform, x: f32, y: f32, w: u32, h: u32) -> (f32, f32) {
         Transform::FlipH => (w - x, y),
         Transform::FlipV => (x, h - y),
         Transform::Crop { x: cx, y: cy, .. } => (x - cx as f32, y - cy as f32),
-        Transform::Resize { w: nw, h: nh } => (x * nw as f32 / w, y * nh as f32 / h),
+        Transform::Resize { w: nw, h: nh, .. } => (x * nw as f32 / w, y * nh as f32 / h),
+        Transform::Canvas { x: dx, y: dy, .. } => (x + dx as f32, y + dy as f32),
+        Transform::Rotate { centi, .. } => {
+            Rot::new(w as u32, h as u32, centi as f32 / 100.0).fwd(x, y)
+        }
     }
 }
 
@@ -96,11 +326,32 @@ fn scaled(iw: u32, ih: u32, w: u32, h: u32, nw: u32, nh: u32) -> (u32, u32) {
     (f(iw, w, nw), f(ih, h, nh))
 }
 
+/// Сусідній піксель для заливки «краї»: координата, притиснута до меж старого полотна.
+fn clamp_to(v: i64, n: u32) -> u32 {
+    v.clamp(0, n as i64 - 1) as u32
+}
+
 fn mask(m: &Mask, t: Transform, w: u32, h: u32) -> Mask {
     let Some(g) = GrayImage::from_raw(m.width, m.height, (*m.data).clone()) else {
         return m.clone();
     };
-    let out = t.image(&g, w, h, FilterType::Triangle);
+    let out = match t {
+        // Нове місце полотна бере значення найближчого краю маски.
+        Transform::Canvas {
+            w: nw, h: nh, x, y, ..
+        } => GrayImage::from_fn(nw.max(1), nh.max(1), |px, py| {
+            *g.get_pixel(
+                clamp_to(px as i64 - x as i64, g.width()),
+                clamp_to(py as i64 - y as i64, g.height()),
+            )
+        }),
+        Transform::Rotate { centi, .. } => {
+            let r = Rot::new(w, h, centi as f32 / 100.0);
+            let (nw, nh) = t.size(w, h);
+            warp(&g, nw, nh, |x, y| r.inv(x, y), true)
+        }
+        _ => t.image(&g, w, h, FilterType::Triangle),
+    };
     Mask {
         width: out.width(),
         height: out.height(),
@@ -108,25 +359,65 @@ fn mask(m: &Mask, t: Transform, w: u32, h: u32) -> Mask {
     }
 }
 
+/// Шар-зображення після повороту: нова картинка й позиція її обмежувального прямокутника.
+fn rotate_image(img: &Image, x: i32, y: i32, r: &Rot) -> (Image, i32, i32) {
+    let (iw, ih) = (img.width() as f32, img.height() as f32);
+    let (x, y) = (x as f32, y as f32);
+    let pts = [(x, y), (x + iw, y), (x + iw, y + ih), (x, y + ih)].map(|(a, b)| r.fwd(a, b));
+    let lo = pts
+        .iter()
+        .fold((f32::MAX, f32::MAX), |a, p| (a.0.min(p.0), a.1.min(p.1)));
+    let hi = pts
+        .iter()
+        .fold((f32::MIN, f32::MIN), |a, p| (a.0.max(p.0), a.1.max(p.1)));
+    // Допуск 1e-3: прямий кут не повинен давати зайвий рядок через похибку sin / cos.
+    let (bx, by) = ((lo.0 + 1e-3).floor(), (lo.1 + 1e-3).floor());
+    let bw = ((hi.0 - bx - 1e-3).ceil() as u32).max(1);
+    let bh = ((hi.1 - by - 1e-3).ceil() as u32).max(1);
+    let out = warp(
+        img,
+        bw,
+        bh,
+        |px, py| {
+            let (sx, sy) = r.inv(px + bx, py + by);
+            (sx - x, sy - y)
+        },
+        false,
+    );
+    (out, bx as i32, by as i32)
+}
+
 fn layers(ls: &mut [Layer], t: Transform, w: u32, h: u32) {
+    let filter = match t {
+        Transform::Resize { filter, .. } => filter.filter(),
+        _ => FilterType::Triangle,
+    };
     for l in ls {
         if let Some(m) = &mut l.mask {
             *m = mask(m, t, w, h);
         }
-        if let (Transform::Resize { w: nw, h: nh }, Some(st)) = (t, &mut l.style) {
+        if let (Transform::Resize { w: nw, h: nh, .. }, Some(st)) = (t, &mut l.style) {
             let k = ((nw as f32 / w as f32) * (nh as f32 / h as f32)).sqrt();
             **st = st.scaled(k);
         }
         match &mut l.kind {
-            LayerKind::Image(im) => {
-                let (iw, ih) = im.image.dimensions();
-                let (x, y) = t.position(im.x, im.y, iw, ih, w, h);
-                // Обрізання не ріже шар-зображення: він лише зсувається.
-                if !matches!(t, Transform::Crop { .. }) {
-                    im.image = (t.image(&im.image, w, h, FilterType::Triangle)).into();
+            LayerKind::Image(im) => match t {
+                Transform::Rotate { centi, .. } => {
+                    let r = Rot::new(w, h, centi as f32 / 100.0);
+                    let (img, x, y) = rotate_image(&im.image, im.x, im.y, &r);
+                    im.image = img.into();
+                    (im.x, im.y) = (x, y);
                 }
-                (im.x, im.y) = (x, y);
-            }
+                _ => {
+                    let (iw, ih) = im.image.dimensions();
+                    let (x, y) = t.position(im.x, im.y, iw, ih, w, h);
+                    // Обрізання й полотно не ріжуть шар-зображення: він лише зсувається.
+                    if !matches!(t, Transform::Crop { .. } | Transform::Canvas { .. }) {
+                        im.image = (t.image(&im.image, w, h, filter)).into();
+                    }
+                    (im.x, im.y) = (x, y);
+                }
+            },
             LayerKind::Group { children } => layers(children, t, w, h),
             LayerKind::Text(tx) => {
                 // Текст лишається читабельним: зсувається центр, поворот додається,
@@ -136,11 +427,12 @@ fn layers(ls: &mut [Layer], t: Transform, w: u32, h: u32) {
                     Transform::Rot90 => tx.rotation + 90.0,
                     Transform::Rot180 => tx.rotation + 180.0,
                     Transform::Rot270 => tx.rotation + 270.0,
+                    Transform::Rotate { centi, .. } => tx.rotation + centi as f32 / 100.0,
                     Transform::FlipH | Transform::FlipV => -tx.rotation,
                     _ => tx.rotation,
                 }
                 .rem_euclid(360.0);
-                if let Transform::Resize { w: nw, h: nh } = t {
+                if let Transform::Resize { w: nw, h: nh, .. } = t {
                     let k = ((nw as f32 / w as f32) * (nh as f32 / h as f32)).sqrt();
                     tx.size = (tx.size * k).max(1.0);
                     tx.box_width = tx.box_width.map(|b| b * k);
@@ -157,13 +449,32 @@ fn layers(ls: &mut [Layer], t: Transform, w: u32, h: u32) {
                     (n.h_in, n.h_out) = (v(n.h_in), v(n.h_out));
                     n.p = [p.0, p.1];
                 }
-                if let Transform::Resize { w: nw, h: nh } = t {
+                if let Transform::Resize { w: nw, h: nh, .. } = t {
                     pl.width *= ((nw as f32 / w as f32) * (nh as f32 / h as f32)).sqrt();
                 }
             }
             LayerKind::Effect(_) | LayerKind::Adjustment(_) => {}
         }
     }
+}
+
+/// Нове джерело для «Розміру полотна».
+fn canvas_source(src: &Image, nw: u32, nh: u32, x: i32, y: i32, fill: Fill) -> Image {
+    let (w, h) = src.dimensions();
+    let bg = match fill {
+        Fill::Transparent => [0; 4],
+        Fill::Color(c) => c,
+        Fill::Edge => [0; 4],
+    };
+    Image::from_fn(nw, nh, |px, py| {
+        let (sx, sy) = (px as i64 - x as i64, py as i64 - y as i64);
+        let inside = sx >= 0 && sy >= 0 && sx < w as i64 && sy < h as i64;
+        if inside || fill == Fill::Edge {
+            *src.get_pixel(clamp_to(sx, w), clamp_to(sy, h))
+        } else {
+            image::Rgba(bg)
+        }
+    })
 }
 
 impl Document {
@@ -181,13 +492,65 @@ impl Document {
                     h: ch.clamp(1, h - y),
                 }
             }
-            Transform::Resize { w: nw, h: nh } => Transform::Resize {
+            Transform::Resize {
+                w: nw,
+                h: nh,
+                filter,
+            } => Transform::Resize {
                 w: nw.max(1),
                 h: nh.max(1),
+                filter,
             },
+            Transform::Canvas {
+                w: nw,
+                h: nh,
+                x,
+                y,
+                fill,
+            } => Transform::Canvas {
+                w: nw.max(1),
+                h: nh.max(1),
+                x,
+                y,
+                fill,
+            },
+            // Поворот з обрізанням — розширити, потім вирізати вписаний прямокутник.
+            Transform::Rotate {
+                centi,
+                fit: RotateFit::Crop,
+            } => {
+                let deg = centi as f32 / 100.0;
+                let e = self.transformed(Transform::Rotate {
+                    centi,
+                    fit: RotateFit::Expand,
+                });
+                let (iw, ih) = inscribed(w, h, deg, w as f32, h as f32);
+                // Відступ 1 px від країв — без напівпрозорої облямівки.
+                let shrink = if centi % 9000 == 0 { 0.0 } else { 1.0 };
+                let cw = ((iw - 2.0 * shrink).floor() as u32).max(1);
+                let ch = ((ih - 2.0 * shrink).floor() as u32).max(1);
+                let x = (e.width.saturating_sub(cw)) / 2;
+                let y = (e.height.saturating_sub(ch)) / 2;
+                return e.transformed(Transform::Crop { x, y, w: cw, h: ch });
+            }
             t => t,
         };
-        let source: Image = t.image(&self.source, w, h, FilterType::Lanczos3);
+        let source: Image = match t {
+            Transform::Canvas {
+                w: nw,
+                h: nh,
+                x,
+                y,
+                fill,
+            } => canvas_source(&self.source, nw, nh, x, y, fill),
+            Transform::Rotate { centi, .. } => {
+                let r = Rot::new(w, h, centi as f32 / 100.0);
+                let (nw, nh) = t.size(w, h);
+                warp(&self.source, nw, nh, |x, y| r.inv(x, y), false)
+            }
+            Transform::Resize { filter, .. } => t.image(&self.source, w, h, filter.filter()),
+            _ => t.image(&self.source, w, h, FilterType::Lanczos3),
+        };
         let mut ls = self.layers.clone();
         layers(&mut ls, t, w, h);
         let (nw, nh) = t.size(w, h);
@@ -300,11 +663,127 @@ mod tests {
         assert_eq!(c.source.get_pixel(0, 0).0[..2], [1, 1]);
         assert_eq!((img_layer(&c).1, img_layer(&c).2), (0, 1));
         assert_eq!(img_layer(&c).0.width(), 2);
-        let r = d.transformed(Transform::Resize { w: 12, h: 8 });
+        let r = d.transformed(Transform::Resize {
+            w: 12,
+            h: 8,
+            filter: Resample::Lanczos,
+        });
         assert_eq!((r.width, r.height), (12, 8));
         let (img, x, y) = img_layer(&r);
         assert_eq!((img.width(), img.height(), x, y), (4, 2, 2, 4));
         assert_eq!(r.layers[0].mask.as_ref().unwrap().width, 12);
+    }
+
+    #[test]
+    fn canvas_size_pads_crops_and_moves_layers() {
+        let d = doc();
+        let red = [255, 0, 0, 255];
+        let c = d.transformed(Transform::Canvas {
+            w: 10,
+            h: 6,
+            x: 2,
+            y: 1,
+            fill: Fill::Color(red),
+        });
+        assert_eq!((c.width, c.height), (10, 6));
+        assert_eq!(c.source.get_pixel(0, 0).0, red);
+        assert_eq!(c.source.get_pixel(2 + 3, 1 + 2).0[..2], [3, 2]);
+        assert_eq!((img_layer(&c).1, img_layer(&c).2), (3, 3));
+        let m = c.layers[0].mask.as_ref().unwrap();
+        assert_eq!((m.width, m.height), (10, 6));
+        // Край маски продовжено: (5, 0) → (7, 1) і праворуч від нього.
+        assert_eq!(m.get(7, 1), 255);
+        assert_eq!(m.get(9, 0), 255);
+        // Краї: нове місце — копія крайніх пікселів.
+        let e = d.transformed(Transform::Canvas {
+            w: 8,
+            h: 4,
+            x: 1,
+            y: 0,
+            fill: Fill::Edge,
+        });
+        assert_eq!(e.source.get_pixel(0, 3).0[..2], [0, 3]);
+        assert_eq!(e.source.get_pixel(7, 0).0[..2], [5, 0]);
+        // Прозоро й менше полотно (обрізання від'ємним зсувом).
+        let t = d.transformed(Transform::Canvas {
+            w: 3,
+            h: 3,
+            x: -1,
+            y: -1,
+            fill: Fill::Transparent,
+        });
+        assert_eq!(t.source.get_pixel(0, 0).0, [1, 1, 0, 255]);
+    }
+
+    #[test]
+    fn free_rotation_matches_quarter_turn_and_expands() {
+        let d = doc();
+        let r = d.transformed(Transform::Rotate {
+            centi: 9000,
+            fit: RotateFit::Expand,
+        });
+        let q = d.transformed(Transform::Rot90);
+        assert_eq!((r.width, r.height), (4, 6));
+        assert_eq!(r.source, q.source);
+        assert_eq!(img_layer(&r).0.dimensions(), img_layer(&q).0.dimensions());
+        assert_eq!(
+            (img_layer(&r).1, img_layer(&r).2),
+            (img_layer(&q).1, img_layer(&q).2)
+        );
+        // 30°: полотно ширше, кути прозорі, центр непрозорий.
+        let big = Document::new(Image::from_pixel(100, 60, image::Rgba([9, 9, 9, 255])));
+        let e = big.transformed(Transform::Rotate {
+            centi: 3000,
+            fit: RotateFit::Expand,
+        });
+        assert_eq!((e.width, e.height), rotated_size(100, 60, 30.0));
+        assert!(e.width > 100 && e.height > 60);
+        assert_eq!(e.source.get_pixel(0, 0).0[3], 0);
+        assert_eq!(
+            e.source.get_pixel(e.width / 2, e.height / 2).0,
+            [9, 9, 9, 255]
+        );
+        // Обрізання: пропорції збережено, жодного прозорого пікселя.
+        let c = big.transformed(Transform::Rotate {
+            centi: -1250,
+            fit: RotateFit::Crop,
+        });
+        assert!(c.width < 100 && c.height < 60);
+        assert!(((c.width as f32 / c.height as f32) - 100.0 / 60.0).abs() < 0.05);
+        assert!(c.source.pixels().all(|p| p.0[3] == 255));
+    }
+
+    #[test]
+    fn inscribed_rect_fits() {
+        assert_eq!(inscribed(100, 50, 0.0, 2.0, 1.0), (100.0, 50.0));
+        let (w, h) = inscribed(100, 100, 45.0, 1.0, 1.0);
+        assert!((w - 70.71).abs() < 0.05 && (h - w).abs() < 1e-3);
+    }
+
+    #[test]
+    fn trim_finds_content() {
+        let mut img = Image::from_pixel(10, 8, image::Rgba([255, 255, 255, 255]));
+        img.put_pixel(3, 2, image::Rgba([0, 0, 0, 255]));
+        img.put_pixel(6, 5, image::Rgba([250, 250, 250, 255]));
+        assert_eq!(trim_bounds(&img, 8), Some((3, 2, 1, 1)));
+        assert_eq!(trim_bounds(&img, 0), Some((3, 2, 4, 4)));
+        let clear = Image::from_fn(6, 6, |x, y| {
+            image::Rgba([
+                0,
+                0,
+                0,
+                if (2..4).contains(&x) && y == 1 {
+                    255
+                } else {
+                    0
+                },
+            ])
+        });
+        assert_eq!(trim_bounds(&clear, 0), Some((2, 1, 2, 1)));
+        assert_eq!(
+            trim_bounds(&Image::from_pixel(4, 4, image::Rgba([1; 4])), 0),
+            None
+        );
     }
 
     #[test]

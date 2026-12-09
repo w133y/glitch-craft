@@ -171,30 +171,36 @@ impl DocTab {
     pub fn undo(&mut self) {
         self.commit_edit();
         let dims = (self.doc.width, self.doc.height);
+        let src = self.doc.source.clone();
         if self.history.undo(&mut self.doc).unwrap_or(false) {
             self.changed();
             self.fix_selection();
             self.refit_if_resized(dims);
+            self.source_swapped(&src);
         }
     }
 
     pub fn redo(&mut self) {
         self.commit_edit();
         let dims = (self.doc.width, self.doc.height);
+        let src = self.doc.source.clone();
         if self.history.redo(&mut self.doc).unwrap_or(false) {
             self.changed();
             self.fix_selection();
             self.refit_if_resized(dims);
+            self.source_swapped(&src);
         }
     }
 
     pub fn jump(&mut self, n: usize) {
         self.commit_edit();
         let dims = (self.doc.width, self.doc.height);
+        let src = self.doc.source.clone();
         if self.history.jump(n, &mut self.doc).is_ok() {
             self.changed();
             self.fix_selection();
             self.refit_if_resized(dims);
+            self.source_swapped(&src);
         }
     }
 
@@ -206,21 +212,39 @@ impl DocTab {
         }
     }
 
+    /// Фото замінив крок історії (трансформація, її скасування) — оновити кеші, що від
+    /// нього залежать (оригінал для порівняння, гістограма, мініатюри шарів).
+    fn source_swapped(&mut self, before: &gc_core::Shared<gc_core::Image>) {
+        if !gc_core::Shared::ptr_eq(before, &self.doc.source) {
+            self.source_gen += 1;
+        }
+    }
+
     /// Повернути, віддзеркалити, обрізати чи змінити розмір документа (один крок історії).
     /// Для відео недоступно: кадри приходять у вихідному розмірі.
     pub fn transform(&mut self, t: gc_core::transform::Transform, label: &str) -> bool {
-        if self.video.is_some() {
+        self.transform_chain(&[t], label)
+    }
+
+    /// Кілька трансформацій поспіль одним кроком історії (кадрування з нахилом).
+    pub fn transform_chain(&mut self, ts: &[gc_core::transform::Transform], label: &str) -> bool {
+        if self.video.is_some() || ts.is_empty() {
             return false;
         }
         self.commit_edit();
         let dims = (self.doc.width, self.doc.height);
-        let doc = self.doc.transformed(t);
+        let src = self.doc.source.clone();
+        let mut doc = self.doc.transformed(ts[0]);
+        for &t in &ts[1..] {
+            doc = doc.transformed(t);
+        }
         let ok = self.push(Box::new(gc_core::transform::ReplaceDocument {
             doc,
             label: label.into(),
         }));
         if ok {
             self.refit_if_resized(dims);
+            self.source_swapped(&src);
             self.view.fit_pending = true;
         }
         ok

@@ -2,6 +2,7 @@ pub mod anim;
 pub mod curves;
 pub mod doc;
 pub mod falloff;
+pub mod free;
 pub mod fx;
 pub mod history;
 pub mod params;

@@ -15,6 +15,7 @@ pub mod presets;
 pub mod preview;
 pub mod random;
 pub mod recent;
+pub mod recent_thumbs;
 pub mod samples;
 pub mod selection;
 pub mod state;
@@ -64,6 +65,7 @@ pub enum Tool {
     Text,
     Pen,
     MagicWand,
+    Crop,
 }
 
 /// Кадр відео в кеші: (ключ стеку ефектів, номер кадру).
@@ -164,6 +166,8 @@ pub struct Shell {
     pub show_shortcuts: bool,
     /// Недавні файли (стартовий екран).
     pub recent: recent::Recent,
+    /// Мініатюри недавніх файлів (фоновий потік).
+    pub recent_thumbs: recent_thumbs::RecentThumbs,
     /// Мініатюри зразків для стартового екрана (ліниво).
     sample_tex: Vec<TextureHandle>,
     /// Гістограма джерела для редактора кривих: (uid вкладки, покоління джерела).
@@ -174,6 +178,19 @@ pub struct Shell {
     source_tex: Option<((u64, u64), TextureHandle)>,
     /// Відкрите вікно «Розмір зображення».
     pub resize_dialog: Option<ui::image_menu::ResizeDialog>,
+    /// Вікна «Розмір полотна», «Поворот на кут», «Новий документ».
+    pub canvas_dialog: Option<ui::image_menu::CanvasDialog>,
+    pub rotate_dialog: Option<ui::image_menu::RotateDialog>,
+    pub new_dialog: Option<ui::image_menu::NewDialog>,
+    /// Скільки документів «Без назви» вже створено (для назви наступного).
+    pub untitled: u32,
+    /// Кадрування: рамка поточної вкладки і налаштування інструмента.
+    pub crop: Option<ui::crop::Crop>,
+    pub crop_prefs: ui::crop::CropPrefs,
+    /// Вільна трансформація (Ctrl+T), що триває.
+    pub xform: Option<ui::xform::Session>,
+    /// Останнє зняте виділення (Ctrl+Shift+D повертає).
+    pub last_selection: Option<(u64, selection::Selection)>,
     /// Застосувати робочий простір (розкладку панелей) у кінці кадру.
     pub workspace: Option<ui::Workspace>,
     accel: Option<Arc<dyn gc_algos::Accel>>,
@@ -276,9 +293,18 @@ impl Shell {
             tip_offset: 0,
             show_shortcuts: false,
             recent: recent::Recent::in_memory(),
+            recent_thumbs: recent_thumbs::RecentThumbs::new(repaint.clone()),
             sample_tex: Vec::new(),
             histogram: None,
             resize_dialog: None,
+            canvas_dialog: None,
+            rotate_dialog: None,
+            new_dialog: None,
+            untitled: 0,
+            crop: None,
+            crop_prefs: Default::default(),
+            xform: None,
+            last_selection: None,
             compare: None,
             source_tex: None,
             workspace: None,
@@ -1313,6 +1339,24 @@ impl Shell {
         if pressed(sc(cmd, Key::O)) {
             self.open_dialog();
         }
+        {
+            use ui::image_menu::{ImgAct, run};
+            let cmd_alt = Modifiers::COMMAND | Modifiers::ALT;
+            if pressed(sc(cmd, Key::N)) {
+                run(self, ImgAct::New);
+            }
+            if !typing {
+                for (m, k, a) in [
+                    (cmd_alt, Key::I, ImgAct::ImageSize),
+                    (cmd_alt, Key::C, ImgAct::CanvasSize),
+                    (cmd, Key::T, ImgAct::FreeTransform),
+                ] {
+                    if pressed(sc(m, k)) {
+                        run(self, a);
+                    }
+                }
+            }
+        }
         if pressed(sc(cmd, Key::K)) {
             self.command = match self.command {
                 Some(_) => None,
@@ -1331,16 +1375,44 @@ impl Shell {
         if pressed(sc(cmd, Key::S)) {
             self.save(false);
         }
+        // Як «Експортувати як…» у фоторедакторах; раніше за Ctrl+W.
+        if pressed(sc(cmd_shift | Modifiers::ALT, Key::W)) {
+            self.open_export();
+        }
         if pressed(sc(cmd, Key::W)) {
             self.close_tab(self.active);
         }
+        // Наступний / попередній документ.
+        if !self.tabs.is_empty() {
+            let n = self.tabs.len();
+            if pressed(sc(cmd_shift, Key::Tab)) {
+                self.active = (self.active + n - 1) % n;
+            } else if pressed(sc(cmd, Key::Tab)) {
+                self.active = (self.active + 1) % n;
+            }
+        }
         if !typing {
+            // Вільна трансформація й кадрування перехоплюють Enter / Esc (і Ctrl+Z — скасувати).
+            if self.xform.is_some() {
+                if pressed(sc(Modifiers::NONE, Key::Enter)) {
+                    ui::xform::commit(self);
+                } else if pressed(sc(Modifiers::NONE, Key::Escape)) || pressed(sc(cmd, Key::Z)) {
+                    ui::xform::cancel(self);
+                }
+            } else if self.tool == Tool::Crop && self.try_on.is_none() && self.tab().is_some() {
+                if pressed(sc(Modifiers::NONE, Key::Enter)) {
+                    ui::crop::apply(self);
+                } else if pressed(sc(Modifiers::NONE, Key::Escape)) {
+                    ui::crop::reset(self);
+                }
+            }
             if pressed(sc(cmd_shift, Key::Z)) || pressed(sc(cmd, Key::Y)) {
                 self.with_tab(DocTab::redo);
             }
             if pressed(sc(cmd, Key::Z)) {
                 self.with_tab(DocTab::undo);
             }
+            self.photo_keys(ctx);
             if pressed(sc(cmd_shift, Key::C)) {
                 self.copy_result();
             }
@@ -1415,14 +1487,20 @@ impl Shell {
             }
         }
         if !typing {
-            if pressed(sc(cmd, Key::D)) {
-                self.with_tab(|t| t.selection = None);
+            if pressed(sc(cmd_shift, Key::D)) {
+                self.reselect();
             }
-            if pressed(sc(cmd_shift, Key::I)) {
+            if pressed(sc(cmd, Key::D)) {
+                self.deselect();
+            }
+            if pressed(sc(cmd, Key::A)) {
                 self.with_tab(|t| {
-                    if let Some(s) = &mut t.selection {
-                        s.inverted = !s.inverted;
-                    }
+                    let (w, h) = (t.doc.width as f32, t.doc.height as f32);
+                    let all = selection::Shape::Rect {
+                        a: [0.0, 0.0],
+                        b: [w, h],
+                    };
+                    t.selection = Some(selection::Selection::new(all, 0.0));
                 });
             }
             let (tool, size) = ctx.input(|i| {
@@ -1439,6 +1517,7 @@ impl Shell {
                         (Key::T, Tool::Text),
                         (Key::P, Tool::Pen),
                         (Key::W, Tool::MagicWand),
+                        (Key::C, Tool::Crop),
                     ] {
                         if i.key_pressed(k) {
                             tool = Some(t);
@@ -1469,16 +1548,164 @@ impl Shell {
             }
             if size == 0.0 {
                 self.sel_drag = None;
-                self.with_tab(|t| t.selection = None);
+                self.deselect();
             } else if size != 1.0 {
                 self.brush.radius = (self.brush.radius * size).clamp(1.0, 1000.0);
             }
         }
         self.space_down = !typing && ctx.input(|i| i.key_down(Key::Space));
         if !typing {
-            self.nudge_keys(ctx);
+            if self.xform.is_some() {
+                self.xform_nudge(ctx);
+            } else {
+                self.nudge_keys(ctx);
+            }
             self.video_keys(ctx);
         }
+        // Повернення до кадрування починається з нової рамки.
+        if self.tool != Tool::Crop {
+            self.crop = None;
+        }
+    }
+
+    /// Зняти виділення, запам'ятавши його для Ctrl+Shift+D.
+    pub fn deselect(&mut self) {
+        let Some(t) = self.tabs.get_mut(self.active) else {
+            return;
+        };
+        if let Some(sel) = t.selection.take() {
+            self.last_selection = Some((t.uid, sel));
+        }
+    }
+
+    /// Повернути останнє зняте виділення (якщо воно з цього документа).
+    pub fn reselect(&mut self) {
+        let Some(t) = self.tabs.get_mut(self.active) else {
+            return;
+        };
+        if let Some((uid, sel)) = &self.last_selection
+            && *uid == t.uid
+        {
+            t.selection = Some(sel.clone());
+        }
+    }
+
+    /// Стрілки під час вільної трансформації рухають рамку (Shift — на 10 px).
+    fn xform_nudge(&mut self, ctx: &egui::Context) {
+        use egui::Key;
+        let n = if ctx.input(|i| i.modifiers.shift) {
+            10.0
+        } else {
+            1.0
+        };
+        for (k, dx, dy) in [
+            (Key::ArrowLeft, -n, 0.0),
+            (Key::ArrowRight, n, 0.0),
+            (Key::ArrowUp, 0.0, -n),
+            (Key::ArrowDown, 0.0, n),
+        ] {
+            if ctx.input(|i| i.key_pressed(k)) {
+                ui::xform::nudge(self, dx, dy);
+            }
+        }
+    }
+
+    /// Клавіші фоторедакторів: шари корекції (Ctrl+L / M / U / B, Ctrl+I — інверсія,
+    /// Ctrl+Shift+U — знебарвити), Alt+[ / ] — шар нижче / вище, цифри — непрозорість шару.
+    fn photo_keys(&mut self, ctx: &egui::Context) {
+        use egui::{Key, KeyboardShortcut, Modifiers};
+        if self.tab().is_none() {
+            return;
+        }
+        let pressed = |m, k| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)));
+        let (cmd, shift) = (Modifiers::COMMAND, Modifiers::COMMAND | Modifiers::SHIFT);
+        let adjust = |s: &mut Self, f: fn(&mut gc_core::Adjustments)| {
+            let name = s.tr("layer-name-adjust");
+            s.with_tab(|t| {
+                let mut a = gc_core::Adjustments::default();
+                f(&mut a);
+                t.add_layer(gc_core::LayerKind::Adjustment(a), &name);
+            });
+            s.focus_panel = Some(ui::Panel::Inspector);
+        };
+        // Довші комбінації спершу: consume_shortcut не перевіряє зайвий Shift.
+        if pressed(shift, Key::I) {
+            self.with_tab(|t| {
+                if let Some(s) = &mut t.selection {
+                    s.inverted = !s.inverted;
+                }
+            });
+        }
+        if pressed(shift, Key::U) {
+            adjust(self, |a| a.grayscale = true);
+        } else if pressed(cmd, Key::I) {
+            adjust(self, |a| a.invert = true);
+        } else if pressed(cmd, Key::L)
+            || pressed(cmd, Key::M)
+            || pressed(cmd, Key::U)
+            || pressed(cmd, Key::B)
+        {
+            adjust(self, |_| {});
+        }
+        if pressed(Modifiers::ALT, Key::OpenBracket) {
+            self.select_neighbour(-1);
+        } else if pressed(Modifiers::ALT, Key::CloseBracket) {
+            self.select_neighbour(1);
+        }
+        // 1 … 9 — 10 … 90 %, 0 — 100 % (без модифікаторів, поза відео й анімацією).
+        let playing = self
+            .tab()
+            .is_some_and(|t| t.video.is_some() || t.is_animated());
+        if playing {
+            return;
+        }
+        let digits = [
+            Key::Num0,
+            Key::Num1,
+            Key::Num2,
+            Key::Num3,
+            Key::Num4,
+            Key::Num5,
+            Key::Num6,
+            Key::Num7,
+            Key::Num8,
+            Key::Num9,
+        ];
+        for (i, k) in digits.into_iter().enumerate() {
+            if pressed(Modifiers::NONE, k) {
+                let v = if i == 0 { 1.0 } else { i as f32 / 10.0 };
+                self.with_tab(|t| {
+                    let Some(id) = t.selected else { return };
+                    if t.check_locked(id) {
+                        return;
+                    }
+                    t.begin_edit_as(id, "Opacity");
+                    if let Some(l) = t.doc.find_mut(id) {
+                        l.opacity = v;
+                    }
+                    t.commit_edit();
+                });
+            }
+        }
+    }
+
+    /// Вибрати сусідній шар у порядку панелі «Шари» (`dir` > 0 — вище).
+    fn select_neighbour(&mut self, dir: i32) {
+        self.with_tab(|t| {
+            let mut ids = Vec::new();
+            t.doc.walk(&mut |l| ids.push(l.id));
+            if ids.is_empty() {
+                return;
+            }
+            let at = t.selected.and_then(|id| ids.iter().position(|&x| x == id));
+            let next = match at {
+                Some(i) => (i as i32 + dir).clamp(0, ids.len() as i32 - 1) as usize,
+                None if dir > 0 => ids.len() - 1,
+                None => 0,
+            };
+            t.selected = Some(ids[next]);
+            t.extra.clear();
+        });
     }
 
     /// Клавіші відео: короткий Space — відтворення/пауза (утримання — рука), ← → кадр

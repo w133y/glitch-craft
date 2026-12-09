@@ -18,6 +18,9 @@ pub fn menu(ui: &mut egui::Ui, s: &mut Shell) {
     });
     egui::MenuBar::new().ui(ui, |ui| {
         ui.menu_button(s.tr("menu-file"), |ui| {
+            if item(ui, s.tr("file-new"), "Ctrl+N", true) {
+                super::image_menu::run(s, super::image_menu::ImgAct::New);
+            }
             if item(ui, s.tr("file-open"), "Ctrl+O", true) {
                 s.open_dialog();
             }
@@ -247,6 +250,7 @@ pub(super) fn tool_key(t: Tool) -> &'static str {
         Tool::Text => "tool-text",
         Tool::Pen => "tool-pen",
         Tool::MagicWand => "tool-wand",
+        Tool::Crop => "tool-crop",
     }
 }
 
@@ -254,10 +258,16 @@ pub(super) fn tool_key(t: Tool) -> &'static str {
 /// з вибраним шаром — режим накладання й непрозорість), праворуч — рандом, порівняння, масштаб.
 pub fn options(ui: &mut egui::Ui, s: &mut Shell) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(s.tr(tool_key(s.tool))).strong());
-        ui.separator();
-        tool_options(ui, s);
-        layer_options(ui, s);
+        if s.xform.is_some() {
+            ui.label(RichText::new(s.tr("image-free-transform")).strong());
+            ui.separator();
+            super::xform::options(ui, s);
+        } else {
+            ui.label(RichText::new(s.tr(tool_key(s.tool))).strong());
+            ui.separator();
+            tool_options(ui, s);
+            layer_options(ui, s);
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
                 .button(format!("🔍 {}", s.tr("cmd-open")))
@@ -499,6 +509,7 @@ fn text_options(ui: &mut egui::Ui, s: &mut Shell) {
 fn tool_options(ui: &mut egui::Ui, s: &mut Shell) {
     match s.tool {
         Tool::Text => text_options(ui, s),
+        Tool::Crop => super::crop::options(ui, s),
         Tool::RectSelect | Tool::EllipseSelect | Tool::Lasso | Tool::Pen | Tool::MagicWand => {
             if s.tool == Tool::MagicWand {
                 let mut tol = s.wand_tolerance;
@@ -605,6 +616,7 @@ pub fn toolbar(ui: &mut egui::Ui, s: &mut Shell) {
         let groups: [&[(Tool, &str)]; 3] = [
             &[
                 (Tool::Move, "✚"),
+                (Tool::Crop, "✂"),
                 (Tool::Text, "Ｔ"),
                 (Tool::Hand, "✋"),
                 (Tool::Zoom, "🔍"),
@@ -708,15 +720,21 @@ fn tip(ui: &mut egui::Ui, s: &mut Shell) {
         .request_repaint_after(std::time::Duration::from_secs_f64(25.0 - t % 25.0));
 }
 
+/// Картка недавньої роботи: розмір.
+const CARD: egui::Vec2 = egui::vec2(176.0, 150.0);
+const CARD_GAP: f32 = 10.0;
+
 fn start_screen(ui: &mut egui::Ui, s: &mut Shell) {
-    const W: f32 = 600.0;
+    const W: f32 = 760.0;
     let recent: Vec<std::path::PathBuf> = s.recent.items().to_vec();
+    let cols = ((W + CARD_GAP) / (CARD.x + CARD_GAP)).floor().max(1.0) as usize;
+    let rows = recent.len().div_ceil(cols);
     // Приблизна висота вмісту — щоб розмістити його по центру.
     let h = 330.0
         + if recent.is_empty() {
             0.0
         } else {
-            34.0 + 22.0 * recent.len() as f32
+            44.0 + rows as f32 * (CARD.y + CARD_GAP)
         };
     egui::ScrollArea::vertical().show(ui, |ui| {
         ui.add_space(((ui.available_height() - h) / 2.0).max(16.0));
@@ -727,9 +745,15 @@ fn start_screen(ui: &mut egui::Ui, s: &mut Shell) {
             ui.label(RichText::new(s.tr("start-hint")).color(theme::TEXT_DIM));
             ui.add_space(14.0);
             ui.horizontal(|ui| {
-                // Дві кнопки по центру.
+                // Три кнопки по центру.
                 let bw = 200.0;
-                ui.add_space(((ui.available_width() - bw * 2.0 - 8.0) / 2.0).max(0.0));
+                ui.add_space(((ui.available_width() - bw * 3.0 - 16.0) / 2.0).max(0.0));
+                let new = egui::Button::new(format!("+ {}", s.tr("start-new")))
+                    .shortcut_text("Ctrl+N")
+                    .min_size(egui::vec2(bw, 30.0));
+                if ui.add(new).clicked() {
+                    super::image_menu::run(s, super::image_menu::ImgAct::New);
+                }
                 let open = egui::Button::new(format!("🗁 {}", s.tr("file-open")))
                     .shortcut_text("Ctrl+O")
                     .min_size(egui::vec2(bw, 30.0));
@@ -743,6 +767,36 @@ fn start_screen(ui: &mut egui::Ui, s: &mut Shell) {
                     s.paste();
                 }
             });
+            if !recent.is_empty() {
+                ui.add_space(22.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(s.tr("start-recent-projects")).strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let clear = egui::Label::new(
+                            RichText::new(s.tr("start-recent-clear"))
+                                .small()
+                                .color(theme::TEXT_DIM),
+                        )
+                        .sense(egui::Sense::click());
+                        if ui.add(clear).clicked() {
+                            s.recent.clear();
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+                for row in recent.chunks(cols) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = CARD_GAP;
+                        let n = row.len() as f32;
+                        let used = n * CARD.x + (n - 1.0) * CARD_GAP;
+                        ui.add_space(((ui.available_width() - used) / 2.0).max(0.0));
+                        for p in row {
+                            recent_card(ui, s, p.clone());
+                        }
+                    });
+                    ui.add_space(CARD_GAP - ui.spacing().item_spacing.y);
+                }
+            }
             ui.add_space(22.0);
             ui.label(RichText::new(s.tr("start-samples")).strong());
             ui.label(
@@ -779,42 +833,96 @@ fn start_screen(ui: &mut egui::Ui, s: &mut Shell) {
                     });
                 }
             });
-            if !recent.is_empty() {
-                ui.add_space(22.0);
-                ui.label(RichText::new(s.tr("start-recent")).strong());
-                ui.add_space(4.0);
-                for p in recent {
-                    recent_row(ui, s, p);
-                }
-            }
         });
     });
 }
 
-/// Рядок недавнього файлу: назва й тека (тьмяно); клік — відкрити.
-fn recent_row(ui: &mut egui::Ui, s: &mut Shell, p: std::path::PathBuf) {
+/// Картка недавнього файлу: мініатюра (проєкт — з ефектами), назва й тека; клік — відкрити.
+fn recent_card(ui: &mut egui::Ui, s: &mut Shell, p: std::path::PathBuf) {
     let name = p.file_name().map_or_else(
         || p.display().to_string(),
         |n| n.to_string_lossy().to_string(),
     );
     let dir = p
         .parent()
-        .map(|d| d.display().to_string())
+        .and_then(|d| d.file_name())
+        .map(|d| d.to_string_lossy().to_string())
         .unwrap_or_default();
-    let mut job = egui::text::LayoutJob::default();
-    job.append(
-        &name,
-        0.0,
-        egui::TextFormat::simple(egui::FontId::proportional(14.0), theme::TEXT),
-    );
-    job.append(
-        &dir,
-        10.0,
-        egui::TextFormat::simple(egui::FontId::proportional(12.0), theme::TEXT_DIM),
-    );
-    let resp = ui
-        .add(egui::Button::new(job).frame(false).truncate())
-        .on_hover_text(p.display().to_string());
+    let (rect, resp) = ui.allocate_exact_size(CARD, egui::Sense::click());
+    let painter = ui.painter_at(rect);
+    let hovered = resp.hovered();
+    painter.rect_filled(rect, 6.0, theme::CANVAS);
+    if hovered {
+        painter.rect_stroke(
+            rect,
+            6.0,
+            egui::Stroke::new(1.0, theme::ACCENT),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let thumb_rect = egui::Rect::from_min_size(rect.min, egui::vec2(CARD.x, 110.0)).shrink(6.0);
+    painter.rect_filled(thumb_rect, 4.0, theme::BORDER);
+    let exists = p.exists();
+    let ctx = ui.ctx().clone();
+    match exists.then(|| s.recent_thumbs.get(&ctx, &p)).flatten() {
+        Some(crate::recent_thumbs::Thumb::Ready(tex)) => {
+            let ts = tex.resolution_vec2();
+            let k = (thumb_rect.width() / ts.x).min(thumb_rect.height() / ts.y);
+            let r = egui::Rect::from_center_size(thumb_rect.center(), ts * k);
+            painter.image(
+                tex.id(),
+                r,
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                egui::Color32::WHITE,
+            );
+        }
+        other => {
+            let (icon, note) = if !exists {
+                ("⚠", s.tr("start-recent-missing"))
+            } else if other.is_some() {
+                ("🎞", String::new())
+            } else {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(200));
+                ("…", String::new())
+            };
+            painter.text(
+                thumb_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                icon,
+                egui::FontId::proportional(26.0),
+                theme::TEXT_DIM,
+            );
+            if !note.is_empty() {
+                painter.text(
+                    thumb_rect.center_bottom() - egui::vec2(0.0, 8.0),
+                    egui::Align2::CENTER_BOTTOM,
+                    note,
+                    egui::FontId::proportional(11.0),
+                    theme::TEXT_DIM,
+                );
+            }
+        }
+    }
+    let text_w = CARD.x - 12.0;
+    let line = |text: &str, size: f32, color| {
+        let mut job = egui::text::LayoutJob::simple_singleline(
+            text.to_string(),
+            egui::FontId::proportional(size),
+            color,
+        );
+        job.wrap = egui::text::TextWrapping::truncate_at_width(text_w);
+        ui.fonts_mut(|f| f.layout_job(job))
+    };
+    let g1 = line(&name, 13.0, theme::TEXT);
+    let g2 = line(&dir, 11.0, theme::TEXT_DIM);
+    painter.galley(rect.min + egui::vec2(6.0, 112.0), g1, theme::TEXT);
+    painter.galley(rect.min + egui::vec2(6.0, 130.0), g2, theme::TEXT_DIM);
+    let resp = resp.on_hover_text(p.display().to_string());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
     if resp.clicked() {
         s.open_recent(p);
     }
@@ -942,6 +1050,7 @@ pub fn documents(ui: &mut egui::Ui, s: &mut Shell) {
     };
     let pan_mode = s.tool == Tool::Hand || s.space_down;
     let tool = s.tool;
+    let rotation = super::crop::view_angle(s);
     let Shell {
         tabs,
         active,
@@ -962,6 +1071,7 @@ pub fn documents(ui: &mut egui::Ui, s: &mut Shell) {
             pan_mode,
             compare: compare.as_mut().zip(original.as_ref()),
             force_full: original.as_ref().filter(|_| hold),
+            rotation,
         },
     );
     let rect = resp.rect;

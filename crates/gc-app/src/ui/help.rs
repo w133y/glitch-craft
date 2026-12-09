@@ -17,11 +17,13 @@ const LEFT: &[Group] = &[
     (
         "keys-files",
         &[
+            (Lit("Ctrl+N"), "file-new"),
             (Lit("Ctrl+O"), "file-open"),
             (Lit("Ctrl+S"), "file-save"),
             (Lit("Ctrl+Shift+S"), "file-save-as"),
-            (Lit("Ctrl+Alt+E"), "menu-export"),
+            (Lit("Ctrl+Alt+E, Ctrl+Alt+Shift+W"), "menu-export"),
             (Lit("Ctrl+W"), "file-close"),
+            (Lit("Ctrl+Tab / Ctrl+Shift+Tab"), "keys-next-doc"),
         ],
     ),
     (
@@ -34,6 +36,10 @@ const LEFT: &[Group] = &[
             (Lit("Ctrl+Shift+C"), "edit-copy-result"),
             (Lit("Ctrl+V"), "edit-paste"),
             (Lit("Enter / Esc"), "keys-try-on"),
+            (Lit("Ctrl+T"), "image-free-transform"),
+            (Lit("Ctrl+Alt+I"), "image-resize"),
+            (Lit("Ctrl+Alt+C"), "image-canvas"),
+            (Lit("Enter / Esc"), "keys-apply-transform"),
         ],
     ),
     (
@@ -48,6 +54,11 @@ const LEFT: &[Group] = &[
             (Lit("Ctrl+/"), "layer-lock"),
             (Lit("F2"), "layer-rename"),
             (Lit("Delete"), "layer-delete"),
+            (Lit("Alt+[ / Alt+]"), "keys-layer-select"),
+            (Tr("keys-k-digits"), "keys-opacity"),
+            (Lit("Ctrl+L, M, U, B"), "keys-adjust"),
+            (Lit("Ctrl+I"), "keys-adjust-invert"),
+            (Lit("Ctrl+Shift+U"), "keys-desaturate"),
             (Tr("keys-k-alt-eye"), "keys-solo"),
             (Tr("keys-k-ctrl-click"), "keys-multi-select"),
         ],
@@ -59,6 +70,7 @@ const RIGHT: &[Group] = &[
         "keys-tools",
         &[
             (Lit("V"), "keys-move"),
+            (Lit("C"), "tool-crop"),
             (Tr("keys-k-hand"), "keys-hand"),
             (Lit("Z"), "keys-zoom"),
             (Lit("M"), "keys-select"),
@@ -69,6 +81,8 @@ const RIGHT: &[Group] = &[
             (Tr("keys-k-arrows"), "keys-nudge"),
             (Lit("Ctrl+D, Esc"), "sel-deselect"),
             (Lit("Ctrl+Shift+I"), "keys-invert"),
+            (Lit("Ctrl+A"), "keys-select-all"),
+            (Lit("Ctrl+Shift+D"), "keys-reselect"),
         ],
     ),
     (
