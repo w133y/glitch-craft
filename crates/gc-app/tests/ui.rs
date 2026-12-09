@@ -480,6 +480,20 @@ fn video_seek_play_and_trim() {
     });
     assert!(seen.len() >= 5, "{seen:?}");
     assert!(seen.iter().all(|k| (11..=21).contains(k)), "{seen:?}");
+    // Примірка ефекту під час відтворення відео не злітає з новими кадрами.
+    h.state_mut().shell.set_try_on(
+        "fx/bayer",
+        "Bayer".into(),
+        gc_app::state::Addition::Effect("bayer".into()),
+    );
+    let f0 = video(h.state()).frame;
+    assert!(run_until(&mut h, 10, |a| video(a).frame != f0));
+    h.run_steps(3);
+    assert!(
+        h.state().shell.try_on.is_some(),
+        "try-on dropped by video playback"
+    );
+    h.state_mut().shell.cancel_try_on();
     h.key_press(egui::Key::Space);
     h.run_steps(1);
     assert!(!video(h.state()).playing());
@@ -2988,4 +3002,52 @@ fn zoom_below_100_shows_exact_size_copy() {
     h.state_mut().shell.tabs.last_mut().unwrap().view.zoom = 1.0;
     h.run_steps(1);
     assert_eq!(h.state_mut().shell.want_display(1.0), None);
+}
+
+#[test]
+fn try_on_survives_playback() {
+    use gc_app::state::Addition;
+    let mut h = harness();
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    h.state_mut().shell.with_tab(|t| {
+        t.add_effect("floating-dust");
+    });
+    assert!(run_until(&mut h, 10, |a| a
+        .shell
+        .tab()
+        .unwrap()
+        .anim
+        .playing()));
+    // Примірка ефекту під час відтворення: кадри йдуть, примірка лишається.
+    h.state_mut().shell.set_try_on(
+        "fx/atkinson",
+        "Atkinson".into(),
+        Addition::Effect("atkinson".into()),
+    );
+    let f0 = h.state().shell.tab().unwrap().anim.frame;
+    let mut seen = std::collections::BTreeSet::new();
+    run_until(&mut h, 15, |a| {
+        seen.insert(a.shell.tab().unwrap().anim.frame);
+        seen.len() >= 4
+    });
+    assert!(seen.len() >= 4 && seen.iter().any(|f| *f != f0), "{seen:?}");
+    assert!(
+        h.state().shell.try_on.is_some(),
+        "try-on dropped by playback"
+    );
+    // Застосувати — ефект стає шаром.
+    let n = h.state().shell.tab().unwrap().doc.layers.len();
+    h.state_mut().shell.apply_try_on();
+    assert_eq!(h.state().shell.tab().unwrap().doc.layers.len(), n + 1);
+    // Правка документа під час відтворення примірку скасовує.
+    h.state_mut()
+        .shell
+        .set_try_on("fx/bayer", "Bayer".into(), Addition::Effect("bayer".into()));
+    h.run_steps(1);
+    h.state_mut().shell.with_tab(|t| {
+        t.add_effect("atkinson");
+    });
+    h.run_steps(2);
+    assert!(h.state().shell.try_on.is_none());
 }

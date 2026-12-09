@@ -52,6 +52,9 @@ pub struct DocTab {
     pub generation: u64,
     /// Збільшується при зміні джерела (кадр відео).
     pub source_gen: u64,
+    /// Скільки разів `generation` росло лише від кадру відтворення (анімація, відео), а не
+    /// від правки: різниця — «покоління правок» (див. `edits`).
+    frames: u64,
     pub edit: EditSession,
     /// Активне виділення (область для наступного ефекту / маски).
     pub selection: Option<Selection>,
@@ -82,6 +85,7 @@ impl DocTab {
             view: View::default(),
             generation: 1,
             source_gen: 1,
+            frames: 0,
             edit: EditSession::default(),
             selection: None,
             stroke: None,
@@ -95,6 +99,32 @@ impl DocTab {
     pub fn changed(&mut self) {
         self.dirty = true;
         self.generation += 1;
+    }
+
+    /// Покоління без змін кадру відтворення: росте лише від правок документа. Примірка
+    /// прив'язана до нього, тож відтворення її не скасовує.
+    pub fn edits(&self) -> u64 {
+        self.generation - self.frames
+    }
+
+    /// Показано інший кадр (анімації чи відео): перерендерити, але це не правка.
+    fn new_frame(&mut self) {
+        self.generation += 1;
+        self.frames += 1;
+    }
+
+    /// Наступний кадр відтворення анімації фото.
+    pub fn advance_anim(&mut self, k: u32) {
+        if self.anim.frame != k {
+            self.anim.frame = k;
+            self.new_frame();
+        }
+    }
+
+    /// Новий кадр відео як джерело документа.
+    pub fn set_video_frame(&mut self, img: impl Into<gc_core::Shared<gc_core::Image>>) {
+        self.set_source(img);
+        self.frames += 1;
     }
 
     /// Змінилося джерело (кадр відео): перерендерити без позначки «не збережено».
@@ -118,7 +148,7 @@ impl DocTab {
         let before = self.anim.frame;
         self.anim.seek(&a, k);
         if self.anim.frame != before {
-            self.generation += 1;
+            self.new_frame();
         }
     }
 
@@ -143,7 +173,7 @@ impl DocTab {
     /// Показати зменшений кадр відтворення (джерело документа лишається попереднім).
     pub fn set_proxy(&mut self, img: std::sync::Arc<gc_core::Image>) {
         self.proxy = Some(img);
-        self.generation += 1;
+        self.new_frame();
         self.source_gen += 1;
     }
 

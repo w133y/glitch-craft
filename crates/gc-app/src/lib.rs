@@ -102,9 +102,10 @@ impl TabRender {
 
 /// Примірка: полотно показує документ з добавкою, документ та історія не змінюються.
 pub struct TryOn {
-    /// Вкладка й покоління, для яких зроблено примірку (інша зміна її скасовує).
+    /// Вкладка й покоління правок (`DocTab::edits`), для яких зроблено примірку: правка
+    /// документа її скасовує, а кадри відтворення — ні.
     pub uid: u64,
-    pub generation: u64,
+    pub edits: u64,
     /// Ключ плитки (для підсвітки) і назва для смужки над полотном.
     pub key: String,
     pub label: String,
@@ -619,7 +620,7 @@ impl Shell {
         t.generation += 1;
         self.try_on = Some(TryOn {
             uid: t.uid,
-            generation: t.generation,
+            edits: t.edits(),
             key: key.into(),
             label,
             addition,
@@ -637,7 +638,7 @@ impl Shell {
     pub fn cancel_try_on(&mut self) {
         let Some(tr) = self.try_on.take() else { return };
         if let Some(t) = self.tabs.iter_mut().find(|t| t.uid == tr.uid)
-            && t.generation == tr.generation
+            && t.edits() == tr.edits
         {
             t.generation += 1;
         }
@@ -648,7 +649,7 @@ impl Shell {
         let stale = self.try_on.as_ref().is_some_and(|tr| {
             self.tabs
                 .get(self.active)
-                .is_none_or(|t| t.uid != tr.uid || t.generation != tr.generation)
+                .is_none_or(|t| t.uid != tr.uid || t.edits() != tr.edits)
         });
         if stale {
             self.cancel_try_on();
@@ -723,7 +724,7 @@ impl Shell {
 
     fn render_doc(&self, tab: &DocTab) -> gc_core::Document {
         let mut d = match &self.try_on {
-            Some(tr) if tr.uid == tab.uid && tr.generation == tab.generation => {
+            Some(tr) if tr.uid == tab.uid && tr.edits == tab.edits() => {
                 tab.preview_addition(&tr.addition)
             }
             _ => tab.doc.clone(),
@@ -1316,7 +1317,8 @@ impl Shell {
         let t = self.tabs.get(self.active)?;
         let id = t.selected?;
         let m = t.doc.find(id)?.mask.as_ref()?;
-        let key = (t.uid, id, t.generation);
+        // Маска не залежить від кадру відтворення — ключ за правками.
+        let key = (t.uid, id, t.edits());
         if let Some((k, tex)) = &self.mask_tex
             && *k == key
         {
@@ -1864,7 +1866,7 @@ impl Shell {
             let (img, next) = v.poll();
             if let Some(img) = img {
                 if img.dimensions() == (t.doc.width, t.doc.height) {
-                    t.set_source(img);
+                    t.set_video_frame(img);
                 } else {
                     t.set_proxy(img);
                 }
@@ -1898,9 +1900,8 @@ impl Shell {
             }
             let a = t.doc.anim;
             let due = t.anim.due(&a);
-            if !busy && due != t.anim.frame {
-                t.anim.frame = due;
-                t.generation += 1;
+            if !busy {
+                t.advance_anim(due);
             }
             ctx.request_repaint_after(anim::AnimPlayer::frame_interval(&a));
         }
