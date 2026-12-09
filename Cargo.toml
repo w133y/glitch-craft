@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
 license = "MIT"
 
@@ -42,15 +42,15 @@ zip = { version = "9.9", default-features = false, features = ["deflate"] }
 
 [profile.dev]
 opt-level = 1
-# Лише таблиці рядків (номери рядків у трасах паніки): debug-кеш у рази менший.
+# Line tables only (line numbers in panic traces): a much smaller debug cache.
 debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 3
 debug = false
 
-# Оптимізація між крейтами (LTO) і одна одиниця кодогенерації: швидший і менший exe
-# ціною довшої release-збірки.
+# Cross-crate optimisation (LTO) and one codegen unit: a faster, smaller exe
+# at the cost of a longer release build.
 [profile.release]
 lto = "thin"
 codegen-units = 1
