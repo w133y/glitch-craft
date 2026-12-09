@@ -10,7 +10,7 @@ pub mod shapes;
 mod warp;
 
 pub use led::{LedScreen, led_control_shown};
-pub use ornaments::{Ornaments, ornament_control_shown};
+pub use ornaments::{Ornaments, encode_guide_path, ornament_control_shown};
 pub use overlay::{DigitalRain, FilmProjector, FloatingDust, GlitchBursts, VhsTracking};
 pub use particles::{
     Bubbles, Confetti, Embers, Fireflies, FloatingShapes, Glints, Meteors, Plexus, Snowfall,

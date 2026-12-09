@@ -17,7 +17,7 @@ use std::sync::{Mutex, OnceLock};
 
 const GUIDES: &[&str] = &[
     "wings", "sides", "frame", "corners", "center", "halo", "crown", "horns", "shape", "text",
-    "image", "file",
+    "image", "file", "path",
 ];
 const GUIDE_SHAPES: &[&str] = &[
     "circle", "ring", "square", "rounded", "diamond", "triangle", "hexagon", "star", "sparkle",
@@ -46,6 +46,8 @@ static META: EffectMeta = EffectMeta {
         dropdown("guideShape", "Shape", GUIDE_SHAPES, "heart"),
         text("guideText", "Text", "Y2K", 16, false),
         file("guideFile", "Sketch", FileKind::Image),
+        // Контур пера (див. [`encode_guide_path`]); заповнюється кнопкою інструмента «Перо».
+        text("guidePath", "Pen Path", "", 40_000, false),
         slider("threshold", "Threshold", 0.0, 100.0, 1.0, 50.0),
         toggle("invert", "Invert", false),
         slider("guideSize", "Guide Size", 20.0, 200.0, 1.0, 100.0),
@@ -104,10 +106,14 @@ pub fn ornament_control_shown(control: &str, p: &ParamMap) -> bool {
         "guideShape" => g == "shape",
         "guideText" => g == "text",
         "guideFile" => g == "file",
+        "guidePath" => false,
+        "guideSize" => g != "path",
         "threshold" | "invert" => g == "image" || g == "file",
         "symmetry" => g != "text",
         "copies" => g != "text" && matches!(p.text("symmetry"), "radial" | "kaleido"),
-        "guideX" | "guideY" => !matches!(g, "sides" | "frame" | "corners" | "image" | "file"),
+        "guideX" | "guideY" => {
+            !matches!(g, "sides" | "frame" | "corners" | "image" | "file" | "path")
+        }
         "speed" => p.text("animation") != "none",
         _ => true,
     }
@@ -317,6 +323,39 @@ fn close_mask(m: &[f32], gw: usize, gh: usize) -> Vec<f32> {
 }
 
 /// Центр симетрії й маска напрямної.
+/// Контур для напрямної «Контур»: `c` / `o` (замкнений чи ні), далі точки `x,y` частками
+/// кадру через `;`. Довгі ламані проріджуються до ~2000 точок.
+pub fn encode_guide_path(line: &[[f32; 2]], closed: bool, w: f32, h: f32) -> String {
+    let step = line.len().div_ceil(2000).max(1);
+    let mut s = String::from(if closed { "c" } else { "o" });
+    for q in line.iter().step_by(step) {
+        s.push_str(&format!(
+            ";{:.4},{:.4}",
+            q[0] / w.max(1.0),
+            q[1] / h.max(1.0)
+        ));
+    }
+    s
+}
+
+/// Зворотне до [`encode_guide_path`]: точки в пікселях сітки `gw × gh`.
+fn decode_guide_path(s: &str, gw: f32, gh: f32) -> Option<(Vec<[f32; 2]>, bool)> {
+    let mut parts = s.split(';');
+    let closed = match parts.next()? {
+        "c" => true,
+        "o" => false,
+        _ => return None,
+    };
+    let pts: Vec<[f32; 2]> = parts
+        .filter_map(|p| {
+            let (x, y) = p.split_once(',')?;
+            let (x, y) = (x.trim().parse::<f32>().ok()?, y.trim().parse::<f32>().ok()?);
+            (x.is_finite() && y.is_finite()).then_some([x * gw, y * gh])
+        })
+        .collect();
+    (pts.len() >= 2).then_some((pts, closed))
+}
+
 fn build_guide(p: &ParamMap, src: &Src, w: f32, h: f32) -> (Guide, (f32, f32)) {
     let g = (360.0 / w.max(h)).min(1.0);
     let (gw, gh) = (
@@ -325,7 +364,10 @@ fn build_guide(p: &ParamMap, src: &Src, w: f32, h: f32) -> (Guide, (f32, f32)) {
     );
     let kind = p.text("guide");
     let size = (p.num("guideSize") / 100.0) as f32;
-    let free = !matches!(kind, "sides" | "frame" | "corners" | "image" | "file");
+    let free = !matches!(
+        kind,
+        "sides" | "frame" | "corners" | "image" | "file" | "path"
+    );
     let (cx, cy) = if free {
         (
             w * 0.5 * (1.0 + (p.num("guideX") / 100.0) as f32),
@@ -360,6 +402,17 @@ fn build_guide(p: &ParamMap, src: &Src, w: f32, h: f32) -> (Guide, (f32, f32)) {
             gw,
             gh,
         ),
+        "path" => match decode_guide_path(p.text("guidePath"), gw as f32, gh as f32) {
+            Some((pts, true)) if pts.len() >= 3 => {
+                gc_core::path::coverage(&pts, gw as u32, gh as u32)
+            }
+            Some((pts, _)) => {
+                // Незамкнений контур — смуга вздовж лінії.
+                let band = gw.max(gh) as f32 * 0.035 * size;
+                gc_core::path::stroke_coverage(&pts, false, band, (0, 0, gw as u32, gh as u32))
+            }
+            None => vec![0.0; gw * gh],
+        },
         "file" => load_sketch(p.text("guideFile"), gw, gh)
             .map(|v| {
                 v.into_iter()
@@ -2765,13 +2818,37 @@ mod tests {
     #[test]
     fn every_guide_and_style_draws_something() {
         let base = gc_core::params::defaults(META.controls);
-        for g in GUIDES.iter().filter(|g| !matches!(**g, "image" | "file")) {
+        for g in GUIDES
+            .iter()
+            .filter(|g| !matches!(**g, "image" | "file" | "path"))
+        {
             let out = run(base.clone().with("guide", *g));
             assert!(changed(&out) > 50, "guide {g}");
         }
         for s in STYLES {
             let out = run(base.clone().with("style", *s));
             assert!(changed(&out) > 50, "style {s}");
+        }
+        // Контур пера: замкнений і незамкнений; порожній чи зіпсований — без паніки.
+        let line: Vec<[f32; 2]> = (0..40)
+            .map(|i| {
+                let t = i as f32 / 40.0 * TAU;
+                [80.0 + 40.0 * t.cos(), 60.0 + 30.0 * t.sin()]
+            })
+            .collect();
+        for closed in [true, false] {
+            let enc = encode_guide_path(&line, closed, 160.0, 120.0);
+            let (pts, c) = decode_guide_path(&enc, 160.0, 120.0).unwrap();
+            assert_eq!((pts.len(), c), (40, closed));
+            assert!((pts[0][0] - 120.0).abs() < 0.1 && (pts[0][1] - 60.0).abs() < 0.1);
+            let out = run(base
+                .clone()
+                .with("guide", "path")
+                .with("guidePath", enc.as_str()));
+            assert!(changed(&out) > 50, "path closed={closed}");
+        }
+        for junk in ["", "x;1,2", "c;nan,1;2,3", "c;0.5,0.5"] {
+            run(base.clone().with("guide", "path").with("guidePath", junk));
         }
         // Порожній ескіз: нічого не малюємо, але й не падаємо.
         let out = run(base.with("guide", "file"));

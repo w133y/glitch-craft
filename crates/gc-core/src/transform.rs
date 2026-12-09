@@ -146,6 +146,21 @@ fn layers(ls: &mut [Layer], t: Transform, w: u32, h: u32) {
                     tx.box_width = tx.box_width.map(|b| b * k);
                 }
             }
+            LayerKind::Path(pl) => {
+                // Вузли — як точки, ручки — як різниця перетворених точок.
+                for n in &mut pl.nodes {
+                    let p = point(t, n.p[0], n.p[1], w, h);
+                    let v = |d: [f32; 2]| {
+                        let q = point(t, n.p[0] + d[0], n.p[1] + d[1], w, h);
+                        [q.0 - p.0, q.1 - p.1]
+                    };
+                    (n.h_in, n.h_out) = (v(n.h_in), v(n.h_out));
+                    n.p = [p.0, p.1];
+                }
+                if let Transform::Resize { w: nw, h: nh } = t {
+                    pl.width *= ((nw as f32 / w as f32) * (nh as f32 / h as f32)).sqrt();
+                }
+            }
             LayerKind::Effect(_) | LayerKind::Adjustment(_) => {}
         }
     }

@@ -12,6 +12,7 @@ pub mod line;
 pub mod motion;
 pub mod orbs;
 pub mod ordered;
+pub mod path;
 pub mod patterned;
 pub mod pipeline;
 pub mod polygon;

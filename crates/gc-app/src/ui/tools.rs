@@ -153,6 +153,10 @@ fn movable_pos(l: &gc_core::Layer) -> Option<(i32, i32)> {
     match &l.kind {
         LayerKind::Image(im) => Some((im.x, im.y)),
         LayerKind::Text(t) => Some((t.x.round() as i32, t.y.round() as i32)),
+        LayerKind::Path(p) => p
+            .nodes
+            .first()
+            .map(|n| (n.p[0].round() as i32, n.p[1].round() as i32)),
         _ => None,
     }
 }
@@ -166,6 +170,16 @@ pub(super) fn layer_frame(l: &gc_core::Layer) -> Option<[[f32; 2]; 4]> {
             Some([[x0, y0], [x1, y0], [x1, y1], [x0, y1]])
         }
         LayerKind::Text(t) => Some(gc_algos::typeset::corners(t)),
+        LayerKind::Path(p) => {
+            let line = p.polyline();
+            let first = *line.first()?;
+            let (mut lo, mut hi) = (first, first);
+            for q in &line {
+                lo = [lo[0].min(q[0]), lo[1].min(q[1])];
+                hi = [hi[0].max(q[0]), hi[1].max(q[1])];
+            }
+            Some([lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]])
+        }
         _ => None,
     }
 }

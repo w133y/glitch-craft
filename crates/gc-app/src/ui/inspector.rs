@@ -45,6 +45,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         LayerKind::Effect(e) => Some(LayerKind::Effect(e.clone())),
         LayerKind::Adjustment(a) => Some(LayerKind::Adjustment(a.clone())),
         LayerKind::Text(tx) => Some(LayerKind::Text(tx.clone())),
+        LayerKind::Path(p) => Some(LayerKind::Path(p.clone())),
         _ => None,
     };
     let doc_size = [t.doc.width, t.doc.height];
@@ -103,6 +104,19 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         }
         (Some(LayerKind::Text(tx)), _) => {
             super::text::sections(ui, t18, id, tx, doc_size);
+        }
+        (Some(LayerKind::Path(p)), _) => {
+            section(
+                ui,
+                ("insp-path", id),
+                &t18.tr("insp-path"),
+                true,
+                None,
+                None,
+                |ui| {
+                    path_controls(ui, t18, p);
+                },
+            );
         }
         (_, LayerKind::Image(il)) => {
             section(
@@ -220,6 +234,60 @@ fn empty(ui: &mut egui::Ui, s: &mut Shell, size: Option<(u32, u32)>) {
     });
 }
 
+/// Заливка, обведення й форма шару-контуру.
+fn path_controls(ui: &mut egui::Ui, t: &I18n, p: &mut gc_core::PathLayer) {
+    let color = |ui: &mut egui::Ui, label: String, c: &mut Option<gc_palette::Rgb>, def| {
+        ui.horizontal(|ui| {
+            let mut on = c.is_some();
+            if ui.checkbox(&mut on, label).changed() {
+                *c = on.then_some(c.unwrap_or(def));
+            }
+            if let Some(v) = c {
+                let mut a = [v.0, v.1, v.2];
+                if ui.color_edit_button_srgb(&mut a).changed() {
+                    *v = gc_palette::Rgb(a[0], a[1], a[2]);
+                }
+            }
+        });
+    };
+    color(
+        ui,
+        t.tr("path-fill"),
+        &mut p.fill,
+        gc_palette::Rgb(255, 255, 255),
+    );
+    color(
+        ui,
+        t.tr("path-stroke"),
+        &mut p.stroke,
+        gc_palette::Rgb(255, 255, 255),
+    );
+    ui.add_enabled(
+        p.stroke.is_some(),
+        egui::Slider::new(&mut p.width, 0.5..=200.0)
+            .logarithmic(true)
+            .suffix(" px")
+            .text(t.tr("path-width")),
+    );
+    let mut round = p.round * 100.0;
+    if ui
+        .add(
+            egui::Slider::new(&mut round, 0.0..=100.0)
+                .suffix("%")
+                .text(t.tr("opt-rounding")),
+        )
+        .changed()
+    {
+        p.round = round / 100.0;
+    }
+    ui.checkbox(&mut p.closed, t.tr("path-closed"));
+    ui.label(
+        RichText::new(t.tr_args("path-nodes", &[("n", p.nodes.len().into())]))
+            .small()
+            .color(crate::theme::TEXT_DIM),
+    );
+}
+
 /// Значок типу шару (як у панелі «Шари»).
 pub fn kind_icon(k: &LayerKind) -> &'static str {
     match k {
@@ -228,6 +296,7 @@ pub fn kind_icon(k: &LayerKind) -> &'static str {
         LayerKind::Image(_) => "🖼",
         LayerKind::Group { .. } => "📁",
         LayerKind::Text(_) => "Ｔ",
+        LayerKind::Path(_) => "✒",
     }
 }
 

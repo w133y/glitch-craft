@@ -2597,3 +2597,90 @@ fn selection_add_subtract_wand_and_clipped_brush() {
     assert_eq!((m.get(250, 200), m.get(350, 200)), (255, 0));
     snap(&mut h, "34-wand-brush");
 }
+
+#[test]
+fn pen_path_layer_edit_move_and_ornament_guide() {
+    use gc_core::LayerKind;
+    let mut h = harness();
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    let rect = h
+        .ctx
+        .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("canvas-rect")))
+        .expect("canvas");
+    let c = rect.center();
+    h.state_mut().shell.tool = gc_app::Tool::Pen;
+    // Трикутник із гладкою вершиною, замкнений кліком у перший вузол.
+    click(&mut h, c + egui::vec2(-120.0, 90.0));
+    click(&mut h, c + egui::vec2(120.0, 90.0));
+    drag(
+        &mut h,
+        c + egui::vec2(0.0, -110.0),
+        c + egui::vec2(-60.0, -110.0),
+    );
+    click(&mut h, c + egui::vec2(-120.0, 90.0));
+    assert!(h.state().shell.tab().unwrap().selection.is_some());
+    // Ручку замкненого контуру можна тягнути.
+    let handle = c + egui::vec2(-60.0, -110.0);
+    drag(&mut h, handle, handle + egui::vec2(-30.0, 0.0));
+    let (_, nodes) = gc_app::ui::pen::target(&h.state().shell).unwrap();
+    let z = h.state().shell.tab().unwrap().view.zoom;
+    assert!(
+        (nodes[2].h_out[0] * z - (-90.0)).abs() < 4.0,
+        "{:?}",
+        nodes[2]
+    );
+    assert!(
+        (nodes[2].h_in[0] + nodes[2].h_out[0]).abs() < 0.01,
+        "mirrored"
+    );
+
+    // Шар-контур: з'являється, рендериться, виділення знімається.
+    assert!(gc_app::ui::pen::to_layer(&mut h.state_mut().shell));
+    let t = h.state().shell.tab().unwrap();
+    let id = t.selected.unwrap();
+    assert!(t.selection.is_none());
+    let LayerKind::Path(p) = &t.doc.find(id).unwrap().kind else {
+        panic!("path layer")
+    };
+    assert!(p.closed && p.stroke.is_some());
+    let before = p.nodes.clone();
+    settle(&mut h);
+    snap(&mut h, "41-path-layer");
+
+    // Вузол шару тягнеться пером; Ctrl — увесь контур. Кожне — один крок історії.
+    let steps = h.state().shell.tab().unwrap().history.position();
+    let n0 = c + egui::vec2(120.0, 90.0);
+    drag(&mut h, n0, n0 + egui::vec2(20.0, 0.0));
+    drag_mod(
+        &mut h,
+        egui::Modifiers::COMMAND,
+        c + egui::vec2(0.0, 40.0),
+        c + egui::vec2(10.0, 50.0),
+    );
+    let t = h.state().shell.tab().unwrap();
+    assert_eq!(t.history.position(), steps + 2);
+    let LayerKind::Path(p) = &t.doc.find(id).unwrap().kind else {
+        panic!()
+    };
+    let d = |a: [f32; 2], b: [f32; 2]| [(a[0] - b[0]) * z, (a[1] - b[1]) * z];
+    let moved0 = d(p.nodes[0].p, before[0].p);
+    let moved1 = d(p.nodes[1].p, before[1].p);
+    assert!(
+        (moved0[0] - 10.0).abs() < 2.0 && (moved0[1] - 10.0).abs() < 2.0,
+        "{moved0:?}"
+    );
+    assert!((moved1[0] - 30.0).abs() < 2.0, "{moved1:?}");
+
+    // Орнамент по контуру: новий шар з напрямною «Контур».
+    assert!(gc_app::ui::pen::to_ornament_guide(&mut h.state_mut().shell));
+    let t = h.state().shell.tab().unwrap();
+    let LayerKind::Effect(e) = &t.doc.find(t.selected.unwrap()).unwrap().kind else {
+        panic!("ornament layer")
+    };
+    assert_eq!(e.algo_id, "ornaments");
+    assert_eq!(e.params.text("guide"), "path");
+    assert!(e.params.text("guidePath").starts_with("c;"));
+    settle(&mut h);
+    snap(&mut h, "42-path-ornament");
+}
