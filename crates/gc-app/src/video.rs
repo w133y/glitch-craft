@@ -23,7 +23,7 @@ enum Msg {
         /// Порядковий номер від початку відтворення (з урахуванням повторів).
         seq: u64,
         index: u64,
-        image: Image,
+        image: Arc<Image>,
     },
     End {
         epoch: u64,
@@ -63,6 +63,73 @@ impl Player {
     }
 }
 
+/// Скільки байтів останніх декодованих кадрів тримати для кроку назад.
+const RECENT_BYTES: usize = 96 << 20;
+
+/// Останні декодовані кадри (новіші в кінці), не більше [`RECENT_BYTES`] (але хоч один).
+#[derive(Default)]
+struct Recent(std::collections::VecDeque<(u64, Arc<Image>)>);
+
+impl Recent {
+    fn get(&self, k: u64) -> Option<Arc<Image>> {
+        self.0
+            .iter()
+            .find(|(i, _)| *i == k)
+            .map(|(_, im)| im.clone())
+    }
+
+    fn push(&mut self, k: u64, im: &Arc<Image>) {
+        self.0.retain(|(i, _)| *i != k);
+        self.0.push_back((k, im.clone()));
+        let bytes = |q: &std::collections::VecDeque<(u64, Arc<Image>)>| -> usize {
+            q.iter().map(|(_, im)| im.as_raw().len()).sum()
+        };
+        while self.0.len() > 1 && bytes(&self.0) > RECENT_BYTES {
+            self.0.pop_front();
+        }
+    }
+}
+
+/// Кадр `k` для пошуку: з недавніх, читанням уперед відкритого читача (до ~2 с) або новим
+/// читачем. Після виклику `parked` стоїть одразу за кадром `k`.
+fn seek_frame(
+    tools: &Tools,
+    path: &std::path::Path,
+    info: &VideoInfo,
+    parked: &mut Option<FrameReader>,
+    recent: &mut Recent,
+    k: u64,
+) -> Option<Arc<Image>> {
+    if let Some(im) = recent.get(k) {
+        return Some(im);
+    }
+    let ahead = (info.fps() * 2.0).ceil() as u64;
+    let reusable = parked
+        .as_ref()
+        .is_some_and(|r| r.next_index <= k && k - r.next_index <= ahead);
+    // Відкритий читач міг дійти до кінця файлу — тоді ще спроба з новим.
+    for reuse in [true, false] {
+        if reuse && !reusable {
+            continue;
+        }
+        if !reuse {
+            *parked = FrameReader::open(tools, path, info, k).ok();
+        }
+        let r = parked.as_mut()?;
+        let mut ok = true;
+        while ok && r.next_index < k {
+            ok = r.skip_frame();
+        }
+        if ok && let Some(f) = r.next_frame() {
+            let im = Arc::new(f);
+            recent.push(k, &im);
+            return Some(im);
+        }
+        *parked = None;
+    }
+    None
+}
+
 fn run(
     tools: &Tools,
     path: &std::path::Path,
@@ -78,6 +145,9 @@ fn run(
     };
     // (епоха, читач, кінець, звідки повтор, лічильник)
     let mut playing: Option<(u64, FrameReader, u64, Option<u64>, u64)> = None;
+    // Читач після пошуку / паузи: наступний пошук уперед або «грати далі» продовжують його.
+    let mut parked: Option<FrameReader> = None;
+    let mut recent = Recent::default();
     loop {
         let next = if playing.is_some() {
             match cmds.try_recv() {
@@ -96,10 +166,13 @@ fn run(
             while let Ok((e, c)) = cmds.try_recv() {
                 (epoch, cmd) = (e, c);
             }
-            playing = None;
+            if let Some((_, r, ..)) = playing.take() {
+                parked = Some(r);
+            }
             match cmd {
                 Cmd::Seek(k) => {
-                    if let Some(image) = read_frame(tools, path, info, k) {
+                    if let Some(image) = seek_frame(tools, path, info, &mut parked, &mut recent, k)
+                    {
                         let _ = out.send(Msg::Frame {
                             epoch,
                             seq: 0,
@@ -114,7 +187,11 @@ fn run(
                     end,
                     loop_from,
                 } => {
-                    if let Ok(r) = FrameReader::open(tools, path, info, from) {
+                    let r = match parked.take() {
+                        Some(r) if r.next_index == from => Ok(r),
+                        _ => FrameReader::open(tools, path, info, from),
+                    };
+                    if let Ok(r) = r {
                         playing = Some((epoch, r, end, loop_from, 0));
                     }
                 }
@@ -127,12 +204,13 @@ fn run(
         };
         let frame = if reader.next_index < *end {
             let index = reader.next_index;
-            reader.next_frame().map(|f| (index, f))
+            reader.next_frame().map(|f| (index, Arc::new(f)))
         } else {
             None
         };
         match frame {
             Some((index, image)) => {
+                recent.push(index, &image);
                 let m = Msg::Frame {
                     epoch: *epoch,
                     seq: *seq,
@@ -179,6 +257,31 @@ pub struct VideoTab {
     /// Останній запитаний кадр пошуку (щоб не дублювати запити).
     wanted: Option<u64>,
     player: Player,
+    /// Ключ стеку ефектів для кешу кадрів: (лічильник правок, GPU, ключ).
+    fx: Option<(u64, bool, gc_video::FxKey)>,
+    /// Фонова підготовка кадрів у кеш.
+    pub precache: Option<Precache>,
+}
+
+/// Фонова підготовка кадрів [in, out] у кеш (скасовується, коли зникає).
+pub struct Precache {
+    pub fx: gc_video::FxKey,
+    pub progress: Arc<gc_video::Progress>,
+    cancel: Arc<std::sync::atomic::AtomicBool>,
+    done: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Precache {
+    pub fn finished(&self) -> bool {
+        self.done.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+impl Drop for Precache {
+    fn drop(&mut self) {
+        self.cancel
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 impl VideoTab {
@@ -202,7 +305,69 @@ impl VideoTab {
             wanted: None,
             player,
             info,
+            fx: None,
+            precache: None,
         }
+    }
+
+    /// Ключ стеку ефектів документа для кешу кадрів; `edits` — лічильник правок вкладки
+    /// (перераховується, лише коли він змінився).
+    pub fn fx_key(&mut self, doc: &gc_core::Document, edits: u64, gpu: bool) -> gc_video::FxKey {
+        if let Some((e, g, k)) = self.fx
+            && e == edits
+            && g == gpu
+        {
+            return k;
+        }
+        let mut k = gc_video::fx_key(doc);
+        // GPU і CPU можуть відрізнятися на ±1 — різні записи кешу.
+        k[0] ^= gpu as u8;
+        self.fx = Some((edits, gpu, k));
+        k
+    }
+
+    /// Почати підготовку кадрів обрізки в кеш (попередня підготовка скасовується).
+    pub fn start_precache(
+        &mut self,
+        layers: Vec<gc_core::Layer>,
+        fx: gc_video::FxKey,
+        cache: Arc<gc_video::FrameCache>,
+        accel: Option<Arc<dyn gc_algos::Accel>>,
+        repaint: Option<eframe::egui::Context>,
+    ) {
+        let progress = Arc::new(gc_video::Progress::default());
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (tools, path, info) = (self.tools.clone(), self.path.clone(), self.info.clone());
+        let range = (self.in_point, self.out_point + 1);
+        let (p, c, d) = (progress.clone(), cancel.clone(), done.clone());
+        let spawned = std::thread::Builder::new()
+            .name("gc-precache".into())
+            .spawn(move || {
+                gc_video::precache(
+                    &tools,
+                    &gc_video::PrecacheJob {
+                        source: &path,
+                        info: &info,
+                        range,
+                        layers: &layers,
+                        cache: (&cache, fx),
+                    },
+                    accel,
+                    &p,
+                    &c,
+                );
+                d.store(true, std::sync::atomic::Ordering::Relaxed);
+                if let Some(ctx) = repaint {
+                    ctx.request_repaint();
+                }
+            });
+        self.precache = spawned.is_ok().then_some(Precache {
+            fx,
+            progress,
+            cancel,
+            done,
+        });
     }
 
     pub fn playing(&self) -> bool {
@@ -284,13 +449,13 @@ impl VideoTab {
     }
 
     /// Кадр, який час показати зараз (або `None`), і коли перевірити знову.
-    pub fn poll(&mut self) -> (Option<Image>, Option<Duration>) {
+    pub fn poll(&mut self) -> (Option<Arc<Image>>, Option<Duration>) {
         let epoch = self.player.epoch;
         let rate = self.info.fps() * self.clock.map_or(1.0, |c| c.1 as f64);
         let due = self
             .clock
             .map(|(t, _)| (t.elapsed().as_secs_f64() * rate) as u64);
-        let mut show: Option<(u64, Image)> = None;
+        let mut show: Option<(u64, Arc<Image>)> = None;
         let mut next_in = None;
         loop {
             let m = match self.early.take() {
@@ -341,7 +506,7 @@ impl VideoTab {
     }
 
     /// Чекати потрібного кадру (для тестів).
-    pub fn wait_frame(&mut self, timeout: Duration) -> Option<Image> {
+    pub fn wait_frame(&mut self, timeout: Duration) -> Option<Arc<Image>> {
         let t0 = Instant::now();
         while t0.elapsed() < timeout {
             if let (Some(img), _) = self.poll()

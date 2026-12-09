@@ -44,3 +44,9 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 3
+
+# Оптимізація між крейтами (LTO) і одна одиниця кодогенерації: швидший і менший exe
+# ціною довшої release-збірки.
+[profile.release]
+lto = "thin"
+codegen-units = 1

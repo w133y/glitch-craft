@@ -1368,6 +1368,7 @@ fn export_video(host: &mut dyn Host, a: &Args) -> R<Reply> {
             layers: &layers,
             opts: &opts,
             out: &o,
+            cache: None,
         };
         let res = gc_video::export::export_video(&tools, &job, accel, &p, &AtomicBool::new(false));
         *r.lock().unwrap_or_else(|e| e.into_inner()) = Some(res);

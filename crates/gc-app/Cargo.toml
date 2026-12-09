@@ -26,6 +26,8 @@ rfd.workspace = true
 arboard.workspace = true
 wgpu.workspace = true
 base64.workspace = true
+rayon.workspace = true
+mimalloc = { version = "0.1", default-features = false }
 
 [dev-dependencies]
 egui_kittest.workspace = true

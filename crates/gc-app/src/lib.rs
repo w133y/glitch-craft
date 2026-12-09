@@ -9,6 +9,7 @@ pub mod image_export;
 pub mod layer_ops;
 mod layer_thumbs;
 pub mod mask_paint;
+pub mod memory;
 pub mod palettes;
 pub mod presets;
 pub mod preview;
@@ -63,6 +64,9 @@ pub enum Tool {
     Text,
     Pen,
 }
+
+/// Кадр відео в кеші: (ключ стеку ефектів, номер кадру).
+type FrameSlot = (gc_video::FxKey, u64);
 
 /// Що показано на полотні для вкладки.
 #[derive(Default)]
@@ -157,8 +161,10 @@ pub struct Shell {
     pub workspace: Option<ui::Workspace>,
     accel: Option<Arc<dyn gc_algos::Accel>>,
     worker: RenderWorker,
-    /// (квиток, uid вкладки, покоління, інтерактивний) недавніх запитів.
-    tickets: VecDeque<(u64, u64, u64, bool)>,
+    /// (квиток, uid вкладки, покоління, інтерактивний, кадр відео для кешу) недавніх запитів.
+    tickets: VecDeque<(u64, u64, u64, bool, Option<FrameSlot>)>,
+    /// Готові кадри відео (стиснуті), спільні для показу, підготовки й експорту.
+    pub frame_cache: Arc<gc_video::FrameCache>,
     next_ticket: u64,
     checker: Option<TextureHandle>,
     thumbs: thumbs::ThumbWorker,
@@ -280,6 +286,7 @@ impl Shell {
             layer_clip: None,
             accel,
             tickets: VecDeque::new(),
+            frame_cache: Arc::new(gc_video::FrameCache::new(memory::frame_cache_bytes())),
             next_ticket: 0,
             checker: None,
         }
@@ -808,8 +815,35 @@ impl Shell {
             .save_file()
     }
 
+    /// Почати або зупинити підготовку кадрів обрізки активного відео в кеш.
+    pub fn toggle_precache(&mut self) {
+        let fx = self.video_fx(self.active);
+        let accel = if self.use_gpu {
+            self.accel.clone()
+        } else {
+            None
+        };
+        let (cache, repaint) = (self.frame_cache.clone(), self.repaint.clone());
+        let Some(t) = self.tabs.get_mut(self.active) else {
+            return;
+        };
+        let layers = t.doc.layers.clone();
+        let (Some(v), Some(fx)) = (t.video.as_mut(), fx) else {
+            return;
+        };
+        if v.precache.as_ref().is_some_and(|p| !p.finished()) {
+            v.precache = None;
+        } else {
+            v.start_precache(layers, fx, cache, accel, repaint);
+        }
+    }
+
     /// Почати експорт активної вкладки-відео у файл `out`.
     pub fn start_export(&mut self, out: PathBuf) {
+        if let Some(t) = self.tabs.get_mut(self.active) {
+            t.commit_edit();
+        }
+        let fx = self.video_fx(self.active);
         let Some(t) = self.tabs.get_mut(self.active) else {
             return;
         };
@@ -840,6 +874,7 @@ impl Shell {
                 None
             },
             out,
+            cache: fx.map(|k| (self.frame_cache.clone(), k)),
         };
         self.export.start(req, self.repaint.clone());
     }
@@ -902,6 +937,13 @@ impl Shell {
     /// відпускання повзунка не з'являється застаріле значення. Якщо показано preview — спершу
     /// швидкий preview фінального значення, потім повна роздільність.
     fn schedule(&mut self, ctx: &egui::Context) {
+        if self.show_cached_frame(ctx) {
+            return;
+        }
+        let cache_key = self.video_fx(self.active).and_then(|fx| {
+            let v = self.tabs.get(self.active)?.video.as_ref()?;
+            Some((fx, v.frame))
+        });
         let Some(tab) = self.tabs.get(self.active) else {
             return;
         };
@@ -948,9 +990,16 @@ impl Shell {
             r.min_ticket = self.next_ticket;
         }
         let doc = self.render_doc(tab);
-        self.worker.request(Arc::new(doc), self.next_ticket, mode);
-        self.tickets
-            .push_back((self.next_ticket, tab.uid, tab.generation, interactive));
+        let transient = interactive && tab.video.as_ref().is_some_and(|v| v.playing());
+        self.worker
+            .request_with(Arc::new(doc), self.next_ticket, mode, transient);
+        self.tickets.push_back((
+            self.next_ticket,
+            tab.uid,
+            tab.generation,
+            interactive,
+            cache_key,
+        ));
         while self.tickets.len() > 32 {
             self.tickets.pop_front();
         }
@@ -960,10 +1009,19 @@ impl Shell {
         let Some(res) = self.worker.poll() else {
             return;
         };
-        let Some(&(_, uid, generation, _)) = self.tickets.iter().find(|t| t.0 == res.ticket) else {
+        let Some(&(_, uid, generation, _, cache_key)) =
+            self.tickets.iter().find(|t| t.0 == res.ticket)
+        else {
             return;
         };
         let preview = res.preview;
+        // Готовий кадр відео — у кеш (стискання у фоні), навіть якщо його вже не покажемо.
+        if let Some((fx, k)) = cache_key
+            && res.errors.is_empty()
+        {
+            let (c, img) = (self.frame_cache.clone(), res.image.clone());
+            rayon::spawn(move || c.insert(fx, k, &img, !preview));
+        }
         // Поза перетягуванням / відтворенням показуємо лише поточне покоління: проміжне
         // значення, що дорахувалося саме в мить відпускання, було б «стрибком назад».
         let interactive = ctx.input(|i| i.pointer.any_down());
@@ -982,6 +1040,73 @@ impl Shell {
         {
             return;
         }
+        self.install(ctx, uid, generation, res);
+    }
+
+    /// Ключ стеку ефектів відео-вкладки `i` для кешу кадрів (`None` — не відео або примірка).
+    pub fn video_fx(&mut self, i: usize) -> Option<gc_video::FxKey> {
+        let gpu = self.use_gpu && self.accel.is_some();
+        let try_on = self.try_on.as_ref().map(|t| t.uid);
+        let t = self.tabs.get_mut(i)?;
+        if try_on == Some(t.uid) {
+            return None;
+        }
+        let edits = t.generation - t.source_gen;
+        let (doc, video) = (&t.doc, &mut t.video);
+        Some(video.as_mut()?.fx_key(doc, edits, gpu))
+    }
+
+    /// Поточний кадр відео вже є в кеші — показати його без рендеру.
+    fn show_cached_frame(&mut self, ctx: &egui::Context) -> bool {
+        let Some(t) = self.tabs.get(self.active) else {
+            return false;
+        };
+        let Some(v) = t.video.as_ref() else {
+            return false;
+        };
+        let (uid, generation, frame, playing) = (t.uid, t.generation, v.frame, v.playing());
+        if self
+            .renders
+            .get(&uid)
+            .and_then(|r| r.requested)
+            .is_some_and(|(g, _)| g == generation)
+        {
+            return false;
+        }
+        let Some(fx) = self.video_fx(self.active) else {
+            return false;
+        };
+        let Some((img, full)) = self.frame_cache.get(&fx, frame, !playing) else {
+            return false;
+        };
+        let image = Arc::new(img);
+        let res = worker::RenderResult {
+            ticket: 0,
+            last: true,
+            mips: worker::mip_chain(&image, worker::MIP_MIN_SIDE),
+            image,
+            errors: Vec::new(),
+            elapsed: Duration::ZERO,
+            preview: !full,
+        };
+        self.install(ctx, uid, generation, res);
+        let r = self.renders.entry(uid).or_default();
+        // Зменшений кадр на паузі ще дорахується повністю (див. `schedule`).
+        r.requested = Some((generation, full));
+        r.min_ticket = self.next_ticket + 1;
+        true
+    }
+
+    /// Показати результат рендеру вкладки `uid` (текстури всіх рівнів).
+    fn install(
+        &mut self,
+        ctx: &egui::Context,
+        uid: u64,
+        generation: u64,
+        res: worker::RenderResult,
+    ) {
+        let preview = res.preview;
+        let r = self.renders.entry(uid).or_default();
         // Рівень 0 при збільшенні — чіткі пікселі; зменшені рівні показуються при масштабі < 100 %
         // і трохи розтягуються, тож для них — лінійна фільтрація.
         let opts = |level: usize| TextureOptions {
@@ -1378,6 +1503,20 @@ impl Shell {
 
     /// Нові кадри відео: активна вкладка показує, інші ставляться на паузу.
     fn receive_video(&mut self, ctx: &egui::Context) {
+        // Підготовка для зміненого стеку ефектів уже не потрібна; поки триває — оновлювати шкалу.
+        let fx = self.video_fx(self.active);
+        if let Some(v) = self
+            .tabs
+            .get_mut(self.active)
+            .and_then(|t| t.video.as_mut())
+            && let Some(p) = &v.precache
+        {
+            if Some(p.fx) != fx {
+                v.precache = None;
+            } else if !p.finished() {
+                ctx.request_repaint_after(Duration::from_millis(250));
+            }
+        }
         let active = self.active;
         for (i, t) in self.tabs.iter_mut().enumerate() {
             let Some(v) = t.video.as_mut() else { continue };

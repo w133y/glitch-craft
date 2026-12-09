@@ -72,6 +72,22 @@ fn reader_seeks_to_exact_frame() {
         assert_eq!(f, all[k as usize], "frame {k}");
     }
     assert!(reader::read_frame(&t, &p, &i, 40).is_none());
+    // Послідовне читання після пошуку: кадри k, k+1, … без повторів і пропусків
+    // (файл зі звуком: там FFmpeg без `passthrough` дублював перший кадр).
+    let p = sample(&t, "seek-audio.mp4", true);
+    let i = probe(&t, &p).unwrap();
+    let mut r = FrameReader::open(&t, &p, &i, 0).unwrap();
+    let all: Vec<_> = std::iter::from_fn(|| r.next_frame()).collect();
+    assert_eq!(all.len(), 30);
+    for k in [1u64, 13] {
+        let mut r = FrameReader::open(&t, &p, &i, k).unwrap();
+        let rest: Vec<_> = std::iter::from_fn(|| r.next_frame()).collect();
+        assert_eq!(rest.len(), 30 - k as usize, "from {k}");
+        assert!(
+            rest.iter().zip(&all[k as usize..]).all(|(a, b)| a == b),
+            "from {k}"
+        );
+    }
 }
 
 fn dither() -> Vec<Layer> {
@@ -91,6 +107,7 @@ fn run(t: &Tools, src: &Path, opts: &ExportOptions, range: (u64, u64), out: &str
         layers: &layers,
         opts,
         out: &out,
+        cache: None,
     };
     export_video(t, &job, None, &progress, &AtomicBool::new(false)).unwrap();
     let n = range.1 - range.0;
@@ -175,6 +192,7 @@ fn cancel_removes_partial_file() {
         layers: &layers,
         opts: &ExportOptions::default(),
         out: &out,
+        cache: None,
     };
     let r = export_video(&t, &job, None, &Progress::default(), &AtomicBool::new(true));
     assert!(r.is_err());
@@ -226,4 +244,68 @@ fn photo_animation_exports_every_frame() {
             assert!(std::fs::metadata(&out).unwrap().len() > 1000);
         }
     }
+}
+
+#[test]
+fn precache_fills_cache_and_export_reuses_it() {
+    let Some(t) = tools() else { return };
+    let src = sample(&t, "cache.mp4", false);
+    let info = probe(&t, &src).unwrap();
+    let layers = dither();
+    let doc = gc_core::Document {
+        width: info.width,
+        height: info.height,
+        source: gc_core::Image::new(1, 1).into(),
+        layers: layers.clone(),
+        next_id: 2,
+        anim: Default::default(),
+    };
+    let fx = fx_key(&doc);
+    let cache = FrameCache::new(64 << 20);
+    let p = Progress::default();
+    let job = PrecacheJob {
+        source: &src,
+        info: &info,
+        range: (5, 25),
+        layers: &layers,
+        cache: (&cache, fx),
+    };
+    assert!(precache(&t, &job, None, &p, &AtomicBool::new(false)));
+    let got: Vec<u64> = cache.frames(&fx).iter().map(|f| f.0).collect();
+    assert_eq!(got, (5..25).collect::<Vec<_>>());
+    // Кадр із кешу — той самий, що й свіжий рендер.
+    let mut r = gc_algos::Renderer::new(0);
+    let mut d = doc.clone();
+    d.source = reader::read_frame(&t, &src, &info, 12).unwrap().into();
+    assert_eq!(cache.get(&fx, 12, true).unwrap().0, *r.render(&d).image);
+    // Повторна підготовка нічого не рахує, експорт бере готові кадри й дописує решту.
+    assert!(precache(&t, &job, None, &p, &AtomicBool::new(false)));
+    let opts = ExportOptions::default();
+    let (a, b) = (tmp("cached.mp4"), tmp("plain.mp4"));
+    for (out, c) in [(&a, Some((&cache, fx))), (&b, None)] {
+        let job = ExportJob {
+            source: &src,
+            info: &info,
+            range: (0, 30),
+            layers: &layers,
+            opts: &opts,
+            out,
+            cache: c,
+        };
+        export_video(
+            &t,
+            &job,
+            None,
+            &Progress::default(),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+    }
+    assert_eq!(cache.frames(&fx).len(), 30);
+    let frames = |p: &Path| {
+        let i = probe(&t, p).unwrap();
+        let mut r = FrameReader::open(&t, p, &i, 0).unwrap();
+        std::iter::from_fn(|| r.next_frame()).collect::<Vec<_>>()
+    };
+    assert_eq!(frames(&a), frames(&b), "cached export matches plain export");
 }

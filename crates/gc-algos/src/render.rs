@@ -237,6 +237,18 @@ impl Renderer {
         self.evict(0);
     }
 
+    /// Лічильник звернень до кешу (для [`Renderer::forget_before`]).
+    pub fn tick(&self) -> u64 {
+        self.tick
+    }
+
+    /// Забути записи, яких не торкалися після `tick`: кадри відео не повторюються, тож
+    /// проміжні результати попереднього кадру лише займали б пам'ять.
+    pub fn forget_before(&mut self, tick: u64) {
+        self.cache.retain(|_, e| e.tick > tick);
+        self.used = self.cache.values().map(|e| e.bytes).sum();
+    }
+
     pub fn clear(&mut self) {
         self.cache.clear();
         self.text.clear();
@@ -872,6 +884,19 @@ mod tests {
         assert_eq!(res.image, Renderer::new(1 << 30).render(&only_invert).image);
         // Помилка повідомляється й при повністю кешованому рендері.
         assert_eq!(r.render(&d).errors.len(), 1);
+    }
+
+    #[test]
+    fn forget_before_keeps_only_recent() {
+        let mut d = doc(vec![fx(1, "atkinson"), adj(2, |a| a.invert = true)]);
+        let mut r = Renderer::new(1 << 30);
+        r.render(&d);
+        let t = r.tick();
+        d.source = Image::from_pixel(d.width, d.height, image::Rgba([7, 7, 7, 255])).into();
+        r.render(&d);
+        let both = r.cached_bytes();
+        r.forget_before(t);
+        assert!(r.cached_bytes() > 0 && r.cached_bytes() < both);
     }
 
     #[test]

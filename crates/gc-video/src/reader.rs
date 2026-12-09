@@ -26,8 +26,19 @@ impl FrameReader {
         }
         cmd.arg("-i")
             .arg(path)
+            // Кадри як є: інакше після пошуку вихід «вирівнюється» під сталу частоту й перший
+            // кадр дублюється — далі все зсунуто на кадр.
             .args([
-                "-an", "-sn", "-dn", "-f", "rawvideo", "-pix_fmt", "rgba", "-",
+                "-an",
+                "-sn",
+                "-dn",
+                "-fps_mode",
+                "passthrough",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgba",
+                "-",
             ])
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
@@ -40,6 +51,16 @@ impl FrameReader {
             height: info.height,
             next_index: start,
         })
+    }
+
+    /// Пропустити кадр без виділення пам'яті під зображення.
+    pub fn skip_frame(&mut self) -> bool {
+        let n = self.width as u64 * self.height as u64 * 4;
+        let got = std::io::copy(&mut (&mut self.stdout).take(n), &mut std::io::sink()).unwrap_or(0);
+        if got == n {
+            self.next_index += 1;
+        }
+        got == n
     }
 
     pub fn next_frame(&mut self) -> Option<Image> {

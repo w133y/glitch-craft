@@ -454,6 +454,9 @@ tl-set-out = Out
 tl-set-in-tip = Trim the video to start at the current frame (I). Markers on the scale can be dragged.
 tl-set-out-tip = Trim the video to end at the current frame (O). Markers on the scale can be dragged.
 tl-trim = Trim:
+tl-cache = Cache
+tl-cache-stop = Stop ({ $pct } %)
+tl-cache-tip = Render every frame of the trim ahead of time: playback becomes smooth and export faster. The green strip on the scale marks ready frames (dim: reduced playback frames). Frames are compressed losslessly; the cache follows effect changes automatically.
 tl-frame = frame { $n } of { $total }
 tl-frames = { $n ->
     [one] { $n } frame
