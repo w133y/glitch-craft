@@ -70,10 +70,10 @@ fn palette_effects_only_emit_palette_colors() {
         .map(|c| [c.0, c.1, c.2])
         .collect();
     // Рухомі ефекти накладають палітру поверх фото, а не замінюють його.
-    for e in all()
-        .iter()
-        .filter(|e| e.meta().features.palette && e.meta().category != Category::Motion)
-    {
+    for e in all().iter().filter(|e| {
+        let c = e.meta().category;
+        e.meta().features.palette && c != Category::Motion && !c.is_lab()
+    }) {
         let out = run(*e, &src, &s, &defaults(e.meta().controls));
         for px in out.pixels() {
             assert!(
@@ -135,7 +135,7 @@ fn registry_matches_spec_appendix_a() {
     let mut actual = std::collections::BTreeMap::new();
     for e in all()
         .iter()
-        .filter(|e| e.meta().category != Category::Motion)
+        .filter(|e| e.meta().category != Category::Motion && !e.meta().category.is_lab())
     {
         let m = e.meta();
         let f = m.features;

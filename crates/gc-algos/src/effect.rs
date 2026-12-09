@@ -15,6 +15,8 @@ pub enum Category {
     Text,
     /// Анімовані ефекти: змінюються з фазою циклу анімації.
     Motion,
+    /// «Лабораторія»: фото й плівка.
+    Film,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -47,6 +49,23 @@ pub struct EffectMeta {
     pub description: &'static str,
     pub features: Features,
     pub controls: &'static [ControlDef],
+}
+
+impl Category {
+    /// Категорії «Лабораторії» (власні ефекти поза специфікацією етапу 1).
+    pub fn is_lab(self) -> bool {
+        matches!(self, Category::Film)
+    }
+}
+
+/// Ефекти поза «Рухом», що теж змінюються з фазою (дощ, вогонь, генератори…).
+const MOVING: &[&str] = &[];
+
+impl EffectMeta {
+    /// Чи змінюється ефект із фазою анімації (документ з ним — анімований).
+    pub fn animated(&self) -> bool {
+        self.category == Category::Motion || MOVING.contains(&self.id)
+    }
 }
 
 pub struct EffectCtx<'a> {

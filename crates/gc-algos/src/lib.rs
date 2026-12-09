@@ -8,6 +8,7 @@ pub mod effect;
 pub mod falloff;
 pub mod glitch;
 pub mod halftone;
+pub mod lab;
 pub mod line;
 pub mod motion;
 pub mod orbs;

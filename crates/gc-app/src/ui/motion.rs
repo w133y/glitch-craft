@@ -76,8 +76,7 @@ pub fn active_count(e: &EffectInstance) -> usize {
 }
 
 pub fn editor(ui: &mut egui::Ui, t: &I18n, e: &mut EffectInstance) {
-    let natural =
-        gc_algos::get(&e.algo_id).is_some_and(|f| f.meta().category == gc_algos::Category::Motion);
+    let natural = gc_algos::get(&e.algo_id).is_some_and(|f| f.meta().animated());
     if natural {
         ui.label(
             RichText::new(t.tr("motion-natural"))

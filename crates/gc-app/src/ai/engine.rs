@@ -191,10 +191,11 @@ fn category_id(c: gc_algos::Category) -> &'static str {
         Halftone => "halftone",
         Text => "text",
         Motion => "motion",
+        Film => "film",
     }
 }
 
-const CATEGORIES: [&str; 10] = [
+const CATEGORIES: [&str; 11] = [
     "basic",
     "error-diffusion",
     "ordered",
@@ -205,6 +206,7 @@ const CATEGORIES: [&str; 10] = [
     "halftone",
     "text",
     "motion",
+    "film",
 ];
 
 fn effect(id: &str) -> R<&'static dyn gc_algos::Effect> {
