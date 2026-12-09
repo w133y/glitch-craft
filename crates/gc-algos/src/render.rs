@@ -4,10 +4,10 @@
 //! `acc_out = H(out ‖ blend ‖ opacity ‖ mask)`. So a change to layer N invalidates only N and above,
 //! and a change to opacity / blend / mask — only re-mixing (the effect output comes from the cache).
 use crate::Accel;
-use crate::adjust::apply_adjustments_with;
+use crate::adjust::apply_adjustments_at;
 use crate::blend::{mix_layer, source_over};
 use crate::pipeline::{EffectSettings, run_with};
-use crate::postfx::apply_post_with;
+use crate::postfx::apply_post_at;
 use crate::registry::get;
 use gc_core::{BlendMode, Document, EffectInstance, Image, Layer, LayerId, LayerKind, Mask};
 use std::borrow::Cow;
@@ -29,8 +29,19 @@ pub fn apply_effect_instance_with(
     img: &Image,
     accel: Option<&dyn Accel>,
 ) -> Result<Image, String> {
+    apply_effect_instance_at(e, img, accel, 1.0)
+}
+
+/// The same on an image `k` times larger than the one the layer was set up on
+/// (high-quality export): pixel sizes of the effect, its adjustments and post FX grow `k` times.
+pub fn apply_effect_instance_at(
+    e: &EffectInstance,
+    img: &Image,
+    accel: Option<&dyn Accel>,
+    k: f32,
+) -> Result<Image, String> {
     let effect = get(&e.algo_id).ok_or_else(|| format!("unknown algorithm '{}'", e.algo_id))?;
-    let pre = apply_adjustments_with(img, &e.pre, accel);
+    let pre = apply_adjustments_at(img, &e.pre, accel, k);
     let settings = EffectSettings {
         palette: e.palette.clone(),
         color_depth: e.color_depth,
@@ -38,9 +49,10 @@ pub fn apply_effect_instance_with(
         lum_threshold: e.lum_threshold,
         seed: e.seed,
         phase: e.phase,
+        res_scale: k,
     };
     let out = run_with(effect, &pre, &settings, &e.params, accel);
-    Ok(apply_post_with(&out, &e.post, e.seed, accel))
+    Ok(apply_post_at(&out, &e.post, e.seed, accel, k))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -112,6 +124,9 @@ enum Base {
 
 pub struct Renderer {
     accel: Option<Arc<dyn Accel>>,
+    /// How many times larger the rendered document is than the one it was set up on
+    /// (see [`Renderer::set_res_scale`]).
+    res_scale: f32,
     cache: HashMap<Key, Entry>,
     text: TextCache,
     failures: HashMap<Key, String>,
@@ -195,6 +210,7 @@ impl Renderer {
     pub fn new(limit_bytes: usize) -> Self {
         Self {
             accel: None,
+            res_scale: 1.0,
             cache: HashMap::new(),
             text: HashMap::new(),
             failures: HashMap::new(),
@@ -217,6 +233,13 @@ impl Renderer {
     /// differ by ±1.
     pub fn set_accel(&mut self, accel: Option<Arc<dyn Accel>>) {
         self.accel = accel;
+        self.clear();
+    }
+
+    /// Render a document enlarged `k` times (high-quality export): effects, adjustments and
+    /// post FX adapt their pixel sizes. The cache is cleared.
+    pub fn set_res_scale(&mut self, k: f32) {
+        self.res_scale = if k.is_finite() && k > 0.0 { k } else { 1.0 };
         self.clear();
     }
 
@@ -349,9 +372,9 @@ impl Renderer {
             return None;
         };
         self.stats.layer_runs += 1;
-        let accel = self.accel.as_deref();
+        let (accel, k) = (self.accel.as_deref(), self.res_scale);
         let res = catch_unwind(AssertUnwindSafe(|| {
-            apply_effect_instance_with(e, acc, accel)
+            apply_effect_instance_at(e, acc, accel, k)
         }))
         .unwrap_or_else(|p| Err(panic_text(p)));
         match res {
@@ -644,10 +667,10 @@ impl Renderer {
                         o
                     } else {
                         self.stats.layer_runs += 1;
-                        let accel = self.accel.as_deref();
+                        let (accel, k) = (self.accel.as_deref(), self.res_scale);
                         let res = catch_unwind(AssertUnwindSafe(|| match kind {
-                            LayerKind::Effect(e) => apply_effect_instance_with(e, &acc, accel),
-                            LayerKind::Adjustment(a) => Ok(apply_adjustments_with(&acc, a, accel)),
+                            LayerKind::Effect(e) => apply_effect_instance_at(e, &acc, accel, k),
+                            LayerKind::Adjustment(a) => Ok(apply_adjustments_at(&acc, a, accel, k)),
                             _ => unreachable!("image, text and group handled above"),
                         }))
                         .unwrap_or_else(|p| Err(panic_text(p)));
@@ -772,6 +795,28 @@ mod tests {
             ..Default::default()
         };
         Layer::new(id, "t", LayerKind::Text(Box::new(t)))
+    }
+
+    #[test]
+    fn res_scale_enlarges_effects_and_adjustments() {
+        // A 2× document rendered with res_scale 2 matches the 1× render pixel for pixel
+        // when the source is a nearest-neighbour enlargement (blocks and blur both grow).
+        let mut m = fx(1, "mosaic");
+        if let LayerKind::Effect(e) = &mut m.kind {
+            e.params = ParamMap::new().with("blockSize", 4.0);
+        }
+        let one = doc(vec![m.clone(), adj(2, |a| a.invert = true)]);
+        let mut two = one.clone();
+        two.source = crate::util::upscale_nearest(&one.source, 96, 64, 2).into();
+        (two.width, two.height) = (96, 64);
+        let small = Renderer::new(1 << 30).render(&one).image;
+        let mut r = Renderer::new(1 << 30);
+        r.set_res_scale(2.0);
+        let big = r.render(&two).image;
+        assert!(crate::util::downscale_box(&big, 2) == *small);
+        // Without the scale the blocks stay 4 px and the picture changes.
+        let plain = Renderer::new(1 << 30).render(&two).image;
+        assert!(crate::util::downscale_box(&plain, 2) != *small);
     }
 
     #[test]

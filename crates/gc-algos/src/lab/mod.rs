@@ -128,6 +128,16 @@ pub(crate) fn blur1(v: &[f32], w: usize, h: usize, sigma: f32) -> Vec<f32> {
         .collect()
 }
 
+/// The gradient per pixel of 1× (`k` — how many times larger the image is): the same
+/// slopes as at the resolution the settings were made for.
+pub(crate) fn slope(l: &[f32], w: usize, h: usize, k: f32) -> Vec<(f32, f32)> {
+    let mut g = gradient(l, w, h);
+    if k != 1.0 {
+        g.par_iter_mut().for_each(|v| *v = (v.0 * k, v.1 * k));
+    }
+    g
+}
+
 /// The gradient of a scalar field (Sobel): `(gx, gy)` for each pixel.
 pub(crate) fn gradient(l: &[f32], w: usize, h: usize) -> Vec<(f32, f32)> {
     (0..w * h)
@@ -169,6 +179,16 @@ pub(crate) fn voronoi(px: f32, py: f32, cell: f32, seed: u64) -> ((f32, f32), f3
         }
     }
     (best.0, best.1, second)
+}
+
+/// The grid cell of a [`voronoi`] site: a stable id for hashing that does not depend on
+/// the resolution (the site's coordinates in pixels do).
+#[inline]
+pub(crate) fn site_cell(s: (f32, f32), cell: f32) -> (u32, u32) {
+    (
+        (s.0 / cell).floor() as i64 as u32,
+        (s.1 / cell).floor() as i64 as u32,
+    )
 }
 
 /// Thin-film colour (interference) for thickness `t`.

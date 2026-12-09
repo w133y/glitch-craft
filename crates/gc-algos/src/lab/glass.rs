@@ -443,7 +443,7 @@ impl Effect for BrokenGlass {
         let shift = pct(p, "shift") * side * 0.04;
         let cracks = pct(p, "cracks");
         let src = Src::new(img);
-        let line = (side / 500.0).max(0.8);
+        let line = (side / 500.0).max(ctx.px(0.8));
         render(img, |x, y| {
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
             let (mut b, mut d1, mut d2) = (0usize, f32::MAX, f32::MAX);
@@ -969,6 +969,7 @@ mod tests {
             seed: 6,
             phase,
             accel: None,
+            scale: 1.0,
         };
         let all: Vec<_> = registry::all()
             .iter()

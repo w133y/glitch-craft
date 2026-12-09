@@ -409,14 +409,15 @@ impl Effect for Mycelium {
             }
         }
         let mut core = vec![0.0f32; w * h];
-        let base_r = side * 0.0011 + 0.45;
+        let base_r = side * 0.0011 + ctx.px(0.45);
         for s in 0..steps {
             let mut born: Vec<Tip> = Vec::new();
             tips.retain_mut(|t| {
                 let (gx, gy) = g[(t.y as usize).min(h - 1) * w + (t.x as usize).min(w - 1)];
                 let (dx, dy) = (t.a.cos(), t.a.sin());
-                // Turning towards the light: the cross product of direction and gradient.
-                let turn = (dx * gy - dy * gx) * follow * 60.0;
+                // Turning towards the light: the cross product of direction and gradient
+                // (the gradient per pixel is k times smaller on a k times larger image).
+                let turn = (dx * gy - dy * gx) * follow * 60.0 * ctx.scale;
                 t.a += rng.r(-1.0, 1.0) * wander * 0.35 + turn.clamp(-0.25, 0.25);
                 let (nx, ny) = (t.x + t.a.cos() * step, t.y + t.a.sin() * step);
                 if nx < 0.0 || ny < 0.0 || nx >= wf || ny >= hf {
@@ -839,7 +840,7 @@ impl Effect for DifferentialGrowth {
             }
         }
         let style = p.text("style");
-        let lw = side * (0.0008 + 0.004 * pct(p, "width")) + 0.5;
+        let lw = side * (0.0008 + 0.004 * pct(p, "width")) + ctx.px(0.5);
         let mut line = vec![0.0f32; w * h];
         let mut fill = vec![0.0f32; w * h];
         for lp in &loops {
@@ -916,7 +917,7 @@ impl Effect for PredatorPrey {
         let (w, h) = img.dimensions();
         let src = Src::new(img);
         let side = w.min(h) as f32;
-        let cell = (side * (0.002 + 0.02 * pct(p, "size"))).max(1.0);
+        let cell = (side * (0.002 + 0.02 * pct(p, "size"))).max(ctx.px(1.0));
         let (gw, gh) = grid_dims(w, h, side / cell);
         let lg = luma_grid(&src, gw, gh);
         let n = p.num("species").clamp(3.0, 10.0) as u8;
@@ -1022,6 +1023,7 @@ mod tests {
             seed: 6,
             phase: 0.0,
             accel: None,
+            scale: 1.0,
         };
         let all: Vec<_> = registry::all()
             .iter()
@@ -1048,6 +1050,7 @@ mod tests {
             seed: 2,
             phase: 0.0,
             accel: None,
+            scale: 1.0,
         };
         for id in ["turing-patterns", "differential-growth", "predator-prey"] {
             let e = registry::get(id).unwrap();

@@ -75,13 +75,13 @@ effect!(ArtifactModulationGlitch, AMG_META, |img, ctx, p| {
         contrast: contrast_k(p.num("lineScale")),
         ..Default::default()
     };
-    let seed = ctx.seed;
+    let (seed, k) = (ctx.seed, ctx.scale);
     line_diffuse(
         img,
         ctx.palette,
         &o,
         |_, a, _| {
-            if util::hash2(0, a, seed) < 0.15 {
+            if util::hash2(0, (a as f32 / k) as u32, seed) < 0.15 {
                 1.4
             } else {
                 1.0
@@ -95,10 +95,11 @@ effect!(ArtifactModulationGlitch, AMG_META, |img, ctx, p| {
 struct AtkModSource {
     ms: f32,
     hb: f32,
+    k: f32,
 }
 impl KernelSource for AtkModSource {
     fn taps(&self, _x: u32, y: u32, _lum: f32, out: &mut Vec<Tap>) {
-        let s = 1.0 + 0.08 * self.ms * (y as f32 * 0.35).sin();
+        let s = 1.0 + 0.08 * self.ms * (y as f32 * 0.35 / self.k).sin();
         for &(dx, dy, w) in ATKINSON.table {
             let w = w as f32 / ATKINSON.divisor * if dy == 0 { self.hb / 5.0 } else { 1.0 };
             out.push((dx, dy, w * s));
@@ -126,6 +127,7 @@ effect!(AtkinsonLineModulation, ALM_META, |img, ctx, p| {
     let src = AtkModSource {
         ms: p.num("modulationStrength") as f32,
         hb: p.num("horizontalBias") as f32,
+        k: ctx.scale,
     };
     diffuse(img, ctx.palette, false, 1.0, &src)
 });
@@ -161,8 +163,10 @@ effect!(AtkinsonVhs, VHS_META, |img, ctx, p| {
     let mut rows = vec![false; h as usize];
     for i in 0..(p.num("lineCount") as u32 * 3) {
         let y0 = (util::hash2(i, 1, ctx.seed) * h as f32) as u32;
-        let hgt = 2 + (util::hash2(i, 2, ctx.seed) * 8.0) as u32;
-        let mag = 4.0 + util::hash2(i, 3, ctx.seed) * 36.0;
+        let hgt = ctx
+            .px(2.0 + (util::hash2(i, 2, ctx.seed) * 8.0).floor())
+            .round() as u32;
+        let mag = ctx.px(4.0 + util::hash2(i, 3, ctx.seed) * 36.0);
         let s = if util::hash2(i, 4, ctx.seed) < 0.5 {
             -mag
         } else {
@@ -196,10 +200,11 @@ effect!(AtkinsonVhs, VHS_META, |img, ctx, p| {
 fn contrast_aware(img: &Image, ctx: &EffectCtx, p: &ParamMap, vertical: bool) -> Image {
     let (w, h) = img.dimensions();
     let ls = p.num("lineScale") as f32;
+    let k = ctx.scale;
     // Light warp: lines are shifted by a sine across the diffusion direction.
     let warped = Image::from_fn(w, h, |x, y| {
         let (along, _) = if vertical { (y, x) } else { (x, y) };
-        let off = (0.3 * ls * (along as f32 * 0.05).sin()).round() as i64;
+        let off = (0.3 * ls * k * (along as f32 * 0.05 / k).sin()).round() as i64;
         let (sx, sy) = if vertical {
             ((x as i64 + off).clamp(0, w as i64 - 1) as u32, y)
         } else {
@@ -225,7 +230,7 @@ fn contrast_aware(img: &Image, ctx: &EffectCtx, p: &ParamMap, vertical: bool) ->
             } else {
                 (along, across)
             };
-            1.0 - (g[(y * w + x) as usize] * 4.0).min(1.0)
+            1.0 - (g[(y * w + x) as usize] * 4.0 * k).min(1.0)
         },
         no_bias,
     )
@@ -253,17 +258,19 @@ effect!(ContrastAwareY, CAY_META, |img, ctx, p| contrast_aware(
 
 // ---------- Glitch (digital corruption) ----------
 /// Corrupts the image with `ops` deterministic operations: band shift, RGB split, block repeat.
-pub fn corrupt(img: &Image, ops: u32, seed: u64) -> Image {
+/// `k` — how many times larger the image is than at 1× (sizes of the damage grow with it).
+pub fn corrupt(img: &Image, ops: u32, seed: u64, k: f32) -> Image {
     let (w, h) = img.dimensions();
     let (wi, hi) = (w as i64, h as i64);
     let mut out = img.clone();
-    let r = |i: u32, k: u32| util::hash2(i, k, seed);
+    let r = |i: u32, j: u32| util::hash2(i, j, seed);
+    let px = |v: f32| (v * k).round() as i64;
     for i in 0..ops {
         let y0 = (r(i, 1) * h as f32) as i64;
         match (r(i, 0) * 3.0) as u32 {
             0 => {
-                let hgt = 2 + (r(i, 2) * 18.0) as i64;
-                let s = ((r(i, 3) - 0.5) * 120.0) as i64;
+                let hgt = px(2.0 + (r(i, 2) * 18.0).floor());
+                let s = px(((r(i, 3) - 0.5) * 120.0).trunc());
                 let src = out.clone();
                 for y in y0..(y0 + hgt).min(hi) {
                     for x in 0..wi {
@@ -273,8 +280,8 @@ pub fn corrupt(img: &Image, ops: u32, seed: u64) -> Image {
                 }
             }
             1 => {
-                let hgt = 4 + (r(i, 2) * 26.0) as i64;
-                let d = 2 + (r(i, 3) * 10.0) as i64;
+                let hgt = px(4.0 + (r(i, 2) * 26.0).floor());
+                let d = px(2.0 + (r(i, 3) * 10.0).floor());
                 let src = out.clone();
                 for y in y0..(y0 + hgt).min(hi) {
                     for x in 0..wi {
@@ -287,7 +294,10 @@ pub fn corrupt(img: &Image, ops: u32, seed: u64) -> Image {
                 }
             }
             _ => {
-                let (bw, bh) = (16 + (r(i, 2) * 48.0) as i64, 4 + (r(i, 3) * 12.0) as i64);
+                let (bw, bh) = (
+                    px(16.0 + (r(i, 2) * 48.0).floor()),
+                    px(4.0 + (r(i, 3) * 12.0).floor()),
+                );
                 let bx = (r(i, 4) * w as f32) as i64;
                 let src = out.clone();
                 for y in y0..(y0 + bh).min(hi) {
@@ -319,7 +329,12 @@ static GLITCH_META: EffectMeta = meta(
     )],
 );
 effect!(Glitch, GLITCH_META, |img, ctx, p| {
-    let broken = corrupt(img, p.num("glitchIntensity") as u32 * 3, ctx.seed);
+    let broken = corrupt(
+        img,
+        p.num("glitchIntensity") as u32 * 3,
+        ctx.seed,
+        ctx.scale,
+    );
     diffuse(&broken, ctx.palette, false, 1.0, &Fixed(FS_TAPS.to_vec()))
 });
 
@@ -356,6 +371,7 @@ static OM_META: EffectMeta = meta(
 );
 effect!(OrderedModulation, OM_META, |img, ctx, p| {
     let ls = p.num("lineScale") as f32;
+    let k = ctx.scale;
     let o = LineOpts {
         serpentine: true,
         ..Default::default()
@@ -366,8 +382,8 @@ effect!(OrderedModulation, OM_META, |img, ctx, p| {
         &o,
         |_, _, _| 1.0,
         |x, y| {
-            let i =
-                (x as i64 + ((y as f32 * 0.15).sin() * ls).round() as i64).rem_euclid(8) as usize;
+            let i = (x as i64 + ((y as f32 * 0.15 / k).sin() * ls * k).round() as i64).rem_euclid(8)
+                as usize;
             ((B8[i] + 0.5) / 8.0 - 0.5) * (0.3 + 0.03 * ls)
         },
     )
@@ -537,7 +553,7 @@ effect!(Waveform, WF_META, |img, ctx, p| {
         &util::luma_buf(img),
         w,
         h,
-        0.6 + 0.25 * p.num("waveDensity") as f32,
+        (0.6 + 0.25 * p.num("waveDensity") as f32) / ctx.scale,
     );
     threshold(img, ctx, |x, y| {
         (0.5 + 0.5 * ph[(y * w + x) as usize].sin()).min(0.999)
@@ -562,11 +578,12 @@ effect!(WaveformAlt, WFA_META, |img, ctx, p| {
     let b = p.num("modulationBlend") as f32 / 20.0;
     let l = util::luma_buf(img);
     let g = util::sobel(&l, w, h);
-    let ph = fm_phase(&l, w, h, 0.85);
+    let k = ctx.scale;
+    let ph = fm_phase(&l, w, h, 0.85 / k);
     threshold(img, ctx, |x, y| {
         let i = (y * w + x) as usize;
-        let phase = ph[i] * (1.0 - b) + 0.85 * y as f32 * b;
-        let amp = 1.0 - b + b * (0.4 + g[i] * 3.0).min(1.0);
+        let phase = ph[i] * (1.0 - b) + 0.85 * y as f32 / k * b;
+        let amp = 1.0 - b + b * (0.4 + g[i] * 3.0 * k).min(1.0);
         (0.5 + 0.5 * amp * phase.sin()).clamp(0.0, 0.999)
     })
 });
@@ -591,8 +608,8 @@ mod tests {
         let img = Image::from_fn(64, 64, |x, y| {
             Rgba([(x * 4) as u8, (y * 4) as u8, 128, 255])
         });
-        assert!(corrupt(&img, 9, 1) == corrupt(&img, 9, 1));
-        assert!(corrupt(&img, 9, 1) != img);
-        assert!(corrupt(&img, 0, 1) == img);
+        assert!(corrupt(&img, 9, 1, 1.0) == corrupt(&img, 9, 1, 1.0));
+        assert!(corrupt(&img, 9, 1, 1.0) != img);
+        assert!(corrupt(&img, 0, 1, 1.0) == img);
     }
 }

@@ -23,19 +23,22 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// 5×5 bilateral filter, mixed with the original by `amount` (0..1).
-fn denoise(buf: &[[f32; 3]], w: u32, h: u32, amount: f32) -> Buf {
+/// 5×5 bilateral filter (`k` times wider on a `k` times larger image), mixed with the
+/// original by `amount` (0..1).
+fn denoise(buf: &[[f32; 3]], w: u32, h: u32, amount: f32, k: f32) -> Buf {
     let (w, h) = (w as i64, h as i64);
     let sr = 0.02 + 0.3 * amount;
-    let (is2, ir2) = (1.0 / (2.0 * 1.5f32 * 1.5), 1.0 / (2.0 * sr * sr));
+    let ss = 1.5 * k;
+    let reach = (2.0 * k).round().max(1.0) as i64;
+    let (is2, ir2) = (1.0 / (2.0 * ss * ss), 1.0 / (2.0 * sr * sr));
     (0..w * h)
         .into_par_iter()
         .map(|i| {
             let (x, y) = (i % w, i / w);
             let c = buf[i as usize];
             let (mut acc, mut ws) = ([0.0f32; 3], 0.0f32);
-            for dy in -2..=2i64 {
-                for dx in -2..=2i64 {
+            for dy in -reach..=reach {
+                for dx in -reach..=reach {
                     let (sx, sy) = ((x + dx).clamp(0, w - 1), (y + dy).clamp(0, h - 1));
                     let q = buf[(sy * w + sx) as usize];
                     let d2 = (0..3).map(|k| (q[k] - c[k]).powi(2)).sum::<f32>();
@@ -131,8 +134,22 @@ pub fn apply_adjustments_with(
     a: &Adjustments,
     accel: Option<&dyn crate::Accel>,
 ) -> Image {
+    apply_adjustments_at(img, a, accel, 1.0)
+}
+
+/// The same on an image `k` times larger than the one the settings were made for: blur,
+/// sharpen and denoise radii grow `k` times (on the CPU then, the accelerator knows only 1×).
+pub fn apply_adjustments_at(
+    img: &Image,
+    a: &Adjustments,
+    accel: Option<&dyn crate::Accel>,
+    k: f32,
+) -> Image {
     if a.is_identity() {
         return img.clone();
+    }
+    if k != 1.0 {
+        return adjustments_k(img, a, k);
     }
     accel
         .and_then(|x| x.adjust(img, a))
@@ -140,19 +157,23 @@ pub fn apply_adjustments_with(
 }
 
 pub fn apply_adjustments(img: &Image, a: &Adjustments) -> Image {
+    adjustments_k(img, a, 1.0)
+}
+
+fn adjustments_k(img: &Image, a: &Adjustments, k: f32) -> Image {
     if a.is_identity() || img.width() == 0 || img.height() == 0 {
         return img.clone();
     }
     let (w, h) = img.dimensions();
     let mut buf = to_f32_buf(img);
     if a.denoise > 0.0 {
-        buf = denoise(&buf, w, h, (a.denoise / 100.0).min(1.0));
+        buf = denoise(&buf, w, h, (a.denoise / 100.0).min(1.0), k);
     }
     if a.blur > 0.0 {
-        buf = gaussian_rgb(&buf, w, h, a.blur / 10.0);
+        buf = gaussian_rgb(&buf, w, h, a.blur / 10.0 * k);
     }
     if a.sharpen > 0.0 {
-        let soft = gaussian_rgb(&buf, w, h, 1.0);
+        let soft = gaussian_rgb(&buf, w, h, k);
         let s = a.sharpen / 50.0;
         buf.par_iter_mut().zip(soft.par_iter()).for_each(|(c, b)| {
             *c = [0, 1, 2].map(|k| (c[k] + (c[k] - b[k]) * s).clamp(0.0, 1.0));

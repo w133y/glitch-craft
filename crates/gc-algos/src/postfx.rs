@@ -186,7 +186,7 @@ pub fn glow_plan(g: &EpsilonGlow, w: u32, h: u32) -> Option<GlowPlan> {
         return None;
     }
     let (t, s) = (g.threshold / 100.0, g.threshold_smoothing / 100.0);
-    let radius = g.radius.clamp(1.0, 200.0);
+    let radius = g.radius.clamp(1.0, 200.0 * 16.0);
     let aspect = (g.aspect / 100.0).clamp(0.25, 4.0);
     // The longest semi-axis of the kernel ellipse; the downscale is chosen so it is ≤ 12 cells.
     let reach = radius * aspect.max(1.0);
@@ -319,7 +319,34 @@ pub fn apply_post_with(
     seed: u64,
     accel: Option<&dyn crate::Accel>,
 ) -> Image {
-    let mut out = crate::adjust::apply_adjustments_with(img, &p.adjust, accel);
+    apply_post_at(img, p, seed, accel, 1.0)
+}
+
+/// Post-processing on an image `k` times larger than the one the settings were made for:
+/// shifts and radii in pixels grow `k` times, the glow keeps its brightness.
+pub fn apply_post_at(
+    img: &Image,
+    p: &PostFx,
+    seed: u64,
+    accel: Option<&dyn crate::Accel>,
+    k: f32,
+) -> Image {
+    let scaled;
+    let p = if k == 1.0 {
+        p
+    } else {
+        let mut q = p.clone();
+        q.chromatic.max_displace *= k;
+        q.jpeg.block_shift *= k;
+        q.glow.radius *= k;
+        if !q.glow.radius_compensation {
+            // Without compensation the energy grows as radius² — keep it as at 1×.
+            q.glow.intensity /= k * k;
+        }
+        scaled = q;
+        &scaled
+    };
+    let mut out = crate::adjust::apply_adjustments_at(img, &p.adjust, accel, k);
     if p.tint.enabled {
         out = accel
             .and_then(|a| a.tint(&out, &p.tint))

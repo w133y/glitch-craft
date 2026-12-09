@@ -40,10 +40,10 @@ static BLOCK_TONE_META: EffectMeta = meta(
     "block-tone",
     "Block Tone",
     "Square clustered dots that grow with tone.",
-    &[slider("dotSize", "Dot Size", 4.0, 30.0, 1.0, 4.0)],
+    &[slider("dotSize", "Dot Size", 4.0, 30.0, 1.0, 4.0).px()],
 );
 effect!(BlockTone, BLOCK_TONE_META, |img, ctx, p| {
-    let s = p.num("dotSize") as u32;
+    let s = (p.num("dotSize").round() as u32).max(1);
     let m = cell_matrix(s, |dx, dy| {
         dx.abs().max(dy.abs()) + 1e-3 * (dx * dx + dy * dy)
     });
@@ -54,7 +54,7 @@ static CAMO_META: EffectMeta = meta(
     "camo",
     "Camo",
     "Organic camouflage blotches driven by fractal noise.",
-    &[slider("density", "Density", 3.0, 100.0, 1.0, 30.0)],
+    &[slider("density", "Density", 3.0, 100.0, 1.0, 30.0).px()],
 );
 effect!(Camo, CAMO_META, |img, ctx, p| {
     let d = p.num("density") as f32;
@@ -78,10 +78,11 @@ static CHECKERS_META: EffectMeta = meta(
 );
 effect!(Checkers, CHECKERS_META, |img, ctx, p| {
     let s = match p.text("checkersSize") {
-        "small" => 2,
-        "large" => 8,
-        _ => 4,
+        "small" => 2.0,
+        "large" => 8.0,
+        _ => 4.0,
     };
+    let s = (ctx.px(s).round() as u32).max(1);
     let m = bayer(2);
     threshold(img, ctx, |x, y| {
         m[(((y / s) % 2) * 2 + (x / s) % 2) as usize]
@@ -95,20 +96,23 @@ static CROSSHATCH_META: EffectMeta = meta(
     &[slider("lineSpacing", "Line Spacing", 1.0, 20.0, 1.0, 1.0)],
 );
 effect!(Crosshatch, CROSSHATCH_META, |img, ctx, p| {
-    let s = p.num("lineSpacing") as i64 + 3;
+    // Spacing and line width (1 px at 1×) grow with the resolution.
+    let s = (ctx.px(p.num("lineSpacing") as f32 + 3.0).round() as i64).max(2);
+    let th = (ctx.px(1.0).round() as i64).clamp(1, s - 1);
+    let on = |v: i64| v.rem_euclid(s) < th;
     threshold(img, ctx, |x, y| {
         let (x, y) = (x as i64, y as i64);
         let mut t: f32 = 0.999;
-        if (x + y) % s == 0 {
+        if on(x + y) {
             t = t.min(0.19);
         }
-        if (x - y).rem_euclid(s) == 0 {
+        if on(x - y) {
             t = t.min(0.39);
         }
-        if y % s == s / 2 {
+        if on(y - s / 2) {
             t = t.min(0.59);
         }
-        if x % s == s / 2 {
+        if on(x - s / 2) {
             t = t.min(0.79);
         }
         t
@@ -122,7 +126,7 @@ static DIAMOND_META: EffectMeta = meta(
     &[slider("period", "Pattern Period", 1.0, 20.0, 1.0, 8.0)],
 );
 effect!(Diamond, DIAMOND_META, |img, ctx, p| {
-    let c = 2 * p.num("period") as u32 + 2;
+    let c = (ctx.px(2.0 * p.num("period") as f32 + 2.0).round() as u32).max(1);
     let m = cell_matrix(c, |dx, dy| dx.abs() + dy.abs() + 1e-3 * (dx * dx + dy * dy));
     threshold(img, ctx, |x, y| m[((y % c) * c + x % c) as usize])
 });
@@ -134,11 +138,12 @@ static GRIDLOCK_META: EffectMeta = meta(
     &[],
 );
 effect!(Gridlock, GRIDLOCK_META, |img, ctx, _p| {
+    let s = (ctx.px(8.0).round() as u32).max(1);
     threshold(img, ctx, |x, y| {
-        if (x / 8 + y / 8) % 2 == 0 {
-            ((x % 8) as f32 + 0.5) / 8.0
+        if (x / s + y / s).is_multiple_of(2) {
+            ((x % s) as f32 + 0.5) / s as f32
         } else {
-            ((y % 8) as f32 + 0.5) / 8.0
+            ((y % s) as f32 + 0.5) / s as f32
         }
     })
 });
@@ -147,7 +152,7 @@ static PRINT_META: EffectMeta = meta(
     "print-pattern",
     "Print Pattern",
     "Classic 45° offset-print screen.",
-    &[slider("dotScale", "Dot Scale", 3.0, 20.0, 1.0, 8.0)],
+    &[slider("dotScale", "Dot Scale", 3.0, 20.0, 1.0, 8.0).px()],
 );
 effect!(PrintPattern, PRINT_META, |img, ctx, p| {
     let s = p.num("dotScale") as f32;

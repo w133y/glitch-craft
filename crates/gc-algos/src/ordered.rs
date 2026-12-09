@@ -208,7 +208,7 @@ impl Effect for BitTone {
         &BIT_TONE_META
     }
     fn apply(&self, img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image {
-        let cell = 2 * p.num("dotSize") as u32 + 2;
+        let cell = (ctx.px(2.0 * p.num("dotSize") as f32 + 2.0).round() as u32).max(1);
         let m = cell_matrix(cell, |dx, dy| dx * dx + dy * dy);
         threshold(img, ctx, |x, y| m[((y % cell) * cell + x % cell) as usize])
     }
@@ -219,14 +219,14 @@ static MOSAIC_META: EffectMeta = meta(
     "mosaic",
     "Mosaic",
     "Block-averaged tiles dithered with a Bayer pattern per tile.",
-    &[slider("blockSize", "Block Size", 1.0, 50.0, 1.0, 10.0)],
+    &[slider("blockSize", "Block Size", 1.0, 50.0, 1.0, 10.0).px()],
 );
 impl Effect for Mosaic {
     fn meta(&self) -> &EffectMeta {
         &MOSAIC_META
     }
     fn apply(&self, img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image {
-        let bs = p.num("blockSize") as u32;
+        let bs = (p.num("blockSize").round() as u32).max(1);
         let blocks =
             util::upscale_nearest(&util::downscale_box(img, bs), img.width(), img.height(), bs);
         let blocks = Image::from_fn(img.width(), img.height(), |x, y| {

@@ -39,6 +39,7 @@ pub fn shape_grid(
     bg: Rgb,
     inside: impl Fn(f32, f32, f32) -> bool + Sync,
 ) -> Image {
+    let cell = ctx.px(cell);
     let block = (cell.round() as u32).max(1);
     let avg = util::downscale_box(img, block);
     let (s, c) = angle_deg.to_radians().sin_cos();
@@ -126,7 +127,8 @@ static SQUARE_META: EffectMeta = meta(
 shape!(SquareMosaic, SQUARE_META, |img, ctx, _p| {
     let bg = util::darkest_lightest(ctx.palette).0;
     shape_grid(img, ctx, 8.0, 0.0, bg, |u, v, _| {
-        u.abs().max(v.abs()) < 0.42
+        // 0.375: the same pixels as before at 1× (6 of 8), and the same share at any scale.
+        u.abs().max(v.abs()) < 0.375
     })
 });
 

@@ -1120,7 +1120,7 @@ static ASCII_META: EffectMeta = EffectMeta {
         text("text", "Text", "GLITCH CRAFT ", 2000, true),
         toggle("repeat", "Repeat Text", true),
         slider("threshold", "Text Threshold", 0.0, 100.0, 1.0, 25.0),
-        slider("cellSize", "Cell Size", 4.0, 64.0, 1.0, 12.0),
+        slider("cellSize", "Cell Size", 4.0, 64.0, 1.0, 12.0).px(),
         toggle("autoLevels", "Auto Levels", true),
         slider("brightness", "Brightness", -100.0, 100.0, 1.0, 0.0),
         dropdown("color", "Color", &["palette", "image", "mono"], "palette"),
@@ -1201,7 +1201,7 @@ static SHAPE_META: EffectMeta = EffectMeta {
         dropdown("source", "Source", &["symbol", "image"], "symbol"),
         text("symbol", "Symbol", "★", 4, false),
         file("image", "Image", FileKind::Image),
-        slider("cellSize", "Cell Size", 4.0, 96.0, 1.0, 16.0),
+        slider("cellSize", "Cell Size", 4.0, 96.0, 1.0, 16.0).px(),
         toggle("sizeByBrightness", "Size by Brightness", true),
         slider("minSize", "Min Size", 0.0, 100.0, 1.0, 10.0),
         slider("maxSize", "Max Size", 10.0, 150.0, 1.0, 100.0),
@@ -1590,6 +1590,7 @@ mod tests {
             seed: 1,
             phase: 0.0,
             accel: None,
+            scale: 1.0,
         };
         let sg = defaults(SHAPE_META.controls)
             .with("background", "black")
@@ -1626,6 +1627,7 @@ mod tests {
             seed: 1,
             phase: 0.0,
             accel: None,
+            scale: 1.0,
         };
         let out = Ascii.apply(&grad(64, 32), &ctx, &p);
         assert_eq!(out.dimensions(), (64, 32));
@@ -1639,6 +1641,7 @@ mod tests {
             seed: 3,
             phase: 0.0,
             accel: None,
+            scale: 1.0,
         };
         let p = defaults(SHAPE_META.controls)
             .with("background", "black")

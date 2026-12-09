@@ -34,6 +34,7 @@ pub use effect::{Category, Effect, EffectCtx, EffectMeta, Features};
 pub use pipeline::{EffectSettings, run, run_with};
 pub use registry::{all, get};
 pub use render::{
-    RenderStats, Rendered, Renderer, apply_effect_instance, apply_effect_instance_with,
+    RenderStats, Rendered, Renderer, apply_effect_instance, apply_effect_instance_at,
+    apply_effect_instance_with,
 };
 pub use sanitize::sanitize_layers;

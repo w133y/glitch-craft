@@ -90,7 +90,7 @@ fn orb_layer(img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image {
 }
 
 const COUNT: ControlDef = slider("orbCount", "Orb Count", 1.0, 50.0, 1.0, 8.0);
-const SIZE: ControlDef = slider("orbSize", "Orb Size", 10.0, 400.0, 10.0, 80.0);
+const SIZE: ControlDef = slider("orbSize", "Orb Size", 10.0, 400.0, 10.0, 80.0).px();
 const INTENSITY: ControlDef = slider("orbIntensity", "Orb Intensity", 0.0, 100.0, 5.0, 60.0);
 const RANDOM: ControlDef = slider("orbRandom", "Orb Random", 0.0, 100.0, 1.0, 0.0);
 const OFFSET: ControlDef = slider("orbOffset", "Orb Offset", -100.0, 100.0, 1.0, 0.0);

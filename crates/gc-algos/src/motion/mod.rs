@@ -320,6 +320,7 @@ mod tests {
             seed: 5,
             phase,
             accel: None,
+            scale: 1.0,
         };
         e.apply(img, &ctx, &defaults(e.meta().controls))
     }
@@ -369,6 +370,7 @@ mod tests {
                 seed: 5,
                 phase: 0.37,
                 accel: None,
+                scale: 1.0,
             };
             let out = e.apply(&img, &ctx, &q);
             assert_eq!(out.dimensions(), img.dimensions(), "{}", m.id);

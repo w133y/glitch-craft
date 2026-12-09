@@ -101,11 +101,37 @@ pub enum FileKind {
     Image,
 }
 
+/// How a slider's value relates to image resolution: what happens to it when the
+/// image is re-rendered k times larger (high-quality export).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unit {
+    /// Not tied to resolution (a strength, an angle, a count of things on the whole picture).
+    Plain,
+    /// A length in pixels: multiplied by k.
+    Px,
+    /// Per pixel (a frequency, a density of lines): divided by k.
+    PerPx,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct ControlDef {
     pub id: &'static str,
     pub label: &'static str,
     pub control: Control,
+    pub unit: Unit,
+}
+
+impl ControlDef {
+    /// Marks the slider as a length in pixels.
+    pub const fn px(mut self) -> Self {
+        self.unit = Unit::Px;
+        self
+    }
+    /// Marks the slider as a per-pixel quantity (a frequency).
+    pub const fn per_px(mut self) -> Self {
+        self.unit = Unit::PerPx;
+        self
+    }
 }
 
 pub const fn slider(
@@ -119,6 +145,7 @@ pub const fn slider(
     ControlDef {
         id,
         label,
+        unit: Unit::Plain,
         control: Control::Slider {
             min,
             max,
@@ -131,6 +158,7 @@ pub const fn toggle(id: &'static str, label: &'static str, default: bool) -> Con
     ControlDef {
         id,
         label,
+        unit: Unit::Plain,
         control: Control::Toggle { default },
     }
 }
@@ -143,6 +171,7 @@ pub const fn dropdown(
     ControlDef {
         id,
         label,
+        unit: Unit::Plain,
         control: Control::Dropdown { options, default },
     }
 }
@@ -150,6 +179,7 @@ pub const fn dial(id: &'static str, label: &'static str, default: f64) -> Contro
     ControlDef {
         id,
         label,
+        unit: Unit::Plain,
         control: Control::Dial { default },
     }
 }
@@ -163,6 +193,7 @@ pub const fn text(
     ControlDef {
         id,
         label,
+        unit: Unit::Plain,
         control: Control::Text {
             default,
             max_len,
@@ -174,6 +205,7 @@ pub const fn file(id: &'static str, label: &'static str, kind: FileKind) -> Cont
     ControlDef {
         id,
         label,
+        unit: Unit::Plain,
         control: Control::File { kind },
     }
 }
@@ -234,6 +266,24 @@ pub fn sanitize(defs: &[ControlDef], p: &ParamMap) -> ParamMap {
     )
 }
 
+/// Adapts already sanitized values to an image `k` times larger: pixel lengths grow,
+/// per-pixel quantities shrink. The result may leave the slider range on purpose.
+pub fn rescale(defs: &[ControlDef], p: &mut ParamMap, k: f64) {
+    if k == 1.0 {
+        return;
+    }
+    for d in defs {
+        let f = match d.unit {
+            Unit::Plain => continue,
+            Unit::Px => k,
+            Unit::PerPx => 1.0 / k,
+        };
+        if let Some(ParamValue::Num(v)) = p.0.get_mut(d.id) {
+            *v *= f;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -256,6 +306,20 @@ mod tests {
         assert_eq!(p.num("angle"), 45.0);
         assert_eq!(p.text("chars"), " .#");
         assert_eq!(p.text("font"), "");
+    }
+
+    #[test]
+    fn rescale_grows_lengths_and_shrinks_frequencies() {
+        const UNITS: &[ControlDef] = &[
+            slider("cell", "Cell", 1.0, 10.0, 1.0, 4.0).px(),
+            slider("freq", "Freq", 0.0, 1.0, 0.01, 0.5).per_px(),
+            slider("mix", "Mix", 0.0, 1.0, 0.01, 0.5),
+        ];
+        let mut p = defaults(UNITS);
+        rescale(UNITS, &mut p, 4.0);
+        assert_eq!(p.num("cell"), 16.0);
+        assert_eq!(p.num("freq"), 0.125);
+        assert_eq!(p.num("mix"), 0.5);
     }
 
     #[test]

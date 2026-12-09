@@ -439,10 +439,12 @@ impl Effect for Gaussian {
 struct CrackSource {
     amount: f32,
     seed: u64,
+    /// Noise scale, px (24 at 1×).
+    scale: f32,
 }
 impl KernelSource for CrackSource {
     fn taps(&self, x: u32, y: u32, _lum: f32, out: &mut Vec<Tap>) {
-        let n = util::fbm(x as f32 / 24.0, y as f32 / 24.0, self.seed, 3);
+        let n = util::fbm(x as f32 / self.scale, y as f32 / self.scale, self.seed, 3);
         let k = if (n - 0.5).abs() < 0.035 {
             1.0 - self.amount
         } else {
@@ -472,6 +474,7 @@ impl Effect for Cracked {
             &CrackSource {
                 amount: p.num("cracked") as f32 / 100.0,
                 seed: ctx.seed,
+                scale: ctx.px(24.0),
             },
         )
     }
@@ -481,6 +484,8 @@ impl Effect for Cracked {
 struct FractalSource {
     strength: f32,
     seed: u64,
+    /// Noise scale, px (16 at 1×).
+    scale: f32,
 }
 impl KernelSource for FractalSource {
     fn taps(&self, x: u32, y: u32, _lum: f32, out: &mut Vec<Tap>) {
@@ -491,8 +496,8 @@ impl KernelSource for FractalSource {
         let start = out.len();
         for (i, &(dx, dy, w)) in FS_TAPS.iter().enumerate() {
             let n = util::fbm(
-                x as f32 / 16.0,
-                y as f32 / 16.0,
+                x as f32 / self.scale,
+                y as f32 / self.scale,
                 self.seed.wrapping_add(i as u64 * 7919),
                 4,
             );
@@ -527,6 +532,7 @@ impl Effect for Fractal {
             &FractalSource {
                 strength: p.num("strength") as f32 / 100.0,
                 seed: ctx.seed,
+                scale: ctx.px(16.0),
             },
         )
     }

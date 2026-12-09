@@ -274,7 +274,9 @@ impl Effect for Penrose {
             let f = |q: (f64, f64)| (q.0 as f32, q.1 as f32);
             let (a, b, c) = (f(t.a), f(t.b), f(t.c));
             let m = ((b.0 + c.0) * 0.5, (b.1 + c.1) * 0.5);
-            let key = hash2((m.0 * 4.0) as i32 as u32, (m.1 * 4.0) as i32 as u32, seed);
+            // The tile key is taken in 1× pixels so a larger render keeps the same colours.
+            let kq = 4.0 / ctx.scale;
+            let key = hash2((m.0 * kq) as i32 as u32, (m.1 * kq) as i32 as u32, seed);
             let ph = rgb3(src.sample(m.0, m.1));
             let base = if t.thick { 0.72 } else { 0.38 };
             let tt = (base + (key - 0.5) * var * 0.5).clamp(0.0, 1.0);
@@ -789,7 +791,7 @@ impl Effect for ParticleFlow {
         let n = (200.0 + pct(p, "particles").powf(1.3) * 5000.0) as usize;
         let steps = (10.0 + pct(p, "length") * 190.0) as usize;
         let st = side * 0.003;
-        let r = side * (0.0006 + 0.004 * pct(p, "width")) + 0.5;
+        let r = side * (0.0006 + 0.004 * pct(p, "width")) + ctx.px(0.5);
         let t = ctx.phase * speed_of(p);
         let mode = p.text("color");
         let pal = ramp_colors(ctx.palette);
@@ -1104,7 +1106,7 @@ impl Effect for Venation {
             let pi = parent[i];
             cnt[pi] += cnt[i];
         }
-        let r0 = side * 0.0005 * (0.4 + 1.6 * pct(p, "thickness")) + 0.35;
+        let r0 = side * 0.0005 * (0.4 + 1.6 * pct(p, "thickness")) + ctx.px(0.35);
         let mut cov = vec![0.0f32; w * h];
         for i in 1..nodes.len() {
             let r = (r0 * cnt[i].powf(0.42)).min(side * 0.02);
@@ -1182,7 +1184,7 @@ impl Effect for HoloGrid {
                 // Hologram film: rainbow bands and lines.
                 let sheen = thin_film(px / wf * 1.2 + py / hf * 0.7 + wob);
                 c = screen(c, sheen.map(|k| k * iri * 0.22));
-                let scan = 0.5 + 0.5 * (py * TAU / (side / 180.0).max(2.0)).cos();
+                let scan = 0.5 + 0.5 * (py * TAU / (side / 180.0).max(ctx.px(2.0))).cos();
                 c = c.map(|k| k * (1.0 - 0.12 * scan));
                 return screen(c, alt.map(|k| k * horizon_glow));
             }
@@ -1356,7 +1358,7 @@ impl Effect for ProceduralPaper {
         let mut darkf = vec![0.0f32; w * h];
         let mut rng = Rng::new(seed ^ 0xF1B);
         let nf = (fib * 3500.0 * (wf * hf) / (side * side)) as usize;
-        let fr = side * 0.0004 + 0.35;
+        let fr = side * 0.0004 + ctx.px(0.35);
         for i in 0..nf {
             let (mut x, mut y) = (rng.f() * wf, rng.f() * hf);
             let mut a = rng.f() * TAU;
@@ -1384,7 +1386,7 @@ impl Effect for ProceduralPaper {
                 [r(2) * wf, r(3) * hf, a.cos(), a.sin()]
             })
             .collect();
-        let lp = (side * 0.006).max(2.0);
+        let lp = (side * 0.006).max(ctx.px(2.0));
         let cp = side * 0.09;
         render(img, |x, y| {
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
@@ -1463,6 +1465,7 @@ mod tests {
             seed: 6,
             phase,
             accel: None,
+            scale: 1.0,
         };
         let all: Vec<_> = registry::all()
             .iter()

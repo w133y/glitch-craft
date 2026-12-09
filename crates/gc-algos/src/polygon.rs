@@ -57,25 +57,23 @@ pub fn hex_key(x: u32, y: u32, r: f32) -> Key {
 }
 
 /// A prismatic pentagonal "house" tiling: pairs of rows of height 2H, width W,
-/// roof height A. The upper row — roofs down, the lower — roofs up.
-pub fn penta_key(x: u32, y: u32, vertical: bool) -> Key {
-    const W: f32 = 14.0;
-    const H: f32 = 9.0;
-    const A: f32 = 3.0;
+/// roof height A (all `k` times larger). The upper row — roofs down, the lower — roofs up.
+pub fn penta_key(x: u32, y: u32, vertical: bool, k: f32) -> Key {
+    let (w, h, a) = (14.0 * k, 9.0 * k, 3.0 * k);
     let (px, py) = if vertical {
         (y as f32 + 0.5, x as f32 + 0.5)
     } else {
         (x as f32 + 0.5, y as f32 + 0.5)
     };
-    let band = (py / (2.0 * H)).floor();
-    let ly = py - band * 2.0 * H;
-    let f = px / W - (px / W).floor();
+    let band = (py / (2.0 * h)).floor();
+    let ly = py - band * 2.0 * h;
+    let f = px / w - (px / w).floor();
     let tri = 1.0 - (2.0 * f - 1.0).abs();
-    let yb = H + A * (1.0 - 2.0 * tri);
+    let yb = h + a * (1.0 - 2.0 * tri);
     if ly < yb {
-        (((px + W / 2.0) / W).floor() as i64, band as i64, 0)
+        (((px + w / 2.0) / w).floor() as i64, band as i64, 0)
     } else {
-        ((px / W).floor() as i64, band as i64, 1)
+        ((px / w).floor() as i64, band as i64, 1)
     }
 }
 
@@ -141,7 +139,8 @@ impl Effect for TriPoly {
         &TRI_META
     }
     fn apply(&self, img: &Image, ctx: &EffectCtx, _p: &ParamMap) -> Image {
-        util::fill_cells(img, ctx.palette, |x, y| tri_key(x, y, CELL, CELL * 0.866))
+        let s = ctx.px(CELL);
+        util::fill_cells(img, ctx.palette, |x, y| tri_key(x, y, s, s * 0.866))
     }
 }
 
@@ -152,7 +151,8 @@ impl Effect for HexaPoly {
         &HEXA_META
     }
     fn apply(&self, img: &Image, ctx: &EffectCtx, _p: &ParamMap) -> Image {
-        util::fill_cells(img, ctx.palette, |x, y| hex_key(x, y, CELL * 0.6))
+        let r = ctx.px(CELL * 0.6);
+        util::fill_cells(img, ctx.palette, |x, y| hex_key(x, y, r))
     }
 }
 
@@ -169,7 +169,8 @@ impl Effect for PentaPoly {
     }
     fn apply(&self, img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image {
         let v = p.flag("vertical");
-        util::fill_cells(img, ctx.palette, |x, y| penta_key(x, y, v))
+        let k = ctx.scale;
+        util::fill_cells(img, ctx.palette, |x, y| penta_key(x, y, v, k))
     }
 }
 
@@ -191,7 +192,8 @@ impl Effect for LowPoly {
     }
     fn apply(&self, img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image {
         let kind = p.text("triangleType").to_string();
-        util::fill_cells(img, ctx.palette, |x, y| low_poly_key(&kind, x, y, CELL))
+        let s = ctx.px(CELL);
+        util::fill_cells(img, ctx.palette, |x, y| low_poly_key(&kind, x, y, s))
     }
 }
 
@@ -228,8 +230,8 @@ mod tests {
     fn every_layout_fills_cells_uniformly() {
         assert_cells_uniform("tri", |x, y| tri_key(x, y, 16.0, 13.9));
         assert_cells_uniform("hex", |x, y| hex_key(x, y, 9.6));
-        assert_cells_uniform("penta", |x, y| penta_key(x, y, false));
-        assert_cells_uniform("penta-v", |x, y| penta_key(x, y, true));
+        assert_cells_uniform("penta", |x, y| penta_key(x, y, false, 1.0));
+        assert_cells_uniform("penta-v", |x, y| penta_key(x, y, true, 1.0));
         for k in LOW_POLY_KINDS {
             assert_cells_uniform(k, |x, y| low_poly_key(k, x, y, 16.0));
         }

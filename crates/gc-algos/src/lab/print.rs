@@ -3,7 +3,7 @@
 //! lithography, impressionist strokes, embossing and outlines.
 use super::{
     Src, TAU, blur1, c3, contrast, gauss, gradient, luma, luma_of, mix3, pct, ramp, ramp_colors,
-    render, smoothstep,
+    render, slope, smoothstep,
 };
 use crate::util::{fbm, hash2, value_noise};
 use crate::{Category, Effect, EffectCtx, EffectMeta, Features};
@@ -445,7 +445,7 @@ impl Effect for Woodblock {
         let src = Src::new(img);
         let rgb = crate::util::gaussian_rgb(&src.rgb_buf(), w, h, side / 250.0);
         let l: Vec<f32> = rgb.iter().map(|&c| luma(c)).collect();
-        let edges = gradient(&blur1(&l, wu, hu, side / 400.0), wu, hu);
+        let edges = slope(&blur1(&l, wu, hu, side / 400.0), wu, hu, ctx.scale);
         let n = p.num("blocks").round().clamp(2.0, 8.0) as f32;
         let key = pct(p, "keyLine");
         let grain = pct(p, "woodGrain");
@@ -628,7 +628,7 @@ impl Effect for InkWash {
         let fine = blur1(&l0, wu, hu, side / 500.0);
         let wide = blur1(&l0, wu, hu, side / 120.0);
         let (wash, dry, k) = (pct(p, "wash"), pct(p, "dryBrush"), pct(p, "contrast"));
-        let grad = gradient(&fine, wu, hu);
+        let grad = slope(&fine, wu, hu, ctx.scale);
         let seed = ctx.seed;
         render(img, |x, y| {
             let i = y as usize * wu + x as usize;
@@ -910,7 +910,7 @@ impl Effect for Lithograph {
             (c3(24, 22, 26), c3(236, 230, 214))
         };
         let seed = ctx.seed;
-        let gs = 1.0 + grit * side / 400.0;
+        let gs = ctx.px(1.0) + grit * side / 400.0;
         render(img, |x, y| {
             let i = y as usize * wu + x as usize;
             let (px, py) = (x as f32, y as f32);
@@ -964,7 +964,7 @@ impl Effect for Impressionist {
         let len = r * (1.0 + pct(p, "length") * 5.0);
         let jitter = pct(p, "jitter");
         let follow = pct(p, "follow");
-        let seed = ctx.seed;
+        let (seed, k) = (ctx.seed, ctx.scale);
         let mut out = base.clone();
         // Strokes on a grid with step ~r in a random (deterministic) order.
         let step = (r * 0.9).max(1.0);
@@ -1012,7 +1012,7 @@ impl Effect for Impressionist {
                     let a = (rt - d + 0.5).clamp(0.0, 1.0);
                     if a > 0.0 {
                         // Bristles: strips along the stroke.
-                        let bristle = 0.9 + 0.1 * hash2((d * 3.0) as u32, cxi ^ cyi, seed ^ 8);
+                        let bristle = 0.9 + 0.1 * hash2((d * 3.0 / k) as u32, cxi ^ cyi, seed ^ 8);
                         let o = &mut out[yy * wu + xx];
                         *o = mix3(*o, col.map(|v| v * bristle), a * 0.9);
                     }
@@ -1046,7 +1046,7 @@ impl Effect for Emboss {
         &EMBOSS_META
     }
 
-    fn apply(&self, img: &Image, _ctx: &EffectCtx, p: &ParamMap) -> Image {
+    fn apply(&self, img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image {
         if too_small(img) {
             return img.clone();
         }
@@ -1054,8 +1054,8 @@ impl Effect for Emboss {
         let (wu, hu) = (w as usize, h as usize);
         let side = w.min(h) as f32;
         let src = Src::new(img);
-        let l = blur1(&luma_of(&src), wu, hu, side / 700.0 + 0.5);
-        let grad = gradient(&l, wu, hu);
+        let l = blur1(&luma_of(&src), wu, hu, side / 700.0 + ctx.px(0.5));
+        let grad = slope(&l, wu, hu, ctx.scale);
         let mode = p.text("mode");
         let sign = if mode == "engrave" { -1.0 } else { 1.0 };
         let depth = pct(p, "depth") * 6.0;
@@ -1131,7 +1131,7 @@ impl Effect for EdgeLines {
         let src = Src::new(img);
         let detail = pct(p, "detail");
         let l = blur1(&luma_of(&src), wu, hu, side / 300.0 * (1.2 - detail));
-        let mag: Vec<f32> = gradient(&l, wu, hu)
+        let mag: Vec<f32> = slope(&l, wu, hu, ctx.scale)
             .into_iter()
             .map(|(gx, gy)| (gx * gx + gy * gy).sqrt())
             .collect();
@@ -1186,6 +1186,7 @@ mod tests {
             seed: 4,
             phase: 0.0,
             accel: None,
+            scale: 1.0,
         };
         let ids: Vec<_> = registry::all()
             .iter()

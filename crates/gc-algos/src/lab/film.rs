@@ -139,8 +139,8 @@ impl Effect for Film35 {
         );
         let seed = ctx.seed;
         let spots = leak_spots(wf, hf, seed, "random", 0.9);
-        let gsize = (side / 700.0).max(1.0);
-        let speck = (side / 500.0).max(1.0);
+        let gsize = (side / 700.0).max(ctx.px(1.0));
+        let speck = (side / 500.0).max(ctx.px(1.0));
         render(img, |x, y| {
             let s = src.at(x as i32, y as i32);
             let mut c = [s[0], s[1], s[2]];
@@ -213,7 +213,7 @@ impl Effect for FilmGrain {
         let amount = pct(p, "amount");
         let shadows = pct(p, "shadows");
         let side = img.width().min(img.height()) as f32;
-        let size = 1.0 + pct(p, "size") * 4.0 * (side / 800.0).max(0.5);
+        let size = ctx.px(1.0) + pct(p, "size") * 4.0 * (side / 800.0).max(ctx.px(0.5));
         let colour = p.flag("colour");
         let seed = ctx.seed;
         render(img, |x, y| {
@@ -378,7 +378,7 @@ impl Effect for BwVintage {
             pct(p, "vignette"),
             pct(p, "grain"),
         );
-        let gsize = (wf.min(hf) / 900.0).max(1.0);
+        let gsize = (wf.min(hf) / 900.0).max(ctx.px(1.0));
         let seed = ctx.seed;
         render(img, |x, y| {
             let s = src.at(x as i32, y as i32);
@@ -522,7 +522,7 @@ impl Effect for TonerTransfer {
         };
         let ink = c3(22, 20, 22);
         let seed = ctx.seed;
-        let dot = (side / 600.0).max(1.0);
+        let dot = (side / 600.0).max(ctx.px(1.0));
         render(img, |x, y| {
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
             let v = l[y as usize * wu + x as usize];
@@ -697,7 +697,7 @@ impl Effect for Thermal {
         let seed = ctx.seed;
         let (cx, cy) = (wf * 0.5, hf * 0.5);
         let arm = side * 0.05;
-        let thick = (side / 400.0).max(1.0);
+        let thick = (side / 400.0).max(ctx.px(1.0));
         render(img, |x, y| {
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
             let mut t = (l[y as usize * wu + x as usize] - lo) / (hi - lo);
@@ -789,6 +789,7 @@ mod tests {
             seed: 3,
             phase: 0.0,
             accel: None,
+            scale: 1.0,
         };
         for id in [
             "film-35mm",
@@ -821,6 +822,7 @@ mod tests {
             seed: 3,
             phase: 0.0,
             accel: None,
+            scale: 1.0,
         };
         for e in registry::all()
             .iter()

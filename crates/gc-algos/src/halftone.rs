@@ -56,7 +56,7 @@ static HALFTONE_META: EffectMeta = EffectMeta {
     },
     controls: &[
         dropdown("mode", "Color Mode", &["cmyk", "grayscale", "rgb"], "cmyk"),
-        slider("cellSize", "Cell Size", 3.0, 40.0, 1.0, 8.0),
+        slider("cellSize", "Cell Size", 3.0, 40.0, 1.0, 8.0).px(),
         dial("cyanAngle", "Cyan Angle", 15.0),
         dial("magentaAngle", "Magenta Angle", 75.0),
         dial("yellowAngle", "Yellow Angle", 0.0),

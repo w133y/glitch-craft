@@ -110,6 +110,17 @@ pub struct EffectCtx<'a> {
     pub phase: f32,
     /// GPU accelerator (if any); effects use it through the shared engines.
     pub accel: Option<&'a dyn crate::Accel>,
+    /// How many times larger the image is than the one the parameters were chosen on
+    /// (high-quality export). Sliders marked `px`/`per_px` are already adapted; an effect
+    /// multiplies its own fixed pixel sizes by it through `px`.
+    pub scale: f32,
+}
+
+impl EffectCtx<'_> {
+    /// A fixed length in pixels, adapted to the resolution.
+    pub fn px(&self, v: f32) -> f32 {
+        v * self.scale
+    }
 }
 
 pub trait Effect: Send + Sync {

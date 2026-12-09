@@ -42,7 +42,7 @@ static BEEHIVE_META: EffectMeta = meta(
     &[slider("cellSize", "Cell Size", 2.0, 40.0, 1.0, 8.0)],
 );
 effect!(Beehive, BEEHIVE_META, |img, ctx, p| {
-    let r = p.num("cellSize") as f32 * 0.6 + 1.0;
+    let r = ctx.px(p.num("cellSize") as f32 * 0.6 + 1.0);
     let means = util::mean_cells(img, |x, y| hex_key(x, y, r));
     let m = bayer(4);
     threshold(&means, ctx, |x, y| m[(y as usize % 4) * 4 + x as usize % 4])
@@ -66,10 +66,11 @@ effect!(Diagonal, DIAGONAL_META, |img, ctx, p| {
     let g = util::sobel(&util::luma_buf(img), w, h);
     let es = p.num("edgeSensitivity") as f32;
     let bg = util::darkest_lightest(ctx.palette).0;
+    let k = ctx.scale;
     util::map_pixels(img, |x, y, c| {
-        if g[(y * w + x) as usize] * es * 0.6 > 0.25 {
+        if g[(y * w + x) as usize] * es * 0.6 * k > 0.25 {
             ctx.palette.nearest(c)
-        } else if (x + y) % 4 == 0 {
+        } else if (((x + y) as f32 / k) as u32).is_multiple_of(4) {
             ordered_pick(ctx.palette, c, 0.5)
         } else {
             bg
@@ -97,13 +98,15 @@ static CONTOUR_META: EffectMeta = meta(
 );
 effect!(DisplaceContour, CONTOUR_META, |img, ctx, p| {
     let (w, h) = img.dimensions();
-    let l = util::box_blur(&util::luma_buf(img), w, h, p.num("smoothing") as u32);
+    let k = ctx.scale;
+    let radius = (p.num("smoothing") as f32 * k).round() as u32;
+    let l = util::box_blur(&util::luma_buf(img), w, h, radius);
     let disp = p.num("contourThreshold") as f32 / 100.0 * 12.0;
     let period = 4.0 * p.num("lineSpacing") as f32 + 3.0;
     let thick = p.num("lineMode") as f32;
     let bg = util::darkest_lightest(ctx.palette).0;
     util::map_pixels(img, |x, y, c| {
-        let yy = y as f32 + l[(y * w + x) as usize] * disp;
+        let yy = y as f32 / k + l[(y * w + x) as usize] * disp;
         if yy.rem_euclid(period) < thick {
             ctx.palette
                 .nearest([c[0] * 0.65 + 0.35, c[1] * 0.65 + 0.35, c[2] * 0.65 + 0.35])
@@ -128,14 +131,15 @@ static TOPO_META: EffectMeta = meta(
 );
 effect!(Topography, TOPO_META, |img, ctx, p| {
     let (w, h) = img.dimensions();
-    let l = util::box_blur(&util::luma_buf(img), w, h, 2);
+    let k = ctx.scale;
+    let l = util::box_blur(&util::luma_buf(img), w, h, (2.0 * k).round() as u32);
     let warp = p.num("warpIntensity") as f32 * 0.03;
     let (dark, light) = util::darkest_lightest(ctx.palette);
     let m = bayer(4);
     let seed = ctx.seed;
     util::map_pixels(img, |x, y, c| {
         let base = l[(y * w + x) as usize];
-        let lw = base + (util::fbm(x as f32 / 40.0, y as f32 / 40.0, seed, 3) - 0.5) * warp;
+        let lw = base + (util::fbm(x as f32 / 40.0 / k, y as f32 / 40.0 / k, seed, 3) - 0.5) * warp;
         if (lw * 12.0).rem_euclid(1.0) < 0.12 {
             if base < 0.35 { light } else { dark }
         } else {

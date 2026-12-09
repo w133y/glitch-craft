@@ -5,7 +5,7 @@
 //! bubble wrap, plasma arc, ferrofluid and cell division.
 use super::{
     Rng, Src, TAU, blur1, centre, gradient, hex_center, luma, luma_of, mix3, pct, render, screen,
-    smoothstep, stamp_segment, thin_film, voronoi,
+    site_cell, slope, smoothstep, stamp_segment, thin_film, voronoi,
 };
 use crate::motion::{frame_seed, pnoise, rnd, speed_of};
 use crate::util::{fbm, hash2, value_noise};
@@ -407,7 +407,8 @@ impl Effect for BismuthCrystals {
         render(img, |x, y| {
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
             let ((sx, sy), d1, d2) = voronoi(px, py, cell, seed);
-            let id = hash2(sx.to_bits(), sy.to_bits(), seed ^ 0xB1);
+            let (ix, iy) = site_cell((sx, sy), cell);
+            let id = hash2(ix, iy, seed ^ 0xB1);
             let a = (id - 0.5) * jitter * std::f32::consts::FRAC_PI_2;
             let (ca, sa) = (a.cos(), a.sin());
             let (dx, dy) = (px - sx, py - sy);
@@ -556,7 +557,7 @@ impl Effect for GoldSputter {
         let src = Src::new(img);
         let l0 = luma_of(&src);
         let l = blur1(&l0, w, h, side * 0.0015);
-        let g = gradient(&l, w, h);
+        let g = slope(&l, w, h, ctx.scale);
         let edges = pct(p, "edges");
         let shadow = pct(p, "shadow");
         let noise = pct(p, "noise");
@@ -587,7 +588,7 @@ impl Effect for GoldSputter {
                 // An info bar with a scale bar.
                 let (bx0, bx1) = (w as f32 * 0.72, w as f32 * 0.95);
                 let by = bar_top + bar_h * 0.5;
-                let th = (bar_h * 0.08).max(1.0);
+                let th = (bar_h * 0.08).max(ctx.px(1.0));
                 let on_bar = xf >= bx0 && xf <= bx1 && (yf - by).abs() <= th;
                 let tick = ((xf - bx0).abs() <= th || (xf - bx1).abs() <= th)
                     && (yf - by).abs() <= bar_h * 0.25;
@@ -695,8 +696,9 @@ impl Effect for MirrorIce {
             let edge = (d2 - d1).min((e2 - e1) * 1.6);
             let line = (1.0 - smoothstep(0.0, side * 0.0035, edge)) * cracks;
             let sh = side * 0.006 * cracks;
-            let ox = (hash2(sx.to_bits(), sy.to_bits(), seed) - 0.5) * sh;
-            let oy = (hash2(sy.to_bits(), sx.to_bits(), seed) - 0.5) * sh;
+            let (ix, iy) = site_cell((sx, sy), cell);
+            let ox = (hash2(ix, iy, seed) - 0.5) * sh;
+            let oy = (hash2(iy, ix, seed) - 0.5) * sh;
             let mut c = rgb3(src.sample(px + ox, py + oy));
             c = chill(c, tint);
             // Reflection: a flipped frame, stronger towards the bottom.
@@ -1539,12 +1541,12 @@ impl Effect for CryoCracks {
             let (qx, qy) = (px + jx, py + jy);
             let mut line = 0.0f32;
             let mut halo = 0.0f32;
-            let mut plate = (0.0, 0.0);
+            let mut plate = (0, 0);
             for lvl in 0..3 {
                 let cell = base * 0.4f32.powi(lvl);
                 let ((sx, sy), d1, d2) = voronoi(qx, qy, cell, seed ^ (lvl as u64 * 0x3C3));
                 if lvl == 0 {
-                    plate = (sx, sy);
+                    plate = site_cell((sx, sy), cell);
                 }
                 let wgt = match lvl {
                     0 => 1.0,
@@ -1557,8 +1559,8 @@ impl Effect for CryoCracks {
                 halo = halo.max((1.0 - smoothstep(lw, lw * 6.0, e)) * wgt);
             }
             let sh = side * 0.01 * depth;
-            let ox = (hash2(plate.0.to_bits(), plate.1.to_bits(), seed) - 0.5) * sh;
-            let oy = (hash2(plate.1.to_bits(), plate.0.to_bits(), seed ^ 9) - 0.5) * sh;
+            let ox = (hash2(plate.0, plate.1, seed) - 0.5) * sh;
+            let oy = (hash2(plate.1, plate.0, seed ^ 9) - 0.5) * sh;
             let mut c = rgb3(src.sample(px + ox, py + oy));
             c = chill(c, tint);
             c = c.map(|v| v * (1.0 - halo * 0.25 * depth));
@@ -2043,6 +2045,7 @@ mod tests {
             seed: 6,
             phase,
             accel: None,
+            scale: 1.0,
         };
         let all: Vec<_> = registry::all()
             .iter()
@@ -2081,6 +2084,7 @@ mod tests {
             seed: 1,
             phase: 0.0,
             accel: None,
+            scale: 1.0,
         };
         let e = registry::get("pixel-sort").unwrap();
         let out = e.apply(&img, &ctx, &defaults(e.meta().controls));

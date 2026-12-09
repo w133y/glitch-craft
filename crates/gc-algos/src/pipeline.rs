@@ -1,5 +1,5 @@
 use crate::{Effect, EffectCtx, util};
-use gc_core::{Image, ParamMap, params::sanitize};
+use gc_core::{Image, ParamMap, params, params::sanitize};
 use gc_palette::{Palette, find_builtin};
 
 #[derive(Clone, Debug)]
@@ -14,6 +14,9 @@ pub struct EffectSettings {
     pub seed: u64,
     /// Animation cycle phase 0…1.
     pub phase: f32,
+    /// How many times larger the source is than the image the settings were made for
+    /// (high-quality export re-renders at the export size); 1 — as is.
+    pub res_scale: f32,
 }
 
 impl Default for EffectSettings {
@@ -25,6 +28,7 @@ impl Default for EffectSettings {
             lum_threshold: 0.0,
             seed: 0,
             phase: 0.0,
+            res_scale: 1.0,
         }
     }
 }
@@ -42,17 +46,31 @@ pub fn run_with(
     accel: Option<&dyn crate::Accel>,
 ) -> Image {
     let m = effect.meta();
-    let p = sanitize(m.controls, params);
+    let mut p = sanitize(m.controls, params);
     let pal = if m.features.depth {
         s.palette.reduced(s.color_depth.clamp(2, 256))
     } else {
         s.palette.clone()
     };
-    let scale = if m.features.dpi {
+    let res = if s.res_scale.is_finite() && s.res_scale > 0.0 {
+        s.res_scale
+    } else {
+        1.0
+    };
+    let dpi = if m.features.dpi {
         s.dpi_scale.clamp(1, 16)
     } else {
         1
     };
+    // A "pixel" of several pixels grows with the image, so the effect itself sees
+    // about the same picture; a 1-pixel effect works on the larger image.
+    let scale = if dpi > 1 {
+        ((dpi as f32 * res).round() as u32).max(1)
+    } else {
+        1
+    };
+    let k = res * dpi as f32 / scale as f32;
+    params::rescale(m.controls, &mut p, k as f64);
     let mut work = if scale > 1 {
         util::downscale_box(src, scale)
     } else {
@@ -68,6 +86,7 @@ pub fn run_with(
             seed: s.seed,
             phase: s.phase,
             accel,
+            scale: k,
         },
         &p,
     );

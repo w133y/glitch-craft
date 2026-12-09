@@ -56,7 +56,7 @@ static DOTTED_META: EffectMeta = meta(
     "Flowing contour lines from a bent wave field; line thickness follows tone.",
     Features::ALL,
     &[
-        slider("lineDensity", "Line Density", 1.0, 30.0, 1.0, 10.0),
+        slider("lineDensity", "Line Density", 1.0, 30.0, 1.0, 10.0).per_px(),
         slider("dotting", "Dotting", 0.0, 100.0, 1.0, 40.0),
         dial("lineAngle", "Line Angle", 45.0),
     ],
@@ -93,7 +93,7 @@ static BURST_META: EffectMeta = meta(
     "Radial Burst",
     "Concentric circular waves from the image centre.",
     Features::ALL,
-    &[slider("divisor", "Divisor", 1.0, 20.0, 1.0, 5.0)],
+    &[slider("divisor", "Divisor", 1.0, 20.0, 1.0, 5.0).px()],
 );
 effect!(RadialBurst, BURST_META, |img, ctx, p| {
     let period = 4.0 * p.num("divisor") as f32;
@@ -154,9 +154,10 @@ static PEAKS_META: EffectMeta = meta(
             400.0,
             10.0,
             60.0,
-        ),
+        )
+        .px(),
         slider("maxPeaks", "Max Peaks", 1.0, 50.0, 1.0, 20.0),
-        slider("divisor", "Divisor", 1.0, 20.0, 1.0, 5.0),
+        slider("divisor", "Divisor", 1.0, 20.0, 1.0, 5.0).px(),
         toggle("interference", "Interference", false),
     ],
 );
@@ -193,8 +194,8 @@ static SINE_DISTORT_META: EffectMeta = meta(
     "Two superposed sine gratings: moiré interference.",
     NO_LUM,
     &[
-        slider("freqA", "Frequency A", 1.0, 30.0, 1.0, 8.0),
-        slider("freqB", "Frequency B", 1.0, 30.0, 1.0, 12.0),
+        slider("freqA", "Frequency A", 1.0, 30.0, 1.0, 8.0).per_px(),
+        slider("freqB", "Frequency B", 1.0, 30.0, 1.0, 12.0).per_px(),
         dial("angle", "Angle", 45.0),
     ],
 );
@@ -216,7 +217,7 @@ static SWM_META: EffectMeta = meta(
     "Dual sine modulation bent by image brightness.",
     NO_LUM,
     &[
-        slider("waveFrequency", "Wave Frequency", 1.0, 20.0, 1.0, 5.0),
+        slider("waveFrequency", "Wave Frequency", 1.0, 20.0, 1.0, 5.0).per_px(),
         slider("waveThreshold", "Wave Threshold", 1.0, 30.0, 1.0, 10.0),
     ],
 );
@@ -243,7 +244,8 @@ static THRESHOLDER_META: EffectMeta = meta(
         20.0,
         1.0,
         1.0,
-    )],
+    )
+    .per_px()],
 );
 effect!(Thresholder, THRESHOLDER_META, |img, ctx, p| {
     let m = p.num("modulationFrequency") as f32;
@@ -263,7 +265,7 @@ static VORTEX_META: EffectMeta = meta(
     "Vortex",
     "Spiral pattern from polar sine waves around the centre.",
     Features::ALL,
-    &[slider("swirl", "Swirl", 1.0, 20.0, 1.0, 5.0)],
+    &[slider("swirl", "Swirl", 1.0, 20.0, 1.0, 5.0).per_px()],
 );
 effect!(Vortex, VORTEX_META, |img, ctx, p| {
     let sw = p.num("swirl") as f32;
@@ -283,8 +285,10 @@ static WAVE_META: EffectMeta = meta(
 );
 effect!(Wave, WAVE_META, |img, ctx, p| {
     let period = 64.0 / p.num("frequency") as f32 + 2.0;
+    let k = ctx.scale;
     threshold(img, ctx, |x, y| {
-        let yy = y as f32 + 6.0 * (TAU * x as f32 / 80.0).sin();
+        let (x, y) = (x as f32 / k, y as f32 / k);
+        let yy = y + 6.0 * (TAU * x / 80.0).sin();
         unit(0.5 + 0.5 * (TAU * yy / period).sin())
     })
 });

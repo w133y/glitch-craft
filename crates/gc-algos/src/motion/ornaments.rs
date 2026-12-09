@@ -2858,6 +2858,7 @@ mod tests {
             seed: 7,
             phase: 0.0,
             accel: None,
+            scale: 1.0,
         };
         Ornaments.apply(&img, &ctx, &p)
     }
