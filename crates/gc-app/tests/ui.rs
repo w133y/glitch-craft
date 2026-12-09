@@ -2875,3 +2875,35 @@ fn free_transform_scales_layer_and_cancels() {
     assert_eq!(layer(&h), before);
     assert_eq!(h.state().shell.tab().unwrap().history.position(), steps + 1);
 }
+
+#[test]
+fn composition_guides_and_rulers() {
+    use egui::{Key, Modifiers};
+    use gc_app::ui::guides::Overlay;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    // Ctrl+' — сітка (типово 4×4), Ctrl+R — лінійки.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Quote);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::R);
+    h.run_steps(2);
+    assert_eq!(h.state().shell.guides.overlay, Overlay::Grid);
+    assert_eq!(h.state().shell.guides.grid, 4);
+    assert!(h.state().shell.guides.rulers);
+    snap(&mut h, "45-grid-rulers");
+    h.state_mut().shell.guides.set(Overlay::Spiral);
+    h.run_steps(1);
+    h.key_press(Key::O);
+    h.run_steps(2);
+    assert_eq!(h.state().shell.guides.turn, 1);
+    snap(&mut h, "46-golden-spiral");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Quote);
+    h.run_steps(1);
+    assert_eq!(h.state().shell.guides.overlay, Overlay::None);
+    // У рамці кадрування — золотий перетин.
+    h.state_mut().shell.guides.crop = Overlay::Golden;
+    h.key_press(Key::C);
+    h.run_steps(2);
+    snap(&mut h, "47-crop-golden");
+}

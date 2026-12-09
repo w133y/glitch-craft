@@ -125,6 +125,8 @@ pub fn menu(ui: &mut egui::Ui, s: &mut Shell) {
                 s.with_tab(|t| t.view.actual_pixels());
             }
             ui.separator();
+            super::guides::view_menu(ui, s, has_doc);
+            ui.separator();
             let mut gpu = s.use_gpu;
             let has_gpu = s.has_gpu();
             if ui
@@ -1086,7 +1088,9 @@ pub fn documents(ui: &mut egui::Ui, s: &mut Shell) {
         let z = tab.view.step(!out);
         tab.view.zoom_at(z, p, rect);
     }
+    super::guides::canvas_overlay(ui, s, rect);
     super::tools::canvas(ui, s, &resp, pan_mode);
+    super::guides::rulers(ui, s, rect);
     rendering_badge(ui, s, rect);
     if s.library_open {
         super::library::drawer(ui, s, rect);
