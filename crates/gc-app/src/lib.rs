@@ -222,6 +222,8 @@ pub struct Shell {
     /// Чарівна паличка: допуск 0–255 і лише зв'язна ділянка.
     pub wand_tolerance: f32,
     pub wand_contiguous: bool,
+    /// Паличка бере колір з результату (як видно на полотні), а не з початкового фото.
+    pub wand_result: bool,
     /// Контур, який зараз малює «Перо», і що ним тягнуть.
     pub pen: Option<ui::pen::PenDraft>,
     pub pen_drag: Option<ui::pen::PenDrag>,
@@ -325,6 +327,7 @@ impl Shell {
             sel_op: selection::SelOp::Replace,
             wand_tolerance: 32.0,
             wand_contiguous: true,
+            wand_result: true,
             pen: None,
             pen_drag: None,
             pen_round: 0.0,
@@ -752,6 +755,32 @@ impl Shell {
         }
         let p = img.get_pixel(x as u32, y as u32).0;
         Some(gc_palette::Rgb(p[0], p[1], p[2]))
+    }
+
+    /// Зображення для чарівної палички активної вкладки, у розмірі документа: показаний
+    /// результат з усіма шарами (якщо `wand_result`) або початкове фото.
+    pub fn wand_image(&self) -> Option<Arc<Image>> {
+        let t = self.tab()?;
+        if !self.wand_result {
+            return Some(t.doc.source.arc());
+        }
+        let size = (t.doc.width, t.doc.height);
+        // Показаний результат — якщо він остаточний і саме цього стану документа.
+        if let Some(r) = self.renders.get(&t.uid)
+            && !r.preview
+            && r.shown_generation == t.generation
+            && let Some(img) = &r.image
+            && img.dimensions() == size
+        {
+            return Some(img.clone());
+        }
+        // Ще не дорахувався (або показано зменшений) — рахуємо зараз.
+        let img = self.render_now(&self.render_doc(t));
+        Some(if img.dimensions() == size {
+            Arc::new(img)
+        } else {
+            t.doc.source.arc()
+        })
     }
 
     /// Додати колір у відкриту власну палітру (піпетка), вимкнути піпетку.

@@ -519,6 +519,8 @@ fn tool_options(ui: &mut egui::Ui, s: &mut Shell) {
                 s.wand_tolerance = tol;
                 let label = s.tr("opt-contiguous");
                 ui.checkbox(&mut s.wand_contiguous, label);
+                let (label, tip) = (s.tr("opt-wand-result"), s.tr("opt-wand-result-tip"));
+                ui.checkbox(&mut s.wand_result, label).on_hover_text(tip);
             }
             if s.tool != Tool::Pen {
                 super::widgets::info(ui, &s.tr("sel-hint"));
