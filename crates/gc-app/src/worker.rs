@@ -94,6 +94,8 @@ pub struct RenderWorker {
 struct Thread {
     full: Renderer,
     preview: Renderer,
+    /// Поточна межа кешу шарів (байти).
+    limit: usize,
     accel: Option<Arc<dyn Accel>>,
     /// Зменшене джерело: (хеш оригіналу, зображення).
     scaled_source: Option<(blake3::Hash, Image)>,
@@ -108,6 +110,7 @@ impl Thread {
         };
         let full = crate::memory::layer_cache_bytes();
         Self {
+            limit: full,
             full: mk(full),
             preview: mk(full / 4),
             accel,
@@ -146,6 +149,14 @@ impl Thread {
             self.full.forget_before(since.0);
             self.preview.forget_before(since.1);
         }
+        // Межа могла змінитися в налаштуваннях.
+        let limit = crate::memory::layer_cache_bytes();
+        if limit != self.limit {
+            self.limit = limit;
+            self.full.set_limit(limit);
+            self.preview.set_limit(limit / 4);
+        }
+        crate::memory::report_layer_used(self.full.cached_bytes() + self.preview.cached_bytes());
         let rendered = match out {
             Ok(r) => r?,
             Err(p) => {

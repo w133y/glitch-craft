@@ -319,7 +319,19 @@ impl VideoTab {
         {
             return k;
         }
-        let mut k = gc_video::fx_key(doc);
+        // Ключ — стек ефектів і саме відео (шлях, розмір, час зміни файлу): інакше два відео
+        // з однаковими шарами ділили б кадри, а дисковий кеш — плутав файли між запусками.
+        let meta = std::fs::metadata(&self.path).ok();
+        let mut h = blake3::Hasher::new();
+        h.update(&gc_video::fx_key(doc));
+        h.update(self.path.to_string_lossy().as_bytes());
+        h.update(&meta.as_ref().map_or(0, |m| m.len()).to_le_bytes());
+        let mtime = meta
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos());
+        h.update(&mtime.to_le_bytes());
+        let mut k = *h.finalize().as_bytes();
         // GPU і CPU можуть відрізнятися на ±1 — різні записи кешу.
         k[0] ^= gpu as u8;
         self.fx = Some((edits, gpu, k));

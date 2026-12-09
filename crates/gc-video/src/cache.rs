@@ -1,6 +1,7 @@
 //! Кеш готових кадрів відео: результат стеку шарів для кадру `k` за ключем ефектів.
 //! Кадри стискаються без втрат: дизеринг з ≤ 256 кольорами — палітра й індекси по 1/2/4/8 біт,
 //! інше — RGB (якщо альфа скрізь 255) або RGBA. Межа — байти; витісняються найдавніші.
+use crate::disk::DiskCache;
 use gc_core::{Document, Image, LayerKind};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -56,6 +57,84 @@ impl Packed {
 
     pub fn dimensions(&self) -> (u32, u32) {
         (self.width, self.height)
+    }
+
+    /// Байти для диска: «GCF1» і стиснуте (deflate) тіло.
+    pub(crate) fn encode(&self) -> Vec<u8> {
+        let mut raw = Vec::with_capacity(self.bytes() + 16);
+        raw.extend_from_slice(&self.width.to_le_bytes());
+        raw.extend_from_slice(&self.height.to_le_bytes());
+        match &self.data {
+            Data::Indexed {
+                bits,
+                palette,
+                data,
+            } => {
+                raw.extend_from_slice(&[0, *bits]);
+                raw.extend_from_slice(&(palette.len() as u16).to_le_bytes());
+                raw.extend(palette.iter().flatten());
+                raw.extend_from_slice(data);
+            }
+            Data::Rgb(d) => {
+                raw.push(1);
+                raw.extend_from_slice(d);
+            }
+            Data::Rgba(d) => {
+                raw.push(2);
+                raw.extend_from_slice(d);
+            }
+        }
+        let mut out = b"GCF1".to_vec();
+        out.extend(miniz_oxide::deflate::compress_to_vec(&raw, 1));
+        out
+    }
+
+    /// Зворотне до [`Packed::encode`]; `None` — пошкоджені дані.
+    pub(crate) fn decode(b: &[u8]) -> Option<Self> {
+        let body = b.strip_prefix(b"GCF1")?;
+        let raw = miniz_oxide::inflate::decompress_to_vec_with_limit(body, 1 << 30).ok()?;
+        let u32_at = |i: usize| Some(u32::from_le_bytes(raw.get(i..i + 4)?.try_into().ok()?));
+        let (width, height) = (u32_at(0)?, u32_at(4)?);
+        let n = width as usize * height as usize;
+        let rest = raw.get(9..)?;
+        let data = match *raw.get(8)? {
+            0 => {
+                let bits = *rest.first()?;
+                if !matches!(bits, 1 | 2 | 4 | 8) {
+                    return None;
+                }
+                let len = u16::from_le_bytes(rest.get(1..3)?.try_into().ok()?) as usize;
+                let pal = rest.get(3..3 + len * 4)?;
+                let data = rest.get(3 + len * 4..)?.to_vec();
+                if data.len() != n.div_ceil(8 / bits as usize) || len == 0 {
+                    return None;
+                }
+                let palette: Vec<[u8; 4]> = pal.as_chunks::<4>().0.to_vec();
+                let max = data
+                    .iter()
+                    .flat_map(|b| {
+                        (0..8 / bits).map(move |i| (b >> (i * bits)) & ((1u16 << bits) - 1) as u8)
+                    })
+                    .max()
+                    .unwrap_or(0);
+                if max as usize >= palette.len() {
+                    return None;
+                }
+                Data::Indexed {
+                    bits,
+                    palette,
+                    data,
+                }
+            }
+            1 if rest.len() == n * 3 => Data::Rgb(rest.to_vec()),
+            2 if rest.len() == n * 4 => Data::Rgba(rest.to_vec()),
+            _ => return None,
+        };
+        Some(Self {
+            width,
+            height,
+            data,
+        })
     }
 }
 
@@ -174,10 +253,11 @@ struct Inner {
     limit: usize,
 }
 
-/// Спільний між потоками кеш кадрів з межею в байтах.
+/// Спільний між потоками кеш кадрів з межею в байтах; за бажанням — з другим рівнем на диску.
 #[derive(Default)]
 pub struct FrameCache {
     inner: Mutex<Inner>,
+    disk: Mutex<Option<Arc<DiskCache>>>,
 }
 
 impl FrameCache {
@@ -187,7 +267,17 @@ impl FrameCache {
                 limit: limit_bytes,
                 ..Default::default()
             }),
+            disk: Mutex::new(None),
         }
+    }
+
+    /// Дисковий рівень (`None` — лише пам'ять).
+    pub fn set_disk(&self, disk: Option<Arc<DiskCache>>) {
+        *self.disk.lock().unwrap_or_else(|e| e.into_inner()) = disk;
+    }
+
+    pub fn disk(&self) -> Option<Arc<DiskCache>> {
+        self.disk.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -201,14 +291,22 @@ impl FrameCache {
             let mut g = self.lock();
             g.tick += 1;
             let tick = g.tick;
-            let s = g.map.get_mut(&(*fx, frame))?;
-            if need_full && !s.full {
-                return None;
+            match g.map.get_mut(&(*fx, frame)) {
+                Some(s) if s.full || !need_full => {
+                    s.tick = tick;
+                    Some((s.packed.clone(), s.full))
+                }
+                _ => None,
             }
-            s.tick = tick;
-            (s.packed.clone(), s.full)
         };
-        Some((unpack(&packed.0), packed.1))
+        if let Some((p, full)) = packed {
+            return Some((unpack(&p), full));
+        }
+        // З диска (там лише повна роздільність) — і назад у пам'ять.
+        let p = Arc::new(self.disk()?.get(fx, frame)?);
+        let img = unpack(&p);
+        self.insert_packed(*fx, frame, p, true);
+        Some((img, true))
     }
 
     pub fn contains(&self, fx: &FxKey, frame: u64, need_full: bool) -> bool {
@@ -216,6 +314,7 @@ impl FrameCache {
             .map
             .get(&(*fx, frame))
             .is_some_and(|s| s.full || !need_full)
+            || self.disk().is_some_and(|d| d.contains(fx, frame))
     }
 
     /// Додати кадр (стискання — поза блокуванням). Preview не замінює повну роздільність.
@@ -224,6 +323,13 @@ impl FrameCache {
             return;
         }
         let packed = Arc::new(pack(img));
+        if full && let Some(d) = self.disk() {
+            d.put(fx, frame, packed.clone());
+        }
+        self.insert_packed(fx, frame, packed, full);
+    }
+
+    fn insert_packed(&self, fx: FxKey, frame: u64, packed: Arc<Packed>, full: bool) {
         let bytes = packed.bytes();
         let mut g = self.lock();
         if bytes > g.limit {
@@ -247,13 +353,17 @@ impl FrameCache {
 
     /// Кадри стеку `fx`, що є в кеші (з позначкою повної роздільності).
     pub fn frames(&self, fx: &FxKey) -> Vec<(u64, bool)> {
-        let mut v: Vec<(u64, bool)> = self
+        let mut m: HashMap<u64, bool> = self
             .lock()
             .map
             .iter()
             .filter(|((f, _), _)| f == fx)
             .map(|((_, k), s)| (*k, s.full))
             .collect();
+        if let Some(d) = self.disk() {
+            m.extend(d.frames(fx).into_iter().map(|k| (k, true)));
+        }
+        let mut v: Vec<(u64, bool)> = m.into_iter().collect();
         v.sort_unstable();
         v
     }
@@ -339,6 +449,42 @@ mod tests {
             img(9),
             "preview never replaces full"
         );
+    }
+
+    #[test]
+    fn disk_tier_serves_frames_after_ram_eviction() {
+        let dir = std::env::temp_dir().join(format!("gc-tier-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let c = FrameCache::new(1 << 30);
+        c.set_disk(Some(Arc::new(DiskCache::open(&dir, 1 << 30))));
+        let fx = [3u8; 32];
+        let im = Image::from_fn(40, 30, |x, y| image::Rgba([x as u8, y as u8, 7, 255]));
+        c.insert(fx, 4, &im, true);
+        c.insert(fx, 5, &im, false);
+        c.disk().unwrap().flush();
+        c.clear();
+        assert!(c.contains(&fx, 4, true) && !c.contains(&fx, 5, false));
+        assert_eq!(c.frames(&fx), vec![(4, true)]);
+        assert_eq!(c.get(&fx, 4, true), Some((im.clone(), true)));
+        assert!(c.used() > 0, "disk hit goes back to memory");
+        // Новий кеш у пам'яті з тим самим диском (як після перезапуску).
+        let c2 = FrameCache::new(1 << 30);
+        c2.set_disk(Some(Arc::new(DiskCache::open(&dir, 1 << 30))));
+        assert_eq!(c2.get(&fx, 4, true), Some((im, true)));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn encode_roundtrips_every_kind() {
+        let few = Image::from_fn(33, 7, |x, _| image::Rgba([(x % 3) as u8 * 100, 0, 0, 255]));
+        let rgb = Image::from_fn(33, 7, |x, y| image::Rgba([x as u8, y as u8 * 9, 1, 255]));
+        let rgba = Image::from_fn(33, 7, |x, y| image::Rgba([x as u8, y as u8, 1, x as u8]));
+        for im in [few, rgb, rgba] {
+            let e = pack(&im).encode();
+            assert_eq!(unpack(&Packed::decode(&e).unwrap()), im);
+            assert!(Packed::decode(&e[..e.len() / 2]).is_none());
+        }
+        assert!(Packed::decode(b"nope").is_none());
     }
 
     #[test]
