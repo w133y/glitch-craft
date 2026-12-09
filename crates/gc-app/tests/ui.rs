@@ -2496,3 +2496,104 @@ fn big_video_plays_from_half_size_proxy() {
             .unwrap();
     assert!(h.state().shell.tab().unwrap().doc.source == want.into());
 }
+
+/// Перетягування з затиснутими модифікаторами (Shift / Alt).
+fn drag_mod(
+    h: &mut Harness<'static, GlitchApp>,
+    m: egui::Modifiers,
+    from: egui::Pos2,
+    to: egui::Pos2,
+) {
+    h.event(egui::Event::ModifiersChanged(m));
+    h.run_steps(1);
+    drag(h, from, to);
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+    h.run_steps(1);
+}
+
+#[test]
+fn selection_add_subtract_wand_and_clipped_brush() {
+    use gc_app::selection::Shape;
+    let mut h = harness();
+    // Ліва половина червона, права — синя.
+    let img = Image::from_fn(600, 400, |x, _| {
+        if x < 300 {
+            image::Rgba([220, 30, 30, 255])
+        } else {
+            image::Rgba([30, 30, 220, 255])
+        }
+    });
+    h.state_mut()
+        .shell
+        .add_tab(DocTab::new(Document::new(img), "halves.png"));
+    settle(&mut h);
+    let rect = h
+        .ctx
+        .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("canvas-rect")))
+        .expect("canvas");
+    let z = h.state().shell.tab().unwrap().view.zoom;
+    let ir = h
+        .state()
+        .shell
+        .tab()
+        .unwrap()
+        .view
+        .image_rect(rect, egui::vec2(600.0, 400.0));
+    let at = |x: f32, y: f32| ir.min + egui::vec2(x * z, y * z);
+    let (p1, p2, p3, p4) = (
+        at(20.0, 20.0),
+        at(120.0, 120.0),
+        at(400.0, 20.0),
+        at(500.0, 120.0),
+    );
+    let mask = |h: &Harness<'static, GlitchApp>| {
+        let t = h.state().shell.tab().unwrap();
+        t.selection.as_ref().map(|s| s.mask(600, 400))
+    };
+    h.state_mut().shell.tool = gc_app::Tool::RectSelect;
+    drag(&mut h, p1, p2);
+    drag_mod(&mut h, egui::Modifiers::SHIFT, p3, p4);
+    let m = mask(&h).expect("two rects");
+    assert_eq!(
+        (m.get(60, 60), m.get(450, 60), m.get(250, 60)),
+        (255, 255, 0)
+    );
+    // Alt — відняти шматок першого прямокутника.
+    drag_mod(
+        &mut h,
+        egui::Modifiers::ALT,
+        at(10.0, 10.0),
+        at(70.0, 130.0),
+    );
+    let m = mask(&h).unwrap();
+    assert_eq!(
+        (m.get(40, 60), m.get(100, 60), m.get(450, 60)),
+        (0, 255, 255)
+    );
+    snap(&mut h, "33-selection-add-subtract");
+
+    // Чарівна паличка: клік по червоному виділяє всю ліву половину.
+    h.state_mut().shell.tool = gc_app::Tool::MagicWand;
+    click(&mut h, at(150.0, 300.0));
+    let t = h.state().shell.tab().unwrap();
+    assert!(matches!(
+        t.selection.as_ref().unwrap().shape,
+        Shape::Pixels(_)
+    ));
+    let m = mask(&h).unwrap();
+    assert_eq!((m.get(0, 0), m.get(299, 399), m.get(300, 0)), (255, 255, 0));
+
+    // Кисть маски з виділенням: мазок через межу фарбує лише ліву половину.
+    h.state_mut().shell.with_tab(|t| {
+        t.add_effect("atkinson");
+    });
+    h.state_mut().shell.tool = gc_app::Tool::Brush;
+    h.state_mut().shell.brush.radius = 30.0;
+    h.state_mut().shell.brush.hardness = 1.0;
+    drag(&mut h, at(200.0, 200.0), at(400.0, 200.0));
+    let t = h.state().shell.tab().unwrap();
+    let id = t.selected.unwrap();
+    let m = t.doc.find(id).unwrap().mask.as_ref().expect("mask painted");
+    assert_eq!((m.get(250, 200), m.get(350, 200)), (255, 0));
+    snap(&mut h, "34-wand-brush");
+}

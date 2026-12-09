@@ -243,6 +243,7 @@ pub(super) fn tool_key(t: Tool) -> &'static str {
         Tool::Eraser => "tool-eraser",
         Tool::Text => "tool-text",
         Tool::Pen => "tool-pen",
+        Tool::MagicWand => "tool-wand",
     }
 }
 
@@ -495,7 +496,17 @@ fn text_options(ui: &mut egui::Ui, s: &mut Shell) {
 fn tool_options(ui: &mut egui::Ui, s: &mut Shell) {
     match s.tool {
         Tool::Text => text_options(ui, s),
-        Tool::RectSelect | Tool::EllipseSelect | Tool::Lasso | Tool::Pen => {
+        Tool::RectSelect | Tool::EllipseSelect | Tool::Lasso | Tool::Pen | Tool::MagicWand => {
+            if s.tool == Tool::MagicWand {
+                let mut tol = s.wand_tolerance;
+                small_slider(ui, s.tr("opt-tolerance"), &mut tol, 0.0..=255.0, "");
+                s.wand_tolerance = tol;
+                let label = s.tr("opt-contiguous");
+                ui.checkbox(&mut s.wand_contiguous, label);
+            }
+            if s.tool != Tool::Pen {
+                super::widgets::info(ui, &s.tr("sel-hint"));
+            }
             if s.tool == Tool::Pen {
                 let mut v = s.pen_round;
                 super::widgets::info(ui, &s.tr("pen-hint"));
@@ -551,7 +562,7 @@ fn tool_options(ui: &mut egui::Ui, s: &mut Shell) {
             } else {
                 s.tr("eraser-hint")
             };
-            ui.label(RichText::new(hint).small().color(theme::TEXT_DIM));
+            super::widgets::info(ui, &hint);
             ui.separator();
         }
         _ => {}
@@ -574,6 +585,7 @@ pub fn toolbar(ui: &mut egui::Ui, s: &mut Shell) {
                 (Tool::EllipseSelect, "⭕"),
                 (Tool::Lasso, "➰"),
                 (Tool::Pen, "✒"),
+                (Tool::MagicWand, "✨"),
             ],
             &[(Tool::Brush, "🖊"), (Tool::Eraser, "💨")],
         ];
@@ -589,11 +601,9 @@ pub fn toolbar(ui: &mut egui::Ui, s: &mut Shell) {
             ui.separator();
         }
         let soon = s.tr("tool-soon");
-        for (key, icon) in [("tool-wand", "✨"), ("tool-picker", "💧")] {
-            let b = egui::Button::new(RichText::new(icon).size(16.0)).min_size(size);
-            ui.add_enabled(false, b)
-                .on_disabled_hover_text(format!("{}\n{soon}", s.tr(key)));
-        }
+        let b = egui::Button::new(RichText::new("💧").size(16.0)).min_size(size);
+        ui.add_enabled(false, b)
+            .on_disabled_hover_text(format!("{}\n{soon}", s.tr("tool-picker")));
     });
 }
 

@@ -226,6 +226,12 @@ impl DocTab {
         ok
     }
 
+    /// Нове виділення: замінити наявне, додати до нього чи відняти.
+    pub fn set_selection(&mut self, sel: Selection, op: crate::selection::SelOp) {
+        let (w, h) = (self.doc.width, self.doc.height);
+        self.selection = Selection::combine(self.selection.as_ref(), op, sel, w, h);
+    }
+
     /// Межі виділення (x, y, ширина, висота) у пікселях документа.
     pub fn selection_bounds(&self) -> Option<(u32, u32, u32, u32)> {
         let m = self
@@ -447,7 +453,8 @@ impl DocTab {
             None
         };
         let mask = layer.mask.as_ref().expect("mask");
-        let stroke = Stroke::new(mask, if reveal { 255 } else { 0 }, brush);
+        let clip = self.selection.as_ref().map(|s| s.mask(w, h));
+        let stroke = Stroke::new(mask, if reveal { 255 } else { 0 }, brush).with_clip(clip);
         self.stroke = Some((id, stroke, created));
         self.changed();
         true
