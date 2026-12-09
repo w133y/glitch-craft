@@ -15,8 +15,9 @@ impl Shell {
         interacting: bool,
     ) -> Option<TextureHandle> {
         let t = self.tabs.get(self.active)?;
-        let (uid, generation) = (t.uid, t.generation);
-        let key = format!("layer/{uid}/{id}/{generation}");
+        // Кадри відтворення анімації не змінюють шарів — ключ за правками (і кадром відео).
+        let (uid, edits, src) = (t.uid, t.edits(), t.source_gen);
+        let key = format!("layer/{uid}/{id}/{edits}/{src}");
         if let Some(tex) = self.thumb_tex.get(&key) {
             self.layer_thumbs.insert((uid, id), tex.clone());
         } else if !interacting && !self.thumbs.is_pending(&key) {
@@ -53,7 +54,7 @@ impl Shell {
         let m = t.doc.find(id)?.mask.as_ref()?;
         let key = (t.uid, id);
         if let Some((g, tex)) = self.mask_thumbs.get(&key)
-            && *g == t.generation
+            && *g == t.edits()
         {
             return Some(tex.clone());
         }
@@ -72,7 +73,7 @@ impl Shell {
             }
         }
         let img = egui::ColorImage::new([w, h], px);
-        let generation = t.generation;
+        let generation = t.edits();
         let tex = match self.mask_thumbs.remove(&key) {
             Some((_, mut tex)) => {
                 tex.set(img, TextureOptions::LINEAR);
