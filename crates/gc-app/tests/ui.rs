@@ -2907,3 +2907,49 @@ fn composition_guides_and_rulers() {
     h.run_steps(2);
     snap(&mut h, "47-crop-golden");
 }
+
+#[test]
+fn zoom_below_100_shows_exact_size_copy() {
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    // Дрібна деталь: шахівниця 1 px і тонкі лінії — розмиття тут видно одразу.
+    let img = Image::from_fn(1000, 700, |x, y| {
+        let v = if (x / 4 + y / 4) % 2 == 0 { 230 } else { 30 };
+        let line = x % 50 == 0 || y % 50 == 0;
+        image::Rgba(if line {
+            [255, 40, 40, 255]
+        } else {
+            [v, v, v, 255]
+        })
+    });
+    h.state_mut()
+        .shell
+        .add_tab(DocTab::new(Document::new(img), "detail.png"));
+    settle(&mut h);
+    {
+        let t = h.state_mut().shell.tabs.last_mut().unwrap();
+        t.view.zoom = 0.9;
+        t.view.fitted_to = None;
+        t.view.fit_pending = false;
+    }
+    let t0 = std::time::Instant::now();
+    let uid = h.state().shell.tab().unwrap().uid;
+    loop {
+        h.run_steps(1);
+        let ready = h.state().shell.renders[&uid]
+            .display
+            .as_ref()
+            .is_some_and(|(k, _)| (k.2, k.3) == (900, 630));
+        if ready {
+            break;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(30), "no display copy");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    h.run_steps(1);
+    snap(&mut h, "48-zoom-90-sharp");
+    // 100 % і більше — копія не потрібна.
+    h.state_mut().shell.tabs.last_mut().unwrap().view.zoom = 1.0;
+    h.run_steps(1);
+    assert_eq!(h.state_mut().shell.want_display(1.0), None);
+}

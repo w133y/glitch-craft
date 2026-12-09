@@ -3,6 +3,7 @@ pub mod ai;
 pub mod anim;
 pub mod canvas;
 mod clipboard;
+pub mod display;
 pub mod export;
 pub mod i18n;
 pub mod image_export;
@@ -88,6 +89,8 @@ pub struct TabRender {
     min_ticket: u64,
     /// Показане зображення (для піпетки).
     pub image: Option<Arc<Image>>,
+    /// Копія під точний розмір на екрані при масштабі < 100 % (див. `display`).
+    pub display: Option<(display::Key, TextureHandle)>,
 }
 
 impl TabRender {
@@ -197,6 +200,8 @@ pub struct Shell {
     pub workspace: Option<ui::Workspace>,
     accel: Option<Arc<dyn gc_algos::Accel>>,
     worker: RenderWorker,
+    /// Чітке зменшення для показу при масштабі < 100 %.
+    display: display::DisplayWorker,
     /// (квиток, uid вкладки, покоління, інтерактивний, кадр відео для кешу) недавніх запитів.
     tickets: VecDeque<(u64, u64, u64, bool, Option<FrameSlot>)>,
     /// Готові кадри відео (стиснуті), спільні для показу, підготовки й експорту.
@@ -334,6 +339,7 @@ impl Shell {
             mask_thumbs: HashMap::new(),
             layer_rename: None,
             worker: RenderWorker::new(accel.clone(), repaint.clone()),
+            display: display::DisplayWorker::new(repaint.clone()),
             repaint,
             video_tools: None,
             space_tap: false,
@@ -2159,8 +2165,60 @@ impl Shell {
         self.receive_export();
         self.serve_ai();
         self.receive(ctx);
+        self.receive_display(ctx);
         self.receive_thumbs(ctx);
         self.update_histogram(ctx);
+    }
+
+    /// Готова копія для показу — у текстуру вкладки (пікселі без згладжування: 1:1).
+    fn receive_display(&mut self, ctx: &egui::Context) {
+        let Some((key, img)) = self.display.poll() else {
+            return;
+        };
+        let Some(r) = self.renders.get_mut(&key.0) else {
+            return;
+        };
+        if r.shown_generation != key.1 {
+            return;
+        }
+        let opts = TextureOptions {
+            magnification: egui::TextureFilter::Nearest,
+            minification: egui::TextureFilter::Nearest,
+            wrap_mode: egui::TextureWrapMode::ClampToEdge,
+            mipmap_mode: None,
+        };
+        let ci = color_image(&img);
+        match &mut r.display {
+            Some((k, t)) => {
+                t.set(ci, opts);
+                *k = key;
+            }
+            None => {
+                let t = ctx.load_texture(format!("display-{}", key.0), ci, opts);
+                r.display = Some((key, t));
+            }
+        }
+    }
+
+    /// Розмір копії для показу активної вкладки у фізичних пікселях (`None` — масштаб
+    /// ≥ 100 % або показ ще не остаточний) і запит на неї.
+    pub fn want_display(&mut self, ppp: f32) -> Option<display::Key> {
+        let t = self.tabs.get(self.active)?;
+        let k = t.view.zoom * ppp;
+        let playing = t.video.as_ref().is_some_and(|v| v.playing()) || t.anim.playing();
+        if k >= 1.0 || playing {
+            return None;
+        }
+        let r = self.renders.get(&t.uid)?;
+        if r.preview {
+            return None;
+        }
+        let img = r.image.clone()?;
+        let w = (img.width() as f32 * k).round().max(1.0) as u32;
+        let h = (img.height() as f32 * k).round().max(1.0) as u32;
+        let key = (t.uid, r.shown_generation, w, h);
+        self.display.request(key, img);
+        Some(key)
     }
 
     /// Гістограма джерела активної вкладки (перераховується, коли джерело змінилося).

@@ -129,6 +129,8 @@ pub struct CanvasInput<'a> {
     pub force_full: Option<&'a TextureHandle>,
     /// Показати зображення повернутим на стільки градусів навколо центру (нахил кадрування).
     pub rotation: f32,
+    /// Копія рівно під розмір на екрані (фізичні пікселі) при масштабі < 100 %.
+    pub display: Option<&'a TextureHandle>,
 }
 
 /// Текстура в прямокутнику `rect`, повернута на `deg`° навколо його центру.
@@ -190,8 +192,24 @@ pub fn show(
         return resp;
     }
     painter.image(checker.id(), r, uv, Color32::WHITE);
-    if let Some(t0) = textures.first() {
-        let k = mip_level(r.width() / t0.resolution()[0] as f32, textures.len());
+    let ppp = ui.ctx().pixels_per_point();
+    let phys = (img_size * (view.zoom * ppp)).round();
+    if let Some(d) = input
+        .display
+        .filter(|d| d.resolution_vec2() == phys && view.zoom * ppp < 1.0)
+    {
+        // Піксель у піксель: кут — на сітці фізичних пікселів.
+        let min = (r.min.to_vec2() * ppp).round() / ppp;
+        let rect = Rect::from_min_size(min.to_pos2(), phys / ppp);
+        painter.image(
+            d.id(),
+            rect,
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+            Color32::WHITE,
+        );
+    } else if let Some(t0) = textures.first() {
+        // Рівень піраміди — за фізичними пікселями екрана (HiDPI).
+        let k = mip_level(r.width() * ppp / t0.resolution()[0] as f32, textures.len());
         let t = &textures[k];
         painter.image(
             t.id(),
