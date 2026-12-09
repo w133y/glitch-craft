@@ -669,6 +669,13 @@ impl Shell {
             }
             _ => tab.doc.clone(),
         };
+        // Проксі-кадр відтворення: документ одразу в розмірі preview.
+        if let Some(p) = &tab.proxy
+            && p.dimensions() == preview::scaled_dims(d.width, d.height, PREVIEW_PX)
+        {
+            let s = preview::preview_scale(d.width, d.height, PREVIEW_PX);
+            d = preview::scale_document_by(&d, s, Some(p));
+        }
         // Фото з анімацією показується на поточному кадрі (і під час примірки).
         if tab.video.is_none() && gc_algos::anim::is_animated(&d) {
             gc_algos::anim::apply_frame(&mut d.layers, d.anim, tab.anim.frame);
@@ -1556,7 +1563,11 @@ impl Shell {
             }
             let (img, next) = v.poll();
             if let Some(img) = img {
-                t.set_source(img);
+                if img.dimensions() == (t.doc.width, t.doc.height) {
+                    t.set_source(img);
+                } else {
+                    t.set_proxy(img);
+                }
             }
             if let Some(d) = next {
                 ctx.request_repaint_after(d);

@@ -2444,3 +2444,55 @@ fn memory_window_sets_frame_cache_limit() {
     assert!(s.frame_cache.disk().is_none(), "nor the user's frame cache");
     snap(&mut h, "32-memory");
 }
+
+#[test]
+fn big_video_plays_from_half_size_proxy() {
+    let Some(t) = gc_video::Tools::locate() else {
+        eprintln!("ffmpeg not found — skipping");
+        return;
+    };
+    let path = out_dir().join("test-video-big.mp4");
+    let st = gc_video::ffmpeg::quiet(&t.ffmpeg)
+        .args(["-y", "-v", "error", "-f", "lavfi"])
+        .args(["-i", "testsrc2=size=2560x1440:rate=10:duration=2"])
+        .args(["-pix_fmt", "yuv420p"])
+        .arg(&path)
+        .status()
+        .unwrap();
+    assert!(st.success());
+    let mut h = harness();
+    h.state_mut().shell.open(path);
+    h.run_steps(2);
+    let proxy = video(h.state())
+        .proxy
+        .expect("2560×1440 plays from a proxy");
+    assert!(proxy.0 < 2560 && proxy.0 as u64 * proxy.1 as u64 <= 2_000_000);
+    h.state_mut()
+        .shell
+        .with_tab(|t| t.video.as_mut().unwrap().play());
+    assert!(run_until(&mut h, 30, |a| {
+        a.shell
+            .tab()
+            .unwrap()
+            .proxy
+            .as_ref()
+            .is_some_and(|p| p.dimensions() == proxy)
+    }));
+    // Рендер іде з проксі: результат у розмірі проксі, документ — повний.
+    let tab = h.state().shell.tab().unwrap();
+    assert_eq!((tab.doc.width, tab.doc.height), (2560, 1440));
+    h.state_mut()
+        .shell
+        .with_tab(|t| t.video.as_mut().unwrap().pause());
+    // Після паузи — поточний кадр у повній роздільності.
+    assert!(run_until(&mut h, 30, |a| {
+        let t = a.shell.tab().unwrap();
+        t.proxy.is_none() && t.doc.source.dimensions() == (2560, 1440) && !video(a).playing()
+    }));
+    let frame = video(h.state()).frame;
+    let info = video(h.state()).info.clone();
+    let want =
+        gc_video::reader::read_frame(&t, &out_dir().join("test-video-big.mp4"), &info, frame)
+            .unwrap();
+    assert!(h.state().shell.tab().unwrap().doc.source == want.into());
+}

@@ -59,6 +59,8 @@ pub struct DocTab {
     stroke: Option<(LayerId, Stroke, Option<Layer>)>,
     /// Відео-джерело: `doc.source` — поточний кадр.
     pub video: Option<crate::video::VideoTab>,
+    /// Зменшений кадр відтворення (проксі), що замінює `doc.source` у рендері.
+    pub proxy: Option<std::sync::Arc<gc_core::Image>>,
     /// Відтворення анімації фото.
     pub anim: crate::anim::AnimPlayer,
 }
@@ -84,6 +86,7 @@ impl DocTab {
             selection: None,
             stroke: None,
             video: None,
+            proxy: None,
             anim: Default::default(),
         }
     }
@@ -132,6 +135,14 @@ impl DocTab {
 
     pub fn set_source(&mut self, img: impl Into<gc_core::Shared<gc_core::Image>>) {
         self.doc.source = img.into();
+        self.proxy = None;
+        self.generation += 1;
+        self.source_gen += 1;
+    }
+
+    /// Показати зменшений кадр відтворення (джерело документа лишається попереднім).
+    pub fn set_proxy(&mut self, img: std::sync::Arc<gc_core::Image>) {
+        self.proxy = Some(img);
         self.generation += 1;
         self.source_gen += 1;
     }
