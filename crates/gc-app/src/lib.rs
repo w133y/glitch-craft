@@ -143,6 +143,14 @@ pub struct Shell {
     pub presets_cat: Option<presets::PresetCat>,
     pub space_down: bool,
     pub show_about: bool,
+    /// Вікно «Пам'ять і кеш».
+    pub show_memory: bool,
+    /// Межі кешів (зберігаються в `memory.json`).
+    pub memory: memory::MemoryPrefs,
+    /// Куди зберігати `memory` (`None` — нікуди, як у тестах).
+    pub memory_file: Option<PathBuf>,
+    /// Тека дискового кешу кадрів (`None` — без нього, як у тестах).
+    pub frame_disk_dir: Option<PathBuf>,
     /// Вікно «Гарячі клавіші» (F1).
     pub show_shortcuts: bool,
     /// Недавні файли (стартовий екран).
@@ -244,6 +252,10 @@ impl Shell {
             presets_cat: None,
             space_down: false,
             show_about: false,
+            show_memory: false,
+            memory: memory::MemoryPrefs::default(),
+            memory_file: None,
+            frame_disk_dir: None,
             show_shortcuts: false,
             recent: recent::Recent::in_memory(),
             sample_tex: Vec::new(),
@@ -286,7 +298,7 @@ impl Shell {
             layer_clip: None,
             accel,
             tickets: VecDeque::new(),
-            frame_cache: Arc::new(gc_video::FrameCache::new(memory::frame_cache_bytes())),
+            frame_cache: Arc::new(gc_video::FrameCache::new(memory::auto_frame_cache_bytes())),
             next_ticket: 0,
             checker: None,
         }
@@ -308,6 +320,24 @@ impl Shell {
 
     pub fn has_gpu(&self) -> bool {
         self.accel.is_some()
+    }
+
+    /// Застосувати межі кешів із `self.memory` (дисковий кеш відкривається за потреби).
+    pub fn apply_memory(&mut self) {
+        let m = &self.memory;
+        memory::set_layer_limit(if m.layer_mb == 0 { 0 } else { m.layer_bytes() });
+        self.frame_cache.set_limit(m.frame_bytes());
+        let disk = m.disk_bytes();
+        match (self.frame_cache.disk(), disk) {
+            (_, 0) => self.frame_cache.set_disk(None),
+            (Some(d), n) => d.set_limit(n),
+            (None, n) => {
+                if let Some(dir) = self.frame_disk_dir.clone() {
+                    let d = Arc::new(gc_video::DiskCache::open(dir, n));
+                    self.frame_cache.set_disk(Some(d));
+                }
+            }
+        }
     }
 
     pub fn set_use_gpu(&mut self, on: bool, ctx: &egui::Context) {
@@ -1917,6 +1947,10 @@ impl GlitchApp {
         });
         let mut app = Self::with_gpu(gpu, Some(cc.egui_ctx.clone()));
         app.shell.recent = recent::Recent::load(recent::Recent::default_file());
+        app.shell.memory_file = memory::MemoryPrefs::default_file();
+        app.shell.frame_disk_dir = memory::disk_cache_dir();
+        app.shell.memory = memory::MemoryPrefs::load(app.shell.memory_file.as_deref());
+        app.shell.apply_memory();
         app.shell.ai = ai::live::AiState::load(palettes::config_dir(), Some(cc.egui_ctx.clone()));
         app.layout_file = palettes::config_dir().map(|d| d.join("layout-v2.json"));
         if let Some(d) = app

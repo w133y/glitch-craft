@@ -35,7 +35,29 @@ fn install_crash_handler() {
     }));
 }
 
+/// Збірка під x86-64-v3 (AVX2) на старішому процесорі впала б на першій такій інструкції:
+/// пояснюємо й виходимо.
+#[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+fn check_cpu() {
+    // Не is_x86_feature_detected!: у такій збірці він стає константою `true`.
+    #[allow(unused_unsafe)]
+    let (b, c) = unsafe {
+        let l7 = std::arch::x86_64::__cpuid_count(7, 0);
+        (l7.ebx, std::arch::x86_64::__cpuid(1).ecx)
+    };
+    if b & (1 << 5) == 0 || c & (1 << 12) == 0 {
+        let _ = rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Error)
+            .set_title("Glitch Craft")
+            .set_description("This build needs a CPU with AVX2 (2013+). Use the regular build.")
+            .show();
+        std::process::exit(1);
+    }
+}
+
 fn main() -> eframe::Result {
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    check_cpu();
     install_crash_handler();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

@@ -130,6 +130,9 @@ pub fn menu(ui: &mut egui::Ui, s: &mut Shell) {
             {
                 s.set_use_gpu(gpu, ui.ctx());
             }
+            if ui.button(s.tr("mem-menu")).clicked() {
+                s.show_memory = true;
+            }
         });
         ui.menu_button(s.tr("menu-window"), |ui| {
             if ui.button(s.tr("menu-palettes")).clicked() {
@@ -634,6 +637,7 @@ pub fn status(ui: &mut egui::Ui, s: &mut Shell) {
                 _ => s.tr("status-cpu"),
             };
             ui.label(RichText::new(text).color(theme::TEXT_DIM));
+            memory_indicator(ui, s);
             super::ai::indicator(ui, s);
         });
     });
@@ -924,6 +928,159 @@ pub fn documents(ui: &mut egui::Ui, s: &mut Shell) {
     } else if tool == Tool::Zoom {
         resp.on_hover_cursor(egui::CursorIcon::ZoomIn);
     }
+}
+
+/// Мегабайти для підписів.
+fn mb(bytes: u64) -> String {
+    format!("{} MB", bytes.div_ceil(1 << 20))
+}
+
+/// Пам'ять процесу в рядку стану; клік — вікно «Пам'ять і кеш».
+fn memory_indicator(ui: &mut egui::Ui, s: &mut Shell) {
+    let Some(ram) = crate::memory::process_ram() else {
+        return;
+    };
+    let r = ui
+        .add(
+            egui::Label::new(RichText::new(format!("RAM {}", mb(ram))).color(theme::TEXT_DIM))
+                .sense(egui::Sense::click()),
+        )
+        .on_hover_text(s.tr("mem-tip"));
+    if r.clicked() {
+        s.show_memory = true;
+    }
+    ui.separator();
+    // Оновлювати раз на кілька секунд і без інших подій.
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_secs(3));
+}
+
+/// Вікно «Пам'ять і кеш»: межі кешів, зайняте зараз, дисковий кеш кадрів.
+pub fn memory_window(ctx: &egui::Context, s: &mut Shell) {
+    if !s.show_memory {
+        return;
+    }
+    let mut open = true;
+    let mut m = s.memory.clone();
+    let mut clear_disk = false;
+    egui::Window::new(s.tr("mem-title"))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .show(ctx, |ui| {
+            let auto = s.tr("mem-auto");
+            let bar = |ui: &mut egui::Ui, used: u64, limit: u64| {
+                let f = if limit == 0 {
+                    0.0
+                } else {
+                    used as f32 / limit as f32
+                };
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::ProgressBar::new(f.min(1.0))
+                            .desired_width(120.0)
+                            .desired_height(6.0),
+                    );
+                    ui.label(
+                        RichText::new(format!("{} / {}", mb(used), mb(limit)))
+                            .color(theme::TEXT_DIM),
+                    );
+                });
+            };
+            egui::Grid::new("mem-grid")
+                .num_columns(2)
+                .spacing([12.0, 8.0])
+                .show(ui, |ui| {
+                    ui.label(s.tr("mem-process"));
+                    ui.label(crate::memory::process_ram().map_or("—".into(), mb));
+                    ui.end_row();
+
+                    let limit = |ui: &mut egui::Ui, v: &mut u32, max: u32| {
+                        let mut on = *v == 0;
+                        ui.horizontal(|ui| {
+                            if ui.checkbox(&mut on, &auto).changed() {
+                                *v = if on { 0 } else { 512 };
+                            }
+                            ui.add_enabled_ui(*v != 0, |ui| {
+                                let mut x = if *v == 0 { 512 } else { *v };
+                                if ui
+                                    .add(egui::Slider::new(&mut x, 64..=max).suffix(" MB"))
+                                    .changed()
+                                {
+                                    *v = x;
+                                }
+                            });
+                        });
+                    };
+                    ui.label(s.tr("mem-layers"));
+                    limit(ui, &mut m.layer_mb, 8192);
+                    ui.end_row();
+                    ui.label("");
+                    bar(
+                        ui,
+                        crate::memory::layer_cache_used(),
+                        m.layer_bytes() as u64,
+                    );
+                    ui.end_row();
+                    ui.label(s.tr("mem-frames"));
+                    limit(ui, &mut m.frame_mb, 16384);
+                    ui.end_row();
+                    ui.label("");
+                    bar(
+                        ui,
+                        s.frame_cache.used() as u64,
+                        s.frame_cache.limit() as u64,
+                    );
+                    ui.end_row();
+
+                    ui.label(s.tr("mem-disk"));
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut m.disk, s.tr("mem-disk-on"));
+                        ui.add_enabled(
+                            m.disk,
+                            egui::Slider::new(&mut m.disk_mb, 256..=65536)
+                                .logarithmic(true)
+                                .suffix(" MB"),
+                        );
+                    });
+                    ui.end_row();
+                    if let Some(d) = s.frame_cache.disk() {
+                        ui.label("");
+                        ui.horizontal(|ui| {
+                            bar(ui, d.used(), d.limit());
+                            if ui.button(s.tr("mem-disk-clear")).clicked() {
+                                clear_disk = true;
+                            }
+                        });
+                        ui.end_row();
+                        ui.label("");
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(d.dir().display().to_string())
+                                    .small()
+                                    .color(theme::TEXT_DIM),
+                            )
+                            .truncate(),
+                        );
+                        ui.end_row();
+                    }
+                });
+            ui.label(
+                RichText::new(s.tr("mem-hint"))
+                    .small()
+                    .color(theme::TEXT_DIM),
+            );
+        });
+    if clear_disk && let Some(d) = s.frame_cache.disk() {
+        d.clear();
+    }
+    if m != s.memory {
+        s.memory = m;
+        s.apply_memory();
+        s.memory.save(s.memory_file.as_deref());
+    }
+    s.show_memory = open;
+    ctx.request_repaint_after(std::time::Duration::from_millis(500));
 }
 
 pub fn about(ctx: &egui::Context, s: &mut Shell) {

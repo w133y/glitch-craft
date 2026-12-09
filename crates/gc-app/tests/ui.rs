@@ -2422,3 +2422,25 @@ fn photo_animation_timeline_keys_motion_and_export_window() {
     h.get_by_label("Export animation");
     snap(&mut h, "31-animation-export");
 }
+
+#[test]
+fn memory_window_sets_frame_cache_limit() {
+    let mut h = harness();
+    h.state_mut().shell.show_memory = true;
+    h.run_steps(3);
+    let auto = h.state().shell.tr("mem-auto");
+    let before = h.state().shell.frame_cache.limit();
+    // Друга галочка «Авто» — кеш кадрів: вимкнути авто → фіксовані 512 МБ.
+    use egui_kittest::kittest::Queryable;
+    let boxes = h.get_all_by_label(&auto).collect::<Vec<_>>();
+    assert_eq!(boxes.len(), 2);
+    boxes[1].click();
+    h.run_steps(2);
+    let s = &h.state().shell;
+    assert_eq!(s.memory.frame_mb, 512);
+    assert_eq!(s.frame_cache.limit(), 512 << 20);
+    assert!(before > 0);
+    assert!(s.memory_file.is_none(), "tests never write settings");
+    assert!(s.frame_cache.disk().is_none(), "nor the user's frame cache");
+    snap(&mut h, "32-memory");
+}

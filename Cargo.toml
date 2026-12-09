@@ -41,9 +41,12 @@ zip = { version = "9.9", default-features = false, features = ["deflate"] }
 
 [profile.dev]
 opt-level = 1
+# Лише таблиці рядків (номери рядків у трасах паніки): debug-кеш у рази менший.
+debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 3
+debug = false
 
 # Оптимізація між крейтами (LTO) і одна одиниця кодогенерації: швидший і менший exe
 # ціною довшої release-збірки.
