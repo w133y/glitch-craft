@@ -95,7 +95,7 @@ fn stamp_alpha(m: &mut Mask, img: &Image, x: i32, y: i32) {
 /// Добуток двох масок однакового розміру.
 fn multiply(a: &Mask, b: &Mask) -> Mask {
     let mut out = a.clone();
-    for (o, v) in out.data.iter_mut().zip(&b.data) {
+    for (o, v) in out.data.iter_mut().zip(b.data.iter()) {
         *o = ((*o as u32 * *v as u32 + 127) / 255) as u8;
     }
     out
@@ -430,8 +430,7 @@ impl Renderer {
             src.as_raw(),
         ]);
         let mut errors = Vec::new();
-        let (image, _) =
-            self.render_list(&doc.layers, Arc::new(src.clone()), key, &mut errors, cancel)?;
+        let (image, _) = self.render_list(&doc.layers, src.arc(), key, &mut errors, cancel)?;
         Some(Rendered { image, errors })
     }
 
@@ -732,7 +731,7 @@ mod tests {
         let mut hidden = text(1);
         hidden.visible = false;
         let d = doc(vec![hidden, clipped.clone()]);
-        assert_eq!(*r.render(&d).image, d.source);
+        assert_eq!(*r.render(&d).image, *d.source);
         // Обтравлений найнижчий шар діє як звичайний.
         let d = doc(vec![clipped]);
         let out = r.render(&d).image;
@@ -794,7 +793,7 @@ mod tests {
     #[test]
     fn empty_stack_is_source() {
         let d = doc(vec![]);
-        assert_eq!(*Renderer::new(1 << 30).render(&d).image, d.source);
+        assert_eq!(*Renderer::new(1 << 30).render(&d).image, *d.source);
     }
 
     #[test]
@@ -843,16 +842,16 @@ mod tests {
         let mut d = doc(vec![adj(1, |a| a.invert = true)]);
         d.layers[0].visible = false;
         let mut r = Renderer::new(1 << 30);
-        assert_eq!(*r.render(&d).image, d.source);
+        assert_eq!(*r.render(&d).image, *d.source);
         d.layers[0].visible = true;
         d.layers[0].mask = Some(Mask::filled(48, 32, 0));
-        assert_eq!(*r.render(&d).image, d.source, "zero mask hides layer");
+        assert_eq!(*r.render(&d).image, *d.source, "zero mask hides layer");
         let im = Image::from_pixel(4, 4, Rgba([255, 0, 0, 255]));
         d.layers.push(Layer::new(
             2,
             "img",
             LayerKind::Image(ImageLayer {
-                image: im,
+                image: im.into(),
                 x: 10,
                 y: 5,
             }),

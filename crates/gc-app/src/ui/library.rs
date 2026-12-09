@@ -134,7 +134,7 @@ fn style_thumb_layers(i: usize, w: u32, h: u32) -> Vec<Layer> {
             1,
             "bg",
             LayerKind::Image(gc_core::ImageLayer {
-                image: bg,
+                image: bg.into(),
                 x: 0,
                 y: 0,
             }),

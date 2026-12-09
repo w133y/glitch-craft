@@ -454,7 +454,7 @@ fn video_seek_play_and_trim() {
         .with_tab(|t| t.video.as_mut().unwrap().seek(10));
     assert!(run_until(&mut h, 20, |a| video(a).frame == 10));
     let want = gc_video::reader::read_frame(&tools, &path, &info, 10).unwrap();
-    assert!(h.state().shell.tab().unwrap().doc.source == want);
+    assert!(h.state().shell.tab().unwrap().doc.source == want.into());
 
     // Клавіші: → +1, Shift+→ +10, I / O — обрізка.
     h.key_press(egui::Key::ArrowRight);

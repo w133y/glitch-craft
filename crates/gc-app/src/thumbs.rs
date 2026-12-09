@@ -66,7 +66,7 @@ impl ThumbWorker {
                     let doc = Document {
                         width: job.source.width(),
                         height: job.source.height(),
-                        source: (*job.source).clone(),
+                        source: job.source.clone().into(),
                         layers,
                         next_id: 1,
                         anim: Default::default(),
@@ -77,7 +77,7 @@ impl ThumbWorker {
                     .map(|i| (*i).clone())
                     .unwrap_or_else(|_| {
                         r = Renderer::new(64 << 20);
-                        doc.source.clone()
+                        (*doc.source).clone()
                     });
                     if tx.send((job.key, out)).is_err() {
                         return;

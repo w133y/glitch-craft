@@ -487,7 +487,15 @@ impl DocTab {
         let y = (self.doc.height as i32 - image.height() as i32) / 2;
         let id = self.doc.alloc_id();
         let (parent, index) = self.insert_point();
-        let layer = Layer::new(id, name, LayerKind::Image(ImageLayer { image, x, y }));
+        let layer = Layer::new(
+            id,
+            name,
+            LayerKind::Image(ImageLayer {
+                image: image.into(),
+                x,
+                y,
+            }),
+        );
         if self.push(Box::new(Batch {
             label: "Place image".into(),
             cmds: vec![Box::new(AddLayer::new(parent, index, layer))],
@@ -587,7 +595,7 @@ impl DocTab {
             old.id,
             name,
             LayerKind::Image(ImageLayer {
-                image: raster,
+                image: raster.into(),
                 x: 0,
                 y: 0,
             }),
@@ -644,7 +652,11 @@ impl DocTab {
             None => (Image::new(1, 1), 0, 0),
         };
         let mut layer = old.clone();
-        layer.kind = LayerKind::Image(ImageLayer { image, x, y });
+        layer.kind = LayerKind::Image(ImageLayer {
+            image: image.into(),
+            x,
+            y,
+        });
         self.push(Box::new(ReplaceLayer::new(layer, "Rasterize")))
     }
 
@@ -700,7 +712,7 @@ impl DocTab {
             id,
             name,
             LayerKind::Image(ImageLayer {
-                image: raster,
+                image: raster.into(),
                 x: 0,
                 y: 0,
             }),

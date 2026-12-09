@@ -878,7 +878,7 @@ mod tests {
             .push(Layer::new(id, "ASCII", LayerKind::Effect(Box::new(e))));
         let g = layer_grid(&doc, id, |d| {
             assert!(d.layers.is_empty(), "input excludes the layer itself");
-            d.source.clone()
+            (*d.source).clone()
         })
         .expect("ascii layer");
         let txt = to_txt(&g);
@@ -913,7 +913,7 @@ mod tests {
             "B",
             LayerKind::Effect(Box::new(EffectInstance::new("atkinson"))),
         ));
-        assert!(layer_grid(&doc, id2, |d| d.source.clone()).is_none());
+        assert!(layer_grid(&doc, id2, |d| (*d.source).clone()).is_none());
     }
 
     #[test]

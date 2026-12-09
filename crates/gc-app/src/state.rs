@@ -131,7 +131,7 @@ impl DocTab {
     }
 
     pub fn set_source(&mut self, img: gc_core::Image) {
-        self.doc.source = img;
+        self.doc.source = img.into();
         self.generation += 1;
         self.source_gen += 1;
     }

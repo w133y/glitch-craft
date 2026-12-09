@@ -54,7 +54,7 @@ pub fn save<W: Write + Seek>(doc: &Document, w: W) -> Result<(), ProjectError> {
     let mut files: Vec<(String, Vec<u8>)> = vec![(
         "source.png".into(),
         png(
-            &image::DynamicImage::ImageRgba8(doc.source.clone()),
+            &image::DynamicImage::ImageRgba8((*doc.source).clone()),
             "source.png",
         )?,
     )];
@@ -65,12 +65,12 @@ pub fn save<W: Write + Seek>(doc: &Document, w: W) -> Result<(), ProjectError> {
             Err(e) => err = Some(e),
         };
         if let Some(m) = &l.mask
-            && let Some(g) = GrayImage::from_raw(m.width, m.height, m.data.clone())
+            && let Some(g) = GrayImage::from_raw(m.width, m.height, (*m.data).clone())
         {
             add(format!("masks/{}.png", l.id), g.into());
         }
         if let LayerKind::Image(im) = &l.kind {
-            add(format!("images/{}.png", l.id), im.image.clone().into());
+            add(format!("images/{}.png", l.id), (*im.image).clone().into());
         }
     });
     if let Some(e) = err {
@@ -144,7 +144,7 @@ pub fn load<R: Read + Seek>(r: R) -> Result<(Document, Vec<String>), ProjectErro
             {
                 Some(g) if g.dimensions() == (w, h) => {
                     let m = l.mask.as_mut().expect("checked");
-                    (m.width, m.height, m.data) = (w, h, g.into_raw());
+                    (m.width, m.height, m.data) = (w, h, g.into_raw().into());
                 }
                 _ => {
                     warnings.push(format!(
@@ -158,7 +158,7 @@ pub fn load<R: Read + Seek>(r: R) -> Result<(Document, Vec<String>), ProjectErro
         if let LayerKind::Image(im) = &mut l.kind {
             let path = format!("images/{}.png", l.id);
             match read_entry(&mut z, &path).and_then(|b| decode(&b)) {
-                Some(img) => im.image = img.to_rgba8(),
+                Some(img) => im.image = img.to_rgba8().into(),
                 None => warnings.push(format!("layer '{}': image missing", l.name)),
             }
         }
@@ -191,7 +191,7 @@ mod tests {
             3,
             "pic",
             LayerKind::Image(ImageLayer {
-                image: img,
+                image: img.into(),
                 x: -2,
                 y: 4,
             }),

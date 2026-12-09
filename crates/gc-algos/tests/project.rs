@@ -36,7 +36,7 @@ fn gcraft_round_trip_renders_identically() {
         4,
         "pic",
         LayerKind::Image(ImageLayer {
-            image: image::RgbaImage::from_pixel(10, 10, Rgba([255, 0, 128, 160])),
+            image: image::RgbaImage::from_pixel(10, 10, Rgba([255, 0, 128, 160])).into(),
             x: 50,
             y: -3,
         }),

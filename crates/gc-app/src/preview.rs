@@ -34,7 +34,7 @@ pub fn scale_image(img: &Image, s: f64) -> Image {
 }
 
 fn scale_mask(m: &Mask, s: f64) -> Mask {
-    let Some(gray) = image::GrayImage::from_raw(m.width, m.height, m.data.clone()) else {
+    let Some(gray) = image::GrayImage::from_raw(m.width, m.height, (*m.data).clone()) else {
         return m.clone();
     };
     let out = resize(
@@ -46,7 +46,7 @@ fn scale_mask(m: &Mask, s: f64) -> Mask {
     Mask {
         width: out.width(),
         height: out.height(),
-        data: out.into_raw(),
+        data: out.into_raw().into(),
     }
 }
 
@@ -61,7 +61,7 @@ pub fn scale_layers(layers: &mut [Layer], s: f64) {
         }
         match &mut l.kind {
             LayerKind::Image(il) => {
-                il.image = scale_image(&il.image, s);
+                il.image = scale_image(&il.image, s).into();
                 il.x = (il.x as f64 * s).round() as i32;
                 il.y = (il.y as f64 * s).round() as i32;
             }
@@ -107,7 +107,7 @@ pub fn scale_document_by(doc: &Document, s: f64, source: Option<&Image>) -> Docu
     Document {
         width: src.width(),
         height: src.height(),
-        source: src,
+        source: src.into(),
         layers,
         next_id: doc.next_id,
         anim: doc.anim,
@@ -126,7 +126,7 @@ mod tests {
             1,
             "img",
             LayerKind::Image(ImageLayer {
-                image: Image::new(400, 200),
+                image: Image::new(400, 200).into(),
                 x: 1000,
                 y: -500,
             }),

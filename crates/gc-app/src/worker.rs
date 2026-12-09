@@ -151,7 +151,7 @@ impl Thread {
                     .or_else(|| p.downcast_ref::<String>().cloned())
                     .unwrap_or_else(|| "panic".into());
                 gc_algos::Rendered {
-                    image: Arc::new(job.doc.source.clone()),
+                    image: job.doc.source.arc(),
                     errors: vec![(0, format!("render: {msg}"))],
                 }
             }
