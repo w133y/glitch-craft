@@ -1,7 +1,10 @@
 //! Хвиля 3 — скло, вода, вогонь: рифлене скло, склоблоки, лупа, матове скло,
 //! вітраж, розбите скло, мильна бульбашка, скляна панель, пресоване скло,
 //! хвилі на воді, нафтова плівка, пара й вогонь.
-use super::{Src, TAU, blur1, c3, luma, luma_of, mix3, pct, render, screen, smoothstep};
+use super::{
+    Src, TAU, blur1, c3, centre, luma, luma_of, mix3, pct, render, screen, smoothstep, thin_film,
+    voronoi,
+};
 use crate::motion::{pfbm, speed_of};
 use crate::util::{fbm, gaussian_rgb, hash2};
 use crate::{Category, Effect, EffectCtx, EffectMeta, Features};
@@ -33,24 +36,6 @@ fn split_sample(src: &Src, x: f32, y: f32, dx: f32, dy: f32, chroma: f32) -> [f3
     let g = src.sample(x + dx, y + dy)[1];
     let b = src.sample(x + dx * (1.0 - chroma), y + dy * (1.0 - chroma))[2];
     [r, g, b]
-}
-
-/// Колір тонкої плівки (інтерференція) для товщини `t`.
-#[inline]
-fn thin_film(t: f32) -> [f32; 3] {
-    [
-        0.5 + 0.5 * (TAU * (t * 1.0)).cos(),
-        0.5 + 0.5 * (TAU * (t * 1.18 + 0.15)).cos(),
-        0.5 + 0.5 * (TAU * (t * 1.42 + 0.3)).cos(),
-    ]
-}
-
-/// Центр за повзунками −100…100 (0 — центр кадру).
-fn centre(p: &ParamMap, w: f32, h: f32) -> (f32, f32) {
-    (
-        w * (0.5 + pct(p, "centerX") * 0.5),
-        h * (0.5 + pct(p, "centerY") * 0.5),
-    )
 }
 
 // ---------- Рифлене скло ----------
@@ -373,29 +358,6 @@ static STAINED_META: EffectMeta = EffectMeta {
         slider("saturation", "Saturation", 0.0, 100.0, 1.0, 55.0),
     ],
 };
-
-/// Комірки Вороного на сітці з тремтінням: (найближча точка, d1, d2).
-fn voronoi(px: f32, py: f32, cell: f32, seed: u64) -> ((f32, f32), f32, f32) {
-    let (gx, gy) = ((px / cell).floor() as i64, (py / cell).floor() as i64);
-    let mut best = ((0.0, 0.0), f32::MAX);
-    let mut second = f32::MAX;
-    for dy in -1..=1 {
-        for dx in -1..=1 {
-            let (cx, cy) = (gx + dx, gy + dy);
-            let (hx, hy) = (cx as u32, cy as u32);
-            let sx = (cx as f32 + 0.1 + 0.8 * hash2(hx, hy, seed)) * cell;
-            let sy = (cy as f32 + 0.1 + 0.8 * hash2(hx, hy, seed ^ 0x77)) * cell;
-            let d = ((px - sx).powi(2) + (py - sy).powi(2)).sqrt();
-            if d < best.1 {
-                second = best.1;
-                best = ((sx, sy), d);
-            } else if d < second {
-                second = d;
-            }
-        }
-    }
-    (best.0, best.1, second)
-}
 
 impl Effect for StainedGlass {
     fn meta(&self) -> &EffectMeta {
