@@ -116,11 +116,10 @@ fn registry_ids_are_unique() {
     }
 }
 
-/// Registry ids and feature flags must match spec Appendix A exactly (73 rows) plus `halftone`.
+/// Registry ids and feature flags must match the effects table (Appendix A, 73 rows) plus own effects.
 #[test]
 fn registry_matches_spec_appendix_a() {
-    let spec =
-        include_str!("../../../docs/superpowers/specs/2026-12-07-glitch-craft-stage1-design.md");
+    let spec = include_str!("data/effects-appendix-a.md");
     let appendix = &spec[spec.find("## Додаток A").expect("appendix A")..];
     let mut expected = std::collections::BTreeMap::new();
     for line in appendix.lines() {
