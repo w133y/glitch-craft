@@ -2684,3 +2684,51 @@ fn pen_path_layer_edit_move_and_ornament_guide() {
     settle(&mut h);
     snap(&mut h, "42-path-ornament");
 }
+
+#[test]
+fn first_run_tour_walks_five_steps_and_tips_rotate() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    // Тести не мають файла «тур пройдено» — тур запускаємо самі.
+    assert!(h.state().shell.tour.is_none());
+    assert!(h.state().shell.tour_file.is_none());
+    gc_app::ui::tour::start(&mut h.state_mut().shell);
+    h.run_steps(3);
+    assert!(h.state().shell.tour_rects[0].is_some(), "canvas is marked");
+    snap(&mut h, "43-tour-start");
+    h.state_mut().shell.add_tab(sample_tab());
+    h.run_steps(3);
+    let next = h.state().shell.tr("tour-next");
+    for step in 1..5 {
+        h.get_by_label(&next).click();
+        h.run_steps(3);
+        assert_eq!(h.state().shell.tour, Some(step));
+        assert!(
+            h.state().shell.tour_rects[step].is_some(),
+            "step {step} highlights its target"
+        );
+        if step == 2 {
+            snap(&mut h, "44-tour-inspector");
+        }
+    }
+    let back = h.state().shell.tr("tour-back");
+    h.get_by_label(&back).click();
+    h.run_steps(2);
+    assert_eq!(h.state().shell.tour, Some(3));
+    let skip = h.state().shell.tr("tour-skip");
+    h.get_by_label(&skip).click();
+    h.run_steps(2);
+    assert!(h.state().shell.tour.is_none());
+    // Порада в рядку стану: клік — наступна.
+    let tip = |h: &Harness<'static, GlitchApp>| {
+        let s = &h.state().shell;
+        (1..=gc_app::ui::TIPS)
+            .map(|k| format!("💡 {}", s.tr(&format!("tip-{k}"))))
+            .find(|t| h.query_by_label(t).is_some())
+    };
+    let first = tip(&h).expect("a tip is shown");
+    h.get_by_label(&first).click();
+    h.run_steps(2);
+    let second = tip(&h).expect("still a tip");
+    assert_ne!(first, second);
+}

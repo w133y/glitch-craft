@@ -162,6 +162,9 @@ pub fn menu(ui: &mut egui::Ui, s: &mut Shell) {
             if item(ui, s.tr("help-shortcuts"), "F1", true) {
                 s.show_shortcuts = true;
             }
+            if ui.button(s.tr("help-tour")).clicked() {
+                super::tour::start(s);
+            }
             if ui.button(s.tr("help-ai")).clicked() {
                 s.ai.dialog = true;
             }
@@ -264,14 +267,14 @@ pub fn options(ui: &mut egui::Ui, s: &mut Shell) {
                 s.command = Some(Default::default());
             }
             let open = s.library_open;
-            if ui
+            let lib = ui
                 .add_enabled(
                     s.tab().is_some(),
                     egui::Button::new(format!("⊞ {}", s.tr("lib-open"))).selected(open),
                 )
-                .on_hover_text(s.tr("lib-open-tip"))
-                .clicked()
-            {
+                .on_hover_text(s.tr("lib-open-tip"));
+            super::tour::mark(s, super::tour::LIBRARY, lib.rect.expand(3.0));
+            if lib.clicked() {
                 if open {
                     s.cancel_try_on();
                     s.library_open = false;
@@ -675,8 +678,34 @@ pub fn status(ui: &mut egui::Ui, s: &mut Shell) {
             ui.label(RichText::new(text).color(theme::TEXT_DIM));
             memory_indicator(ui, s);
             super::ai::indicator(ui, s);
+            if s.message.is_none() {
+                tip(ui, s);
+            }
         });
     });
+}
+
+/// Скільки порад у рядку стану (`tip-1` … `tip-N` у перекладах).
+pub const TIPS: usize = 10;
+
+/// Порада в рядку стану: змінюється кожні 25 с, клік — наступна.
+fn tip(ui: &mut egui::Ui, s: &mut Shell) {
+    ui.separator();
+    let t = ui.input(|i| i.time);
+    let k = ((t / 25.0) as usize + s.tip_offset) % TIPS;
+    let text = format!("💡 {}", s.tr(&format!("tip-{}", k + 1)));
+    let r = ui
+        .add(
+            egui::Label::new(RichText::new(text).color(theme::TEXT_DIM))
+                .truncate()
+                .sense(egui::Sense::click()),
+        )
+        .on_hover_text(s.tr("tip-next"));
+    if r.clicked() {
+        s.tip_offset += 1;
+    }
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_secs_f64(25.0 - t % 25.0));
 }
 
 fn start_screen(ui: &mut egui::Ui, s: &mut Shell) {

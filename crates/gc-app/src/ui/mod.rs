@@ -20,6 +20,8 @@ pub mod text;
 pub mod text_tool;
 mod timeline;
 mod tools;
+pub mod tour;
+pub use chrome::TIPS;
 pub mod widgets;
 
 use crate::{Shell, theme};
@@ -209,12 +211,16 @@ impl TabViewer for Viewer<'_> {
     fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Panel) {
         match tab {
             Panel::Canvas => {
+                tour::mark(self.shell, tour::CANVAS, ui.max_rect());
                 ui.painter().rect_filled(ui.max_rect(), 0.0, theme::CANVAS);
                 chrome::documents(ui, self.shell);
             }
             Panel::Timeline => timeline::show(ui, self.shell),
             Panel::Library => library::show(ui, self.shell),
-            Panel::Inspector => inspector::show(ui, self.shell),
+            Panel::Inspector => {
+                tour::mark(self.shell, tour::INSPECTOR, ui.max_rect());
+                inspector::show(ui, self.shell)
+            }
             Panel::Layers => layers::show(ui, self.shell),
             Panel::History => history::show(ui, self.shell),
         }
@@ -245,20 +251,25 @@ pub fn show(ui: &mut egui::Ui, shell: &mut Shell, dock: &mut DockState<Panel>) {
     let bar = egui::Frame::new()
         .fill(theme::PANEL)
         .inner_margin(egui::Margin::symmetric(6, 3));
-    egui::Panel::top("menu")
+    if shell.tour.is_some() {
+        shell.tour_rects = [None; tour::STEPS];
+    }
+    let menu = egui::Panel::top("menu")
         .frame(bar)
         .show(ui, |ui| chrome::menu(ui, shell));
+    tour::mark(shell, tour::MENU, menu.response.rect);
     egui::Panel::top("options")
         .frame(bar.stroke(egui::Stroke::new(1.0, theme::BORDER)))
         .show(ui, |ui| chrome::options(ui, shell));
     egui::Panel::bottom("status")
         .frame(bar)
         .show(ui, |ui| chrome::status(ui, shell));
-    egui::Panel::left("tools")
+    let tools = egui::Panel::left("tools")
         .exact_size(40.0)
         .resizable(false)
         .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(4))
         .show(ui, |ui| chrome::toolbar(ui, shell));
+    tour::mark(shell, tour::TOOLS, tools.response.rect);
     shell.open_panels = dock.iter_all_tabs().map(|(_, t)| *t).collect();
     egui::CentralPanel::default()
         .frame(egui::Frame::new().fill(theme::PANEL))
@@ -282,4 +293,5 @@ pub fn show(ui: &mut egui::Ui, shell: &mut Shell, dock: &mut DockState<Panel>) {
     help::window(ui.ctx(), shell);
     command::window(ui.ctx(), shell);
     ai::window(ui.ctx(), shell);
+    tour::window(ui.ctx(), shell);
 }
