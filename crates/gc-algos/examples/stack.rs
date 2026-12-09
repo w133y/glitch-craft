@@ -104,7 +104,7 @@ fn stack(src: Image) -> Document {
         6,
         "stamp",
         LayerKind::Image(ImageLayer {
-            image: Image::from_fn(60, 30, |x, _| Rgba([255, 255, 255, (x * 4) as u8])),
+            image: Image::from_fn(60, 30, |x, _| Rgba([255, 255, 255, (x * 4) as u8])).into(),
             x: 20,
             y: h as i32 - 50,
         }),

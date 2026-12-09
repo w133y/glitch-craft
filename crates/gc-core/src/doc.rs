@@ -26,7 +26,7 @@ pub struct Mask {
     pub width: u32,
     pub height: u32,
     #[serde(skip)]
-    pub data: Vec<u8>,
+    pub data: crate::Shared<Vec<u8>>,
 }
 
 impl Mask {
@@ -34,7 +34,7 @@ impl Mask {
         Self {
             width,
             height,
-            data: vec![v; (width * height) as usize],
+            data: vec![v; (width * height) as usize].into(),
         }
     }
 
@@ -118,7 +118,7 @@ impl EffectInstance {
 #[serde(default)]
 pub struct ImageLayer {
     #[serde(skip)]
-    pub image: Image,
+    pub image: crate::Shared<Image>,
     pub x: i32,
     pub y: i32,
 }
@@ -225,7 +225,7 @@ pub struct Document {
     pub width: u32,
     pub height: u32,
     #[serde(skip)]
-    pub source: Image,
+    pub source: crate::Shared<Image>,
     pub layers: Vec<Layer>,
     pub next_id: LayerId,
     /// Тривалість і частота кадрів анімації.
@@ -238,7 +238,7 @@ impl Document {
         Self {
             width: source.width(),
             height: source.height(),
-            source,
+            source: source.into(),
             layers: Vec::new(),
             next_id: 1,
             anim: Animation::default(),

@@ -57,7 +57,7 @@ pub fn export_video(
     let mut doc = Document {
         width: job.info.width,
         height: job.info.height,
-        source: Image::new(1, 1),
+        source: Image::new(1, 1).into(),
         layers: job.layers.to_vec(),
         next_id: 1,
         anim: Default::default(),
@@ -71,7 +71,7 @@ pub fn export_video(
         let Some(frame) = reader.next_frame() else {
             break;
         };
-        doc.source = frame;
+        doc.source = frame.into();
         let Some(out) = r.render_cancellable(&doc, cancel) else {
             enc.abort();
             return Err("cancelled".into());

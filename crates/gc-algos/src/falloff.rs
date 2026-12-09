@@ -19,7 +19,7 @@ pub fn falloff_mask(f: &Falloff, w: u32, h: u32) -> Mask {
     Mask {
         width: w,
         height: h,
-        data,
+        data: data.into(),
     }
 }
 

@@ -1667,7 +1667,7 @@ mod tests {
         let LayerKind::Image(il) = &l.kind else {
             panic!()
         };
-        assert_eq!((il.x, il.image.clone()), (5, px));
+        assert_eq!((il.x, (*il.image).clone()), (5, px));
         assert!(!l.visible);
     }
 

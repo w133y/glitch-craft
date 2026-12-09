@@ -102,7 +102,7 @@ mod tests {
             2,
             "img",
             LayerKind::Image(ImageLayer {
-                image: Image::new(1, 1),
+                image: Image::new(1, 1).into(),
                 x: 0,
                 y: 0,
             }),

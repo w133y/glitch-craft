@@ -97,14 +97,14 @@ fn scaled(iw: u32, ih: u32, w: u32, h: u32, nw: u32, nh: u32) -> (u32, u32) {
 }
 
 fn mask(m: &Mask, t: Transform, w: u32, h: u32) -> Mask {
-    let Some(g) = GrayImage::from_raw(m.width, m.height, m.data.clone()) else {
+    let Some(g) = GrayImage::from_raw(m.width, m.height, (*m.data).clone()) else {
         return m.clone();
     };
     let out = t.image(&g, w, h, FilterType::Triangle);
     Mask {
         width: out.width(),
         height: out.height(),
-        data: out.into_raw(),
+        data: out.into_raw().into(),
     }
 }
 
@@ -123,7 +123,7 @@ fn layers(ls: &mut [Layer], t: Transform, w: u32, h: u32) {
                 let (x, y) = t.position(im.x, im.y, iw, ih, w, h);
                 // Обрізання не ріже шар-зображення: він лише зсувається.
                 if !matches!(t, Transform::Crop { .. }) {
-                    im.image = t.image(&im.image, w, h, FilterType::Triangle);
+                    im.image = (t.image(&im.image, w, h, FilterType::Triangle)).into();
                 }
                 (im.x, im.y) = (x, y);
             }
@@ -179,7 +179,7 @@ impl Document {
         Document {
             width: nw,
             height: nh,
-            source,
+            source: source.into(),
             layers: ls,
             next_id: self.next_id,
             anim: self.anim,
@@ -220,7 +220,7 @@ mod tests {
             1,
             "img",
             LayerKind::Image(ImageLayer {
-                image: img,
+                image: img.into(),
                 x: 1,
                 y: 2,
             }),
