@@ -1,5 +1,6 @@
 //! Виділення області: фігура (прямокутник / еліпс / ласо / перо) з розтушовуванням → маска документа.
-use gc_core::Mask;
+use gc_core::{Image, Mask};
+use std::sync::Arc;
 
 pub type Pt = [f32; 2];
 
@@ -50,6 +51,168 @@ pub enum Shape {
         nodes: Vec<PenNode>,
         round: f32,
     },
+    /// Ділянка пікселів документа: чарівна паличка, сума чи різниця фігур.
+    Pixels(Arc<PixelArea>),
+}
+
+/// Як поєднати нове виділення з наявним.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelOp {
+    Replace,
+    /// Shift: додати.
+    Add,
+    /// Alt: відняти.
+    Subtract,
+}
+
+impl SelOp {
+    pub fn from_modifiers(m: &eframe::egui::Modifiers) -> Self {
+        if m.alt {
+            SelOp::Subtract
+        } else if m.shift {
+            SelOp::Add
+        } else {
+            SelOp::Replace
+        }
+    }
+}
+
+/// Покриття 0–255 у розмірі документа й контур для «мурах».
+#[derive(Debug, PartialEq)]
+pub struct PixelArea {
+    pub width: u32,
+    pub height: u32,
+    pub data: Vec<u8>,
+    /// Відрізки межі (координати документа), уже об'єднані в довгі лінії.
+    pub outline: Vec<[Pt; 2]>,
+}
+
+/// Найбільше відрізків контуру: далі контур рахується на грубшій сітці.
+const MAX_OUTLINE: usize = 40_000;
+
+impl PixelArea {
+    pub fn new(width: u32, height: u32, data: Vec<u8>) -> Self {
+        let mut k = 1;
+        let outline = loop {
+            let o = outline(&data, width, height, k);
+            if o.len() <= MAX_OUTLINE || k >= 64 {
+                break o;
+            }
+            k *= 2;
+        };
+        Self {
+            width,
+            height,
+            data,
+            outline,
+        }
+    }
+}
+
+/// Межа ділянки (значення > 127) на сітці з кроком `k` пікселів: горизонтальні й вертикальні
+/// відрізки, сусідні — злиті.
+fn outline(data: &[u8], w: u32, h: u32, k: u32) -> Vec<[Pt; 2]> {
+    let (gw, gh) = (w.div_ceil(k), h.div_ceil(k));
+    let inside = |x: i64, y: i64| -> bool {
+        if x < 0 || y < 0 || x >= gw as i64 || y >= gh as i64 {
+            return false;
+        }
+        let (px, py) = (
+            ((x as u32 * k + k / 2).min(w - 1)) as usize,
+            ((y as u32 * k + k / 2).min(h - 1)) as usize,
+        );
+        data[py * w as usize + px] > 127
+    };
+    let kf = k as f32;
+    let (wf, hf) = (w as f32, h as f32);
+    let mut out = Vec::new();
+    for y in 0..=gh as i64 {
+        let mut run: Option<i64> = None;
+        for x in 0..=gw as i64 {
+            let edge = x < gw as i64 && inside(x, y - 1) != inside(x, y);
+            match (edge, run) {
+                (true, None) => run = Some(x),
+                (false, Some(x0)) => {
+                    let yy = (y as f32 * kf).min(hf);
+                    out.push([[x0 as f32 * kf, yy], [(x as f32 * kf).min(wf), yy]]);
+                    run = None;
+                }
+                _ => {}
+            }
+        }
+    }
+    for x in 0..=gw as i64 {
+        let mut run: Option<i64> = None;
+        for y in 0..=gh as i64 {
+            let edge = y < gh as i64 && inside(x - 1, y) != inside(x, y);
+            match (edge, run) {
+                (true, None) => run = Some(y),
+                (false, Some(y0)) => {
+                    let xx = (x as f32 * kf).min(wf);
+                    out.push([[xx, y0 as f32 * kf], [xx, (y as f32 * kf).min(hf)]]);
+                    run = None;
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// Чарівна паличка: пікселі, колір яких відрізняється від клацнутого не більше ніж на
+/// `tolerance` (за найбільшою різницею каналів RGB); `contiguous` — лише зв'язна ділянка.
+pub fn magic_wand(img: &Image, at: [u32; 2], tolerance: u8, contiguous: bool) -> PixelArea {
+    let (w, h) = img.dimensions();
+    let mut data = vec![0u8; (w * h) as usize];
+    if at[0] >= w || at[1] >= h {
+        return PixelArea::new(w, h, data);
+    }
+    let seed = img.get_pixel(at[0], at[1]).0;
+    let raw = img.as_raw();
+    let close = |i: usize| -> bool {
+        let p = &raw[i * 4..i * 4 + 3];
+        (0..3).all(|c| p[c].abs_diff(seed[c]) <= tolerance)
+    };
+    if !contiguous {
+        for (i, d) in data.iter_mut().enumerate() {
+            if close(i) {
+                *d = 255;
+            }
+        }
+        return PixelArea::new(w, h, data);
+    }
+    // Заливка рядками: стек початкових точок.
+    let (wu, hu) = (w as usize, h as usize);
+    let mut stack = vec![(at[0] as usize, at[1] as usize)];
+    while let Some((x, y)) = stack.pop() {
+        let row = y * wu;
+        if data[row + x] != 0 || !close(row + x) {
+            continue;
+        }
+        let (mut l, mut r) = (x, x);
+        while l > 0 && data[row + l - 1] == 0 && close(row + l - 1) {
+            l -= 1;
+        }
+        while r + 1 < wu && data[row + r + 1] == 0 && close(row + r + 1) {
+            r += 1;
+        }
+        data[row + l..=row + r].fill(255);
+        for ny in [y.wrapping_sub(1), y + 1] {
+            if ny >= hu {
+                continue;
+            }
+            let nrow = ny * wu;
+            let mut prev = false;
+            for nx in l..=r {
+                let ok = data[nrow + nx] == 0 && close(nrow + nx);
+                if ok && !prev {
+                    stack.push((nx, ny));
+                }
+                prev = ok;
+            }
+        }
+    }
+    PixelArea::new(w, h, data)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -91,11 +254,15 @@ impl Shape {
             }
             Shape::Lasso(p) => p.clone(),
             Shape::Pen { nodes, round } => pen_polyline(nodes, *round, true),
+            Shape::Pixels(_) => Vec::new(),
         }
     }
 
     /// Чи достатньо велика фігура, щоб бути виділенням (а не випадковим кліком).
     pub fn is_meaningful(&self) -> bool {
+        if let Shape::Pixels(a) = self {
+            return a.data.iter().any(|&v| v > 127);
+        }
         let p = self.polygon();
         if p.len() < 3 {
             return false;
@@ -296,7 +463,13 @@ impl Selection {
     }
 
     pub fn mask(&self, w: u32, h: u32) -> Mask {
-        let mut cov = coverage(&self.shape.polygon(), w, h);
+        let mut cov = match &self.shape {
+            Shape::Pixels(a) if (a.width, a.height) == (w, h) => {
+                a.data.iter().map(|&v| v as f32 / 255.0).collect()
+            }
+            Shape::Pixels(_) => vec![0.0; (w * h) as usize],
+            s => coverage(&s.polygon(), w, h),
+        };
         // Розмиття з радіусом `feather` (σ ≈ радіус / 2).
         blur(&mut cov, w as usize, h as usize, self.feather / 2.0);
         let data = cov
@@ -314,9 +487,86 @@ impl Selection {
     }
 }
 
+impl Selection {
+    /// Поєднати з новим виділенням (`Replace` — просто нове). Порожній результат — `None`.
+    pub fn combine(
+        old: Option<&Selection>,
+        op: SelOp,
+        new: Selection,
+        w: u32,
+        h: u32,
+    ) -> Option<Self> {
+        let old = match (old, op) {
+            (Some(o), SelOp::Add | SelOp::Subtract) => o,
+            (None, SelOp::Subtract) => return None,
+            _ => return new.shape.is_meaningful().then_some(new),
+        };
+        let (a, b) = (old.mask(w, h), new.mask(w, h));
+        let data: Vec<u8> = a
+            .data
+            .iter()
+            .zip(b.data.iter())
+            .map(|(&a, &b)| match op {
+                SelOp::Subtract => ((a as u16 * (255 - b as u16) + 127) / 255) as u8,
+                _ => a.max(b),
+            })
+            .collect();
+        let s = Selection::new(Shape::Pixels(Arc::new(PixelArea::new(w, h, data))), 0.0);
+        s.shape.is_meaningful().then_some(s)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn add_and_subtract_combine_masks() {
+        let r = |a: Pt, b: Pt| Selection::new(Shape::Rect { a, b }, 0.0);
+        let one = r([0.0, 0.0], [10.0, 10.0]);
+        let both = Selection::combine(Some(&one), SelOp::Add, r([20.0, 0.0], [30.0, 10.0]), 40, 20)
+            .unwrap();
+        let m = both.mask(40, 20);
+        assert_eq!((m.get(5, 5), m.get(25, 5), m.get(15, 5)), (255, 255, 0));
+        let cut = Selection::combine(
+            Some(&both),
+            SelOp::Subtract,
+            r([0.0, 0.0], [5.0, 10.0]),
+            40,
+            20,
+        )
+        .unwrap();
+        let m = cut.mask(40, 20);
+        assert_eq!((m.get(2, 5), m.get(7, 5), m.get(25, 5)), (0, 255, 255));
+        assert!(Selection::combine(Some(&one), SelOp::Subtract, one.clone(), 40, 20).is_none());
+        // Контур — 2 прямокутники по 4 сторони після вирізання.
+        let Shape::Pixels(a) = &cut.shape else {
+            panic!()
+        };
+        assert_eq!(a.outline.len(), 8);
+        let mut inv = cut.clone();
+        inv.inverted = true;
+        assert_eq!(inv.mask(40, 20).get(2, 5), 255);
+    }
+
+    #[test]
+    fn magic_wand_fills_similar_connected_pixels() {
+        // Два однакові червоні квадрати, розділені синім.
+        let img = Image::from_fn(30, 10, |x, _| {
+            if (10..20).contains(&x) {
+                image::Rgba([0, 0, 255, 255])
+            } else {
+                image::Rgba([200 + (x % 3) as u8, 10, 10, 255])
+            }
+        });
+        let a = magic_wand(&img, [2, 5], 8, true);
+        let inside = |a: &PixelArea, x: u32| a.data[(5 * 30 + x) as usize] == 255;
+        assert!(inside(&a, 0) && inside(&a, 9) && !inside(&a, 10) && !inside(&a, 25));
+        let all = magic_wand(&img, [2, 5], 8, false);
+        assert!(inside(&all, 25) && !inside(&all, 15));
+        let strict = magic_wand(&img, [0, 5], 0, true);
+        assert!(inside(&strict, 0) && !inside(&strict, 1));
+    }
 
     fn sum(m: &Mask) -> f64 {
         m.data.iter().map(|&v| v as f64 / 255.0).sum()

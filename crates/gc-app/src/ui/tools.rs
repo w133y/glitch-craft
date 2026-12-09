@@ -1,6 +1,6 @@
 //! Інструменти на полотні: виділення (прямокутник / еліпс / ласо), кисть і гумка маски шару,
 //! «мурахи» по контуру виділення, червоне накладення поза маскою, курсор-коло кисті.
-use crate::selection::{Selection, Shape};
+use crate::selection::{SelOp, Selection, Shape};
 use crate::{Shell, Tool, theme};
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, pos2};
 use gc_core::LayerKind;
@@ -58,6 +58,7 @@ pub fn canvas(ui: &mut egui::Ui, s: &mut Shell, resp: &egui::Response, pan_mode:
                         .or(resp.interact_pointer_pos())
                 {
                     s.sel_drag = Some(vec![to_doc(p, r, zoom)]);
+                    s.sel_op = SelOp::from_modifiers(&ui.input(|i| i.modifiers));
                 }
                 if let (Some(pts), Some(p)) = (&mut s.sel_drag, pointer)
                     && resp.dragged()
@@ -78,12 +79,35 @@ pub fn canvas(ui: &mut egui::Ui, s: &mut Shell, resp: &egui::Response, pan_mode:
                 if resp.drag_stopped()
                     && let Some(pts) = s.sel_drag.take()
                 {
-                    let feather = s.feather;
-                    let shape = drag_shape(tool, &pts).filter(Shape::is_meaningful);
-                    s.with_tab(|t| t.selection = shape.map(|sh| Selection::new(sh, feather)));
+                    let (feather, op) = (s.feather, s.sel_op);
+                    if let Some(sh) = drag_shape(tool, &pts).filter(Shape::is_meaningful) {
+                        s.with_tab(|t| t.set_selection(Selection::new(sh, feather), op));
+                    } else if op == SelOp::Replace {
+                        s.with_tab(|t| t.selection = None);
+                    }
                 }
-                if resp.clicked() {
+                // Клік без модифікаторів знімає виділення.
+                if resp.clicked() && ui.input(|i| i.modifiers.is_none()) {
                     s.with_tab(|t| t.selection = None);
+                }
+            }
+            Tool::MagicWand => {
+                if resp.clicked()
+                    && let Some(p) = resp.interact_pointer_pos()
+                {
+                    let q = to_doc(p, r, zoom);
+                    let op = SelOp::from_modifiers(&ui.input(|i| i.modifiers));
+                    let (tol, cont, feather) =
+                        (s.wand_tolerance.round() as u8, s.wand_contiguous, s.feather);
+                    s.with_tab(|t| {
+                        if q[0] < 0.0 || q[1] < 0.0 {
+                            return;
+                        }
+                        let at = [q[0] as u32, q[1] as u32];
+                        let area = crate::selection::magic_wand(&t.doc.source, at, tol, cont);
+                        let sel = Selection::new(Shape::Pixels(std::sync::Arc::new(area)), feather);
+                        t.set_selection(sel, op);
+                    });
                 }
             }
             Tool::Move => {
@@ -230,14 +254,38 @@ fn overlays(
             Color32::WHITE,
         );
     }
-    // Виділення: поточне або те, що тягнуть.
-    let shape = match &s.sel_drag {
-        Some(pts) => drag_shape(s.tool, pts),
-        None => s
-            .tab()
-            .and_then(|t| t.selection.as_ref().map(|x| x.shape.clone())),
+    // Виділення: поточне і те, що тягнуть (з Shift / Alt видно обидва).
+    let current = s
+        .tab()
+        .and_then(|t| t.selection.as_ref().map(|x| x.shape.clone()));
+    let dragged = s.sel_drag.as_ref().and_then(|pts| drag_shape(s.tool, pts));
+    let shapes = match (current, dragged) {
+        (c, Some(d)) if s.sel_op != SelOp::Replace => vec![c, Some(d)],
+        (c, None) => vec![c],
+        (_, d) => vec![d],
     };
-    if let Some(shape) = shape {
+    let t = ui.input(|i| i.time) as f32;
+    let ants = |pts: &[Pos2]| {
+        painter.add(egui::Shape::line(
+            pts.to_vec(),
+            Stroke::new(1.0, Color32::WHITE),
+        ));
+        painter.extend(egui::Shape::dashed_line_with_offset(
+            pts,
+            Stroke::new(1.0, Color32::BLACK),
+            &[4.0],
+            &[4.0],
+            (t * 16.0) % 8.0,
+        ));
+    };
+    for shape in shapes.into_iter().flatten() {
+        if let Shape::Pixels(a) = &shape {
+            for seg in &a.outline {
+                ants(&[to_screen(seg[0], r, zoom), to_screen(seg[1], r, zoom)]);
+            }
+            ui.ctx().request_repaint_after(Duration::from_millis(80));
+            continue;
+        }
         let mut pts: Vec<Pos2> = shape
             .polygon()
             .into_iter()
@@ -246,18 +294,7 @@ fn overlays(
         if let Some(&first) = pts.first() {
             pts.push(first);
         }
-        let t = ui.input(|i| i.time) as f32;
-        painter.add(egui::Shape::line(
-            pts.clone(),
-            Stroke::new(1.0, Color32::WHITE),
-        ));
-        painter.extend(egui::Shape::dashed_line_with_offset(
-            &pts,
-            Stroke::new(1.0, Color32::BLACK),
-            &[4.0],
-            &[4.0],
-            (t * 16.0) % 8.0,
-        ));
+        ants(&pts);
         ui.ctx().request_repaint_after(Duration::from_millis(80));
     }
     if s.tool == Tool::Pen {
@@ -282,7 +319,7 @@ fn overlays(
         ui.ctx().set_cursor_icon(egui::CursorIcon::None);
     } else if matches!(
         s.tool,
-        Tool::RectSelect | Tool::EllipseSelect | Tool::Lasso | Tool::Pen
+        Tool::RectSelect | Tool::EllipseSelect | Tool::Lasso | Tool::Pen | Tool::MagicWand
     ) && !pan_mode
         && pointer.is_some_and(|p| canvas.contains(p))
     {

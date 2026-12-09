@@ -63,6 +63,7 @@ pub enum Tool {
     Eraser,
     Text,
     Pen,
+    MagicWand,
 }
 
 /// Кадр відео в кеші: (ключ стеку ефектів, номер кадру).
@@ -184,6 +185,11 @@ pub struct Shell {
     pub feather: f32,
     /// Точки виділення, яке зараз тягнуть (координати документа).
     pub sel_drag: Option<Vec<[f32; 2]>>,
+    /// Як поєднати виділення, що тягнуть, з наявним (Shift / Alt на початку).
+    pub sel_op: selection::SelOp,
+    /// Чарівна паличка: допуск 0–255 і лише зв'язна ділянка.
+    pub wand_tolerance: f32,
+    pub wand_contiguous: bool,
     /// Контур, який зараз малює «Перо», і що ним тягнуть.
     pub pen: Option<ui::pen::PenDraft>,
     pub pen_drag: Option<ui::pen::PenDrag>,
@@ -270,6 +276,9 @@ impl Shell {
             brush: mask_paint::Brush::default(),
             feather: 0.0,
             sel_drag: None,
+            sel_op: selection::SelOp::Replace,
+            wand_tolerance: 32.0,
+            wand_contiguous: true,
             pen: None,
             pen_drag: None,
             pen_round: 0.0,
@@ -1417,6 +1426,7 @@ impl Shell {
                         (Key::E, Tool::Eraser),
                         (Key::T, Tool::Text),
                         (Key::P, Tool::Pen),
+                        (Key::W, Tool::MagicWand),
                     ] {
                         if i.key_pressed(k) {
                             tool = Some(t);

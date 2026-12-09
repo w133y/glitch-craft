@@ -39,6 +39,8 @@ pub struct Stroke {
     target: u8,
     brush: Brush,
     last: Option<[f32; 2]>,
+    /// Виділення 0–255: кисть діє лише всередині (м'які краї — частково).
+    clip: Option<Vec<u8>>,
 }
 
 impl Stroke {
@@ -49,7 +51,16 @@ impl Stroke {
             target,
             brush,
             last: None,
+            clip: None,
         }
+    }
+
+    /// Обмежити штрих виділенням (маска розміру документа).
+    pub fn with_clip(mut self, clip: Option<Mask>) -> Self {
+        self.clip = clip
+            .filter(|c| c.data.len() == self.cov.len())
+            .map(|c| (*c.data).clone());
+        self
     }
 
     fn dab(&mut self, mask: &mut Mask, c: [f32; 2]) {
@@ -63,8 +74,11 @@ impl Stroke {
             for x in x0..=x1 {
                 let dx = x as f32 + 0.5 - c[0];
                 let dy = y as f32 + 0.5 - c[1];
-                let f = falloff((dx * dx + dy * dy).sqrt() / r, self.brush.hardness);
+                let mut f = falloff((dx * dx + dy * dy).sqrt() / r, self.brush.hardness);
                 let i = (y * w + x) as usize;
+                if let Some(c) = &self.clip {
+                    f *= c[i] as f32 / 255.0;
+                }
                 if f > self.cov[i] {
                     self.cov[i] = f;
                     let b = self.before.data[i] as f32;
@@ -130,6 +144,28 @@ mod tests {
         }
         assert_eq!(m.get(50, 2), 255);
         assert_eq!(s.before.get(50, 10), 255);
+    }
+
+    #[test]
+    fn selection_clips_the_stroke() {
+        let mut m = Mask::filled(40, 20, 0);
+        let mut clip = Mask::filled(40, 20, 0);
+        for y in 0..20 {
+            for x in 0..20 {
+                clip.set(x, y, 255);
+            }
+        }
+        let b = Brush {
+            radius: 30.0,
+            hardness: 1.0,
+            flow: 1.0,
+        };
+        let mut s = Stroke::new(&m, 255, b).with_clip(Some(clip));
+        s.to(&mut m, [20.0, 10.0]);
+        assert_eq!(
+            (m.get(5, 10), m.get(19, 3), m.get(20, 10), m.get(35, 10)),
+            (255, 255, 0, 0)
+        );
     }
 
     #[test]
