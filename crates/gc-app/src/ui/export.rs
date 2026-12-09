@@ -268,7 +268,7 @@ fn anim_window(ctx: &egui::Context, s: &mut Shell) {
 
 /// The "Export image" window.
 fn image_window(ctx: &egui::Context, s: &mut Shell) {
-    use crate::image_export::{ImageFormat, scaled_size};
+    use crate::image_export::{ImageFormat, Upscale, scaled_size};
     let Some((w, h)) = s.tab().map(|t| (t.doc.width, t.doc.height)) else {
         return;
     };
@@ -326,6 +326,16 @@ fn image_window(ctx: &egui::Context, s: &mut Shell) {
                         }
                     });
                     ui.end_row();
+                    if o.scale > 1.0 {
+                        ui.label(s.i18n.tr("exp-upscale"));
+                        ui.horizontal(|ui| {
+                            for u in Upscale::ALL {
+                                ui.selectable_value(&mut o.upscale, u, s.i18n.tr(u.label_key()))
+                                    .on_hover_text(s.i18n.tr(u.hint_key()));
+                            }
+                        });
+                        ui.end_row();
+                    }
                     if frames > 1 {
                         ui.label(s.i18n.tr("exp-frame"));
                         ui.horizontal(|ui| {

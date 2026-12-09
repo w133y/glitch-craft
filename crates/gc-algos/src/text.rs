@@ -631,8 +631,21 @@ fn hash(seed: u64, a: u32, b: u32, k: u32) -> f32 {
 
 /// The ASCII grid for a picture (after "before effect").
 pub fn ascii_grid(img: &Image, p: &ParamMap, pal: &Palette) -> Grid {
+    ascii_grid_at(img, p, pal, 1.0)
+}
+
+/// The same for a picture `k` times larger than the one the settings were made for
+/// (`cellSize` already enlarged): symbols are chosen by their look at the 1× size, so a
+/// larger render picks the same characters.
+pub fn ascii_grid_at(img: &Image, p: &ParamMap, pal: &Palette, k: f32) -> Grid {
     let font = custom_font(p.text("font")).unwrap_or_else(|| builtin_mono().clone());
     let (gw, gh) = cell_metrics(&font, p.num("cellSize").round().max(2.0) as u32);
+    let base = (p.num("cellSize") / k as f64).round().max(2.0) as u32;
+    let (sw, sh) = if k == 1.0 {
+        (gw, gh)
+    } else {
+        cell_metrics(&font, base)
+    };
     let (cw, ch) = pitch(p, gw, gh);
     let (cols, rows, stats) = cell_stats(img, cw, ch);
     let (bg, bright_bg, bg_col) = background(p, pal);
@@ -657,7 +670,7 @@ pub fn ascii_grid(img: &Image, p: &ParamMap, pal: &Palette) -> Grid {
             cell_edges(img, cw, ch, cols, rows, &tone, t)
         });
         (
-            glyph_shapes(&font, &set, gw, gh, p.flag("smooth")),
+            glyph_shapes(&font, &set, sw, sh, p.flag("smooth")),
             regions,
             edges,
         )
@@ -1155,7 +1168,7 @@ impl Effect for Ascii {
         if img.width() == 0 || img.height() == 0 {
             return img.clone();
         }
-        let grid = ascii_grid(img, p, ctx.palette);
+        let grid = ascii_grid_at(img, p, ctx.palette, ctx.scale);
         let font = custom_font(p.text("font")).unwrap_or_else(|| builtin_mono().clone());
         let (gw, gh) = (grid.glyph_w, grid.glyph_h);
         let lay = Layout::new(

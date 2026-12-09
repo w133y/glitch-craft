@@ -242,6 +242,11 @@ pub fn specs() -> Vec<ToolSpec> {
                 json!({
                     "path": path("Absolute output path."),
                     "scale": { "type": "number", "minimum": 0.25, "maximum": 4 },
+                    "upscale": {
+                        "type": "string",
+                        "enum": ["detailed", "smooth", "pixel"],
+                        "description": "How to enlarge when scale > 1: detailed — render again at the export size (sharp, the same look; default), smooth — enlarge the finished picture smoothly, pixel — crisp square pixels."
+                    },
                     "quality": { "type": "integer", "minimum": 1, "maximum": 100 }
                 }),
                 &["path"],

@@ -1128,7 +1128,7 @@ fn render_preview(host: &mut dyn Host, a: &Args) -> R<Reply> {
 }
 
 fn image_options(path: &Path, a: &Args) -> R<crate::image_export::ImageOptions> {
-    use crate::image_export::ImageFormat;
+    use crate::image_export::{ImageFormat, Upscale};
     let ext = path
         .extension()
         .map(|e| e.to_string_lossy().to_lowercase())
@@ -1143,6 +1143,16 @@ fn image_options(path: &Path, a: &Args) -> R<crate::image_export::ImageOptions> 
         format,
         quality: a.u64("quality")?.unwrap_or(92).clamp(1, 100) as u8,
         scale: a.f64("scale")?.unwrap_or(1.0).clamp(0.25, 4.0) as f32,
+        upscale: match a.str("upscale")?.unwrap_or("detailed") {
+            "detailed" => Upscale::Detailed,
+            "smooth" => Upscale::Smooth,
+            "pixel" => Upscale::Pixel,
+            other => {
+                return Err(format!(
+                    "Unknown upscale '{other}': detailed, smooth or pixel."
+                ));
+            }
+        },
     })
 }
 
@@ -1160,9 +1170,9 @@ fn export_image(host: &mut dyn Host, a: &Args) -> R<Reply> {
     let t = tab(host)?;
     t.commit_edit();
     let doc = t.doc.clone();
-    let r = host.render(&doc);
-    crate::image_export::save(&r.image, &path, &opts)?;
-    let (w, h) = crate::image_export::scaled_size(doc.width, doc.height, opts.scale);
+    let r = crate::image_export::render(&doc, &opts, host.accel());
+    crate::image_export::encode(&r.image, &path, &opts)?;
+    let (w, h) = r.image.dimensions();
     Ok(Reply::json(json!({
         "saved": path.display().to_string(),
         "width": w,
@@ -1337,12 +1347,12 @@ fn batch_apply(host: &mut dyn Host, a: &Args) -> R<Reply> {
         let mut doc = Document::new(img);
         doc.layers = fresh_ids(layers_for(doc.width, doc.height));
         doc.next_id = u64::MAX / 2;
-        let r = host.render(&doc);
+        let r = crate::image_export::render(&doc, &opts, host.accel());
         let stem = f
             .file_stem()
             .map_or_else(|| "image".into(), |s| s.to_string_lossy().to_string());
         let out = out_dir.join(format!("{stem}-glitch.{}", opts.format.extension()));
-        match crate::image_export::save(&r.image, &out, &opts) {
+        match crate::image_export::encode(&r.image, &out, &opts) {
             Ok(()) => saved.push(out.display().to_string()),
             Err(e) => failed.push(json!({ "file": f.display().to_string(), "error": e })),
         }

@@ -1,4 +1,5 @@
-//! A reduced copy of the document for a quick preview while dragging sliders.
+//! A reduced copy of the document for a quick preview while dragging sliders, and an
+//! enlarged one for the high-quality export.
 use gc_core::{Document, Image, Layer, LayerKind, Mask};
 use image::imageops::{FilterType, resize};
 
@@ -26,7 +27,12 @@ pub fn scaled_dims(w: u32, h: u32, max_px: u64) -> (u32, u32) {
     }
 }
 
+/// Reduce smoothly (`s < 1`) or enlarge with Lanczos (`s > 1`).
 pub fn scale_image(img: &Image, s: f64) -> Image {
+    if s > 1.0 {
+        let up = |v: u32| ((v as f64 * s).round() as u32).max(1);
+        return resize(img, up(img.width()), up(img.height()), FilterType::Lanczos3);
+    }
     if s >= 1.0 {
         return img.clone();
     }
@@ -47,12 +53,14 @@ fn scale_mask(m: &Mask, s: f64) -> Mask {
     let Some(gray) = image::GrayImage::from_raw(m.width, m.height, (*m.data).clone()) else {
         return m.clone();
     };
-    let out = resize(
-        &gray,
-        dim(m.width, s),
-        dim(m.height, s),
-        FilterType::Triangle,
-    );
+    let size = |v: u32| {
+        if s > 1.0 {
+            ((v as f64 * s).round() as u32).max(1)
+        } else {
+            dim(v, s)
+        }
+    };
+    let out = resize(&gray, size(m.width), size(m.height), FilterType::Triangle);
     Mask {
         width: out.width(),
         height: out.height(),
@@ -60,7 +68,7 @@ fn scale_mask(m: &Mask, s: f64) -> Mask {
     }
 }
 
-/// Downscale masks and Image layers (together with positions) by `s` times.
+/// Rescale masks, styles, Image / Text / Path layers (together with positions) by `s` times.
 pub fn scale_layers(layers: &mut [Layer], s: f64) {
     for l in layers {
         if let Some(m) = &mut l.mask {
@@ -125,6 +133,50 @@ pub fn scale_document_by(doc: &Document, s: f64, source: Option<&Image>) -> Docu
     }
 }
 
+/// The document enlarged to `w`×`h` for the high-quality export: the source and raster
+/// layers with Lanczos, masks, text, paths and styles to match. Effects stay as they are —
+/// the renderer adapts them (`Renderer::set_res_scale`, with [`enlarged_scale`]).
+pub fn enlarge_document(doc: &Document, w: u32, h: u32) -> Document {
+    let s = enlarged_scale(doc, w);
+    let source = resize(&*doc.source, w.max(1), h.max(1), FilterType::Lanczos3);
+    let mut layers = doc.layers.clone();
+    scale_layers(&mut layers, s);
+    // Mask sizes must equal the canvas: rounding may leave them a pixel off.
+    fit_masks(&mut layers, w.max(1), h.max(1));
+    Document {
+        width: source.width(),
+        height: source.height(),
+        source: source.into(),
+        layers,
+        next_id: doc.next_id,
+        anim: doc.anim,
+    }
+}
+
+/// How many times [`enlarge_document`] enlarges `doc` to width `w`.
+pub fn enlarged_scale(doc: &Document, w: u32) -> f64 {
+    w as f64 / doc.width.max(1) as f64
+}
+
+fn fit_masks(layers: &mut [Layer], w: u32, h: u32) {
+    for l in layers {
+        if let Some(m) = &mut l.mask
+            && (m.width, m.height) != (w, h)
+            && let Some(gray) = image::GrayImage::from_raw(m.width, m.height, (*m.data).clone())
+        {
+            let out = resize(&gray, w, h, FilterType::Triangle);
+            *m = Mask {
+                width: w,
+                height: h,
+                data: out.into_raw().into(),
+            };
+        }
+        if let LayerKind::Group { children } = &mut l.kind {
+            fit_masks(children, w, h);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,6 +210,34 @@ mod tests {
         let s = p.width as f64 / 4000.0;
         assert!((il.x as f64 - 1000.0 * s).abs() <= 1.0);
         assert!((il.image.width() as f64 - 400.0 * s).abs() <= 1.0);
+    }
+
+    #[test]
+    fn enlarges_source_layers_and_masks_to_the_export_size() {
+        let mut doc = Document::new(Image::new(30, 20));
+        let mut l = Layer::new(
+            1,
+            "img",
+            LayerKind::Image(ImageLayer {
+                image: Image::new(10, 5).into(),
+                x: 3,
+                y: -2,
+            }),
+        );
+        l.mask = Some(Mask::filled(30, 20, 255));
+        doc.layers.push(l);
+        let big = enlarge_document(&doc, 75, 50);
+        assert_eq!((big.width, big.height), (75, 50));
+        assert_eq!(big.source.dimensions(), (75, 50));
+        let l = &big.layers[0];
+        let m = l.mask.as_ref().unwrap();
+        assert_eq!((m.width, m.height), (75, 50));
+        let LayerKind::Image(il) = &l.kind else {
+            panic!()
+        };
+        assert_eq!((il.x, il.y), (8, -5));
+        assert_eq!(il.image.dimensions(), (25, 13));
+        assert_eq!(enlarged_scale(&doc, 75), 2.5);
     }
 
     #[test]

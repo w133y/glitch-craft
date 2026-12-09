@@ -936,12 +936,12 @@ impl Shell {
             self.notify(text, true);
             return false;
         };
-        let img = self.render_now(&doc);
+        let img = image_export::render(&doc, &self.export.image, self.accel_if_on()).image;
         let file = out
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().to_string());
         self.export.last_dir = out.parent().map(|p| p.to_path_buf());
-        match image_export::save(&img, out, &self.export.image) {
+        match image_export::encode(&img, out, &self.export.image) {
             Ok(()) => {
                 let text = self.tr1("msg-exported", "file", file);
                 self.notify(text, false);
