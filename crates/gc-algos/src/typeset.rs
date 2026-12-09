@@ -49,6 +49,38 @@ struct Face {
     italic: bool,
 }
 
+/// Встановлений у системі шрифт за назвою родини (звичайне накреслення); `None` — немає.
+pub fn system_font(family: &str) -> Option<FontArc> {
+    if family.is_empty() {
+        return None;
+    }
+    let q = fontdb::Query {
+        families: &[fontdb::Family::Name(family)],
+        ..Default::default()
+    };
+    load_face(db().query(&q)?)
+}
+
+/// Шрифт системи за id (кеш).
+fn load_face(id: fontdb::ID) -> Option<FontArc> {
+    type Cache = HashMap<fontdb::ID, Option<FontArc>>;
+    static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
+    CACHE
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(id)
+        .or_insert_with(|| {
+            db().with_face_data(id, |data, index| {
+                ab_glyph::FontVec::try_from_vec_and_index(data.to_vec(), index)
+                    .ok()
+                    .map(FontArc::new)
+            })
+            .flatten()
+        })
+        .clone()
+}
+
 fn resolve(f: &FontRef) -> Face {
     let fallback = || Face {
         font: builtin().clone(),
@@ -79,23 +111,7 @@ fn resolve(f: &FontRef) -> Face {
     let Some(info) = db.face(id) else {
         return fallback();
     };
-    type Cache = HashMap<fontdb::ID, Option<FontArc>>;
-    static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
-    let font = CACHE
-        .get_or_init(Default::default)
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .entry(id)
-        .or_insert_with(|| {
-            db.with_face_data(id, |data, index| {
-                ab_glyph::FontVec::try_from_vec_and_index(data.to_vec(), index)
-                    .ok()
-                    .map(FontArc::new)
-            })
-            .flatten()
-        })
-        .clone();
-    match font {
+    match load_face(id) {
         Some(font) => Face {
             font,
             bold: f.bold && info.weight.0 < 600,

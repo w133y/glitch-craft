@@ -727,8 +727,23 @@ fn control(ui: &mut egui::Ui, t: &I18n, c: &gc_core::ControlDef, e: &mut EffectI
             ui.label(&label);
             let mut v = e.params.text(c.id).to_string();
             ui.horizontal(|ui| {
+                // Шрифт — зі встановлених у системі або з файлу.
+                let sys = v
+                    .strip_prefix(gc_algos::text::SYSTEM_FONT)
+                    .map(str::to_string);
+                if matches!(kind, gc_core::FileKind::Font) {
+                    let mut fam = sys.clone().unwrap_or_default();
+                    if super::text::font_picker(ui, t, ("fx-font", c.id), &mut fam) {
+                        v = if fam.is_empty() {
+                            String::new()
+                        } else {
+                            format!("{}{fam}", gc_algos::text::SYSTEM_FONT)
+                        };
+                    }
+                }
                 let name = std::path::Path::new(&v)
                     .file_name()
+                    .filter(|_| sys.is_none())
                     .map(|n| n.to_string_lossy().to_string());
                 let shown = name.clone().unwrap_or_else(|| t.tr("props-file-none"));
                 if ui
@@ -747,7 +762,9 @@ fn control(ui: &mut egui::Ui, t: &I18n, c: &gc_core::ControlDef, e: &mut EffectI
                 {
                     v.clear();
                 }
-                ui.add(egui::Label::new(shown).truncate()).on_hover_text(&v);
+                if name.is_some() || !matches!(kind, gc_core::FileKind::Font) {
+                    ui.add(egui::Label::new(shown).truncate()).on_hover_text(&v);
+                }
             });
             e.params.0.insert(c.id.into(), ParamValue::Text(v));
             ui.end_row();
