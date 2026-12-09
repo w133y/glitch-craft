@@ -102,12 +102,13 @@ pub fn canvas(ui: &mut egui::Ui, s: &mut Shell, resp: &egui::Response, pan_mode:
                     let op = SelOp::from_modifiers(&ui.input(|i| i.modifiers));
                     let (tol, cont, feather) =
                         (s.wand_tolerance.round() as u8, s.wand_contiguous, s.feather);
+                    let Some(img) = s.wand_image() else { return };
                     s.with_tab(|t| {
                         if q[0] < 0.0 || q[1] < 0.0 {
                             return;
                         }
                         let at = [q[0] as u32, q[1] as u32];
-                        let area = crate::selection::magic_wand(&t.doc.source, at, tol, cont);
+                        let area = crate::selection::magic_wand(&img, at, tol, cont);
                         let sel = Selection::new(Shape::Pixels(std::sync::Arc::new(area)), feather);
                         t.set_selection(sel, op);
                     });

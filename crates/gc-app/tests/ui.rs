@@ -2583,6 +2583,42 @@ fn selection_add_subtract_wand_and_clipped_brush() {
     let m = mask(&h).unwrap();
     assert_eq!((m.get(0, 0), m.get(299, 399), m.get(300, 0)), (255, 255, 0));
 
+    // По результату: зелений квадрат на шарі над фото виділяється окремо від червоного.
+    h.state_mut().shell.with_tab(|t| {
+        let id = t.doc.alloc_id();
+        let sq = Image::from_pixel(100, 100, image::Rgba([30, 200, 30, 255]));
+        t.doc.layers.push(gc_core::Layer::new(
+            id,
+            "square",
+            gc_core::LayerKind::Image(gc_core::ImageLayer {
+                image: gc_core::Shared::new(sq),
+                x: 50,
+                y: 50,
+            }),
+        ));
+        t.changed();
+    });
+    settle(&mut h);
+    click(&mut h, at(100.0, 100.0));
+    let m = mask(&h).unwrap();
+    assert_eq!(
+        (
+            m.get(60, 60),
+            m.get(149, 149),
+            m.get(200, 300),
+            m.get(10, 10)
+        ),
+        (255, 255, 0, 0)
+    );
+    // Вимкнено — за початковим фото: квадрат не заважає, виділяється вся ліва половина.
+    h.state_mut().shell.wand_result = false;
+    click(&mut h, at(100.0, 100.0));
+    let m = mask(&h).unwrap();
+    assert_eq!(
+        (m.get(60, 60), m.get(200, 300), m.get(300, 0)),
+        (255, 255, 0)
+    );
+
     // Кисть маски з виділенням: мазок через межу фарбує лише ліву половину.
     h.state_mut().shell.with_tab(|t| {
         t.add_effect("atkinson");
