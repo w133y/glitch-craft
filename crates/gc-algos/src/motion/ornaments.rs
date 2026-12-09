@@ -42,7 +42,7 @@ static META: EffectMeta = EffectMeta {
         lum: false,
     },
     controls: &[
-        dropdown("guide", "Guide Shape", GUIDES, "wings"),
+        dropdown("guide", "Guide Shape", GUIDES, "center"),
         dropdown("guideShape", "Shape", GUIDE_SHAPES, "heart"),
         text("guideText", "Text", "Y2K", 16, false),
         file("guideFile", "Sketch", FileKind::Image),
@@ -1147,6 +1147,21 @@ impl Gen<'_> {
                         path[i].1 = (prev[i - 1].1 + 2.0 * prev[i].1 + prev[i + 1].1) * 0.25;
                     }
                 }
+                // Вільні кінці штриха виходять за літеру довгою загнутою голкою —
+                // літера сама стає лезом.
+                let ext = w * (3.0 + 5.0 * self.spikes);
+                if t0 {
+                    let bend = self.rng.r(-0.35, 0.35);
+                    let mut tip = Self::needle(&path, false, ext, bend);
+                    tip.reverse();
+                    tip.extend_from_slice(&path);
+                    path = tip;
+                }
+                if t1 {
+                    let bend = self.rng.r(-0.35, 0.35);
+                    let tip = Self::needle(&path, true, ext, bend);
+                    path.extend(tip);
+                }
                 let mut acc = vec![0.0f32];
                 for p in path.windows(2) {
                     let d = ((p[1].0 - p[0].0).powi(2) + (p[1].1 - p[0].1).powi(2)).sqrt();
@@ -1158,7 +1173,8 @@ impl Gen<'_> {
                     .iter()
                     .zip(&acc)
                     .map(|(&(x, y), &s)| {
-                        let mut r = w;
+                        // Черевце леза: посередині штрих трохи товщий.
+                        let mut r = w * (0.85 + 0.3 * (PI * s / total).sin());
                         if t0 {
                             r *= (s / taper_len).min(1.0).powf(0.8);
                         }
@@ -1175,6 +1191,30 @@ impl Gen<'_> {
                 self.sprout(&pts, bend);
             }
         }
+    }
+
+    /// Продовження шляху за кінець (`end`) або за початок: `len` уздовж дотичної
+    /// з поступовим загином на `bend` радіан. Без першої (спільної) точки.
+    fn needle(path: &[(f32, f32)], end: bool, len: f32, bend: f32) -> Vec<(f32, f32)> {
+        let n = path.len();
+        let k = (n / 6).clamp(1, n - 1);
+        let (a, b) = if end {
+            (path[n - 1 - k], path[n - 1])
+        } else {
+            (path[k], path[0])
+        };
+        let mut hd = (b.1 - a.1).atan2(b.0 - a.0);
+        let steps = 12;
+        let step = len / steps as f32;
+        let (mut x, mut y) = b;
+        (0..steps)
+            .map(|_| {
+                hd += bend / steps as f32;
+                x += hd.cos() * step;
+                y += hd.sin() * step;
+                (x, y)
+            })
+            .collect()
     }
 
     // ---------- Леза-криві (композиція як у хромових трайбл-сигілах) ----------
@@ -1327,8 +1367,14 @@ impl Gen<'_> {
     fn sickle_ok(&self, pts: &[Pt], gap: f32, need: f32) -> bool {
         let n = pts.len();
         let mut inside = 0;
+        // Лезо майже не заходить за край кадру — вістря мають лишатись видимими.
+        let mut out = 0;
         for (i, q) in pts.iter().enumerate() {
             if q.x < 0.0 || q.y < 0.0 || q.x >= self.w || q.y >= self.h {
+                out += 1;
+                if out * 10 > n {
+                    return false;
+                }
                 continue;
             }
             let reg = if self.slack {
@@ -1358,7 +1404,7 @@ impl Gen<'_> {
         for k in 0..tries {
             let pts = make(&mut self.rng);
             // Останні спроби поблажливіші: краще трохи вийти за форму, ніж порожнеча.
-            let need = if k + 2 >= tries { 0.7 } else { 0.88 };
+            let need = if k + 2 >= tries { 0.6 } else { 0.78 };
             if pts.len() > 3 && self.sickle_ok(&pts, gap, need) {
                 self.stamp(&pts);
                 self.els.push(El::Stroke(pts.clone()));
@@ -1411,7 +1457,7 @@ impl Gen<'_> {
                 }
             }
         }
-        let unit = (ymax - ymin).max(far.0 * 0.85).max(self.thick * 8.0) * 0.5 * lf;
+        let unit = (ymax - ymin).max(far.0 * 0.85).max(self.thick * 8.0) * 0.68 * lf;
         let curl = 0.6 + 0.8 * self.curl;
         // Вертикальні форми лишаються вертикальними; бокові ростуть уздовж себе.
         let up = if (far.1 + PI * 0.5).abs() < 0.5 {
@@ -1419,7 +1465,8 @@ impl Gen<'_> {
         } else {
             far.1
         };
-        let gap = self.thick * 0.3;
+        // Широкий зазор між серпами — великі «вікна», як у хромових тату.
+        let gap = self.thick * 1.4;
         // Хвіст: довгий серп від нижньої голки вгору.
         // У дзеркалі ростемо в лівій половині — хвіст нахилений уліво.
         let side0 = if mirror { -1.0 } else { self.rng.sign() };
@@ -1464,8 +1511,8 @@ impl Gen<'_> {
                         a.y,
                         up - s2 * r.r(0.35, 1.7),
                         len,
-                        s2 * r.r(1.2, 2.6) * curl,
-                        len * r.r(0.07, 0.1) * wf,
+                        s2 * r.r(1.6, 3.0) * curl,
+                        len * r.r(0.06, 0.085) * wf,
                         r.r(0.3, 0.6),
                         r.r(0.1, 0.22),
                     )
@@ -1543,14 +1590,14 @@ impl Gen<'_> {
 
     /// Пазурі: короткі серпи з опуклого боку, загнуті назад.
     fn claws(&mut self, par: &[Pt], s2: f32, plen: f32, wf: f32) {
-        let k = (1.0 + 2.0 * self.spikes * self.rng.f()).round() as usize;
+        let k = (0.3 + 1.6 * self.spikes * self.rng.f()).round() as usize;
         let n = par.len();
         let curl = 0.6 + 0.8 * self.curl;
         for _ in 0..k {
-            self.try_sickle(4, self.thick * 0.2, &|r: &mut Rng| {
+            self.try_sickle(4, self.thick * 0.6, &|r: &mut Rng| {
                 let j = (r.r(0.3, 0.65) * (n - 1) as f32) as usize;
                 let hj = Self::heading(par, j);
-                let len = plen * r.r(0.35, 0.6);
+                let len = plen * r.r(0.45, 0.75);
                 Self::sickle(
                     par[j].x,
                     par[j].y,
@@ -2479,35 +2526,12 @@ impl Effect for Ornaments {
                 gn.skeleton_fill(raw_thick);
             }
             if !gn.slack {
-                let budget = ((6.0 + 0.25 * p.num("amount") as f32)
+                let budget = ((4.0 + 0.18 * p.num("amount") as f32)
                     * if sym == "none" { 1.0 } else { 0.75 })
                 .round() as usize;
                 let wf = (raw_thick / (side * 0.033)).clamp(0.3, 2.5);
                 let lf = 0.6 + 0.9 * (p.num("length") / 100.0) as f32;
                 gn.sickle_fill(budget, wf, lf);
-            }
-            if style == "mixed" {
-                // Спалахи-зірочки біля кінчиків лез.
-                let tips: Vec<(f32, f32)> = gn
-                    .els
-                    .iter()
-                    .filter_map(|e| match e {
-                        El::Stroke(p) if p.len() > 4 => p.last().map(|q| (q.x, q.y)),
-                        _ => None,
-                    })
-                    .collect();
-                let k = ((2.0 + gn.spikes * 4.0) * per * 2.0).round() as usize;
-                for _ in 0..k.min(tips.len()) {
-                    let (x, y) = tips[(gn.rng.f() * tips.len() as f32) as usize % tips.len()];
-                    let r = gn.thick * gn.rng.r(2.5, 5.0);
-                    let a = gn.rng.r(0.0, TAU);
-                    gn.els.push(El::Flare {
-                        x: x + a.cos() * r * 0.5,
-                        y: y + a.sin() * r * 0.5,
-                        r,
-                        tw: gn.rng.f(),
-                    });
-                }
             }
         }
         for i in 0..if grown { 0 } else { n } {
@@ -2565,13 +2589,40 @@ impl Effect for Ornaments {
             };
             gn.stroke(st, x, y, hd);
         }
+        if style != "sparkles" {
+            // Спалахи-зірочки біля кінчиків — у кожному стилі, у «змішаному» їх більше.
+            let tips: Vec<(f32, f32)> = gn
+                .els
+                .iter()
+                .filter_map(|e| match e {
+                    El::Stroke(p) if p.len() > 4 => p.last().map(|q| (q.x, q.y)),
+                    _ => None,
+                })
+                .collect();
+            let k = if style == "mixed" {
+                ((2.0 + gn.spikes * 4.0) * per * 2.0).round() as usize
+            } else {
+                ((1.0 + gn.spikes * 2.0) * per).round().max(1.0) as usize
+            };
+            for _ in 0..k.min(tips.len()) {
+                let (x, y) = tips[(gn.rng.f() * tips.len() as f32) as usize % tips.len()];
+                let r = gn.thick * gn.rng.r(2.5, 5.0);
+                let a = gn.rng.r(0.0, TAU);
+                gn.els.push(El::Flare {
+                    x: x + a.cos() * r * 0.5,
+                    y: y + a.sin() * r * 0.5,
+                    r,
+                    tw: gn.rng.f(),
+                });
+            }
+        }
         let els = symmetrize(std::mem::take(&mut gn.els), sym, nsym, cx, cy);
         // Растеризація.
         let (wu, hu) = (w as usize, h as usize);
         // Тонкі готичні лінії не мають розпливатись — їм злиття слабше.
         let melt = (p.num("melt") / 100.0) as f32
             * match style {
-                "tribal" | "mixed" => 1.0,
+                "tribal" | "mixed" => 0.7,
                 "flourish" => 0.5,
                 _ => 0.25,
             };
