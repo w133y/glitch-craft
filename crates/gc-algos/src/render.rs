@@ -333,6 +333,41 @@ impl Renderer {
         }
     }
 
+    /// Вихід шару-ефекту на вході `acc` (з кешу або порахований). `None` — ефект упав
+    /// (помилку записано).
+    fn effect_out(
+        &mut self,
+        l: &Layer,
+        acc: &Arc<Image>,
+        out_key: Key,
+        errors: &mut Vec<(LayerId, String)>,
+    ) -> Option<Arc<Image>> {
+        if let Some(o) = self.lookup(&out_key) {
+            return Some(o);
+        }
+        let LayerKind::Effect(e) = &l.kind else {
+            return None;
+        };
+        self.stats.layer_runs += 1;
+        let accel = self.accel.as_deref();
+        let res = catch_unwind(AssertUnwindSafe(|| {
+            apply_effect_instance_with(e, acc, accel)
+        }))
+        .unwrap_or_else(|p| Err(panic_text(p)));
+        match res {
+            Ok(img) => {
+                let o = Arc::new(img);
+                self.store(out_key, &o);
+                Some(o)
+            }
+            Err(msg) => {
+                errors.push((l.id, msg.clone()));
+                self.failures.insert(out_key, msg);
+                None
+            }
+        }
+    }
+
     /// Форма шару для стилю: картинка / текст — їх альфа × маска (з обтравкою);
     /// ефект / корекція / група — маска або весь кадр.
     fn style_shape(
@@ -528,7 +563,34 @@ impl Renderer {
             };
             // Стиль: форма шару, зовнішні складники — у підкладку під вмістом.
             let style = l.style.as_deref().filter(|s| s.is_active());
-            let shape = style.map(|_| self.style_shape(l, mask.as_deref(), w, h));
+            // Ефект, що малює поверх фото, зі стилем чи режимом накладання: спершу вихід,
+            // бо форма шару — намальоване (різниця виходу й входу), а не весь кадр.
+            let over = match &l.kind {
+                LayerKind::Effect(e)
+                    if crate::motion::draws_over(&e.algo_id)
+                        && (style.is_some() || l.blend != BlendMode::Normal) =>
+                {
+                    match self.effect_out(l, &acc, out_key, errors) {
+                        Some(out) => {
+                            let drawn = crate::motion::drawn_alpha(&acc, &out);
+                            let m = match mask.as_deref() {
+                                Some(k) => multiply(&drawn, k),
+                                None => drawn,
+                            };
+                            Some((out, m))
+                        }
+                        None => {
+                            acc_key = next_key;
+                            continue;
+                        }
+                    }
+                }
+                _ => None,
+            };
+            let shape = style.map(|_| match &over {
+                Some((_, m)) => crate::style::Plane::from_mask(Some(m), w, h),
+                None => self.style_shape(l, mask.as_deref(), w, h),
+            });
             let opacity = l.opacity * style.map_or(1.0, |s| s.fill_opacity);
             let backdrop = match (style, &shape) {
                 (Some(st), Some(a)) if st.shadow.enabled || st.outer_glow.enabled => {
@@ -555,6 +617,22 @@ impl Renderer {
                         }
                         None => backdrop,
                     }
+                }
+                LayerKind::Effect(_) if over.is_some() => {
+                    let (out, m) = over.as_ref().expect("checked");
+                    let out = match &l.falloff {
+                        Some(f) if crate::falloff::has_color(l) => {
+                            Arc::new(crate::falloff::apply_color(out, f))
+                        }
+                        _ => out.clone(),
+                    };
+                    let m = Some(m);
+                    let mixed = self
+                        .accel
+                        .as_deref()
+                        .and_then(|a| a.mix(&backdrop, &out, l.blend, opacity, m))
+                        .unwrap_or_else(|| mix_layer(&backdrop, &out, l.blend, opacity, m));
+                    Arc::new(mixed)
                 }
                 kind => {
                     let out = if let Some(o) = self.lookup(&out_key) {
@@ -761,6 +839,44 @@ mod tests {
         let d = doc(vec![clipped]);
         let out = r.render(&d).image;
         assert_eq!(*out.get_pixel(3, 3), inv(d.source.get_pixel(3, 3)));
+    }
+
+    #[test]
+    fn drawn_over_effects_blend_and_style_only_their_particles() {
+        let grey = Image::from_pixel(200, 150, image::Rgba([128, 128, 128, 255]));
+        let mk = |l: Layer| {
+            let mut d = Document::new(grey.clone());
+            d.layers = vec![l];
+            d.next_id = 100;
+            d
+        };
+        let plain = Renderer::new(1 << 30).render(&mk(fx(1, "confetti"))).image;
+        // Пікселі без частинок і з ними.
+        let free: Vec<usize> = (0..(200 * 150))
+            .filter(|&i| plain.as_raw()[i * 4..i * 4 + 3] == [128, 128, 128])
+            .collect();
+        let drawn = 200 * 150 - free.len();
+        assert!(drawn > 50 && free.len() > 1000, "drawn {drawn}");
+        // «Множення» діє лише на конфеті: фото поза ними не темнішає (раніше — весь кадр).
+        let mut l = fx(1, "confetti");
+        l.blend = BlendMode::Multiply;
+        let mul = Renderer::new(1 << 30).render(&mk(l)).image;
+        assert!(free.iter().all(|&i| mul.as_raw()[i * 4] == 128));
+        assert_ne!(*mul, *plain);
+        // Тінь — від конфеті: частина вільних пікселів темнішає, а не жоден.
+        let mut l = fx(1, "confetti");
+        let mut st = gc_core::LayerStyle::default();
+        st.shadow.enabled = true;
+        st.shadow.distance = 4.0;
+        st.shadow.size = 3.0;
+        st.shadow.opacity = 1.0;
+        l.style = Some(Box::new(st));
+        let sh = Renderer::new(1 << 30).render(&mk(l)).image;
+        let darker = free
+            .iter()
+            .filter(|&&i| (sh.as_raw()[i * 4] as i32) + 8 < 128)
+            .count();
+        assert!(darker > 20 && darker < free.len() / 2, "shadow {darker}");
     }
 
     #[test]

@@ -25,6 +25,47 @@ use rayon::prelude::*;
 
 pub(crate) const TAU: f32 = std::f32::consts::TAU;
 
+/// Ефекти, що малюють поверх фото (частинки, орнаменти): решта кадру лишається фото.
+/// Для них стиль шару й режим накладання діють на намальоване, а не на весь кадр.
+pub fn draws_over(id: &str) -> bool {
+    matches!(
+        id,
+        "floating-dust"
+            | "embers"
+            | "fireflies"
+            | "snowfall"
+            | "glints"
+            | "confetti"
+            | "bubbles"
+            | "plexus"
+            | "meteors"
+            | "floating-shapes"
+            | "ornaments"
+    )
+}
+
+/// Форма намальованого ефектом поверх фото: наскільки вихід відрізняється від входу
+/// (найбільша різниця каналів; різниця ≥ ⅓ — повна непрозорість).
+pub fn drawn_alpha(input: &Image, out: &Image) -> gc_core::Mask {
+    let data: Vec<u8> = input
+        .as_raw()
+        .par_chunks(4)
+        .zip(out.as_raw().par_chunks(4))
+        .map(|(a, b)| {
+            let d = (0..3)
+                .map(|k| (a[k] as i32 - b[k] as i32).unsigned_abs())
+                .max()
+                .unwrap_or(0);
+            (d * 3).min(255) as u8
+        })
+        .collect();
+    gc_core::Mask {
+        width: input.width(),
+        height: input.height(),
+        data: data.into(),
+    }
+}
+
 /// Пікселі як f32 RGBA 0…1 для білінійної вибірки.
 pub(crate) struct Src {
     pub w: usize,
