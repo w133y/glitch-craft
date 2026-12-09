@@ -93,6 +93,10 @@ pub fn menu(ui: &mut egui::Ui, s: &mut Shell) {
             if item(ui, s.tr("edit-paste"), "Ctrl+V", true) {
                 s.paste();
             }
+            ui.separator();
+            if item(ui, s.tr("settings-menu"), "Ctrl+,", true) {
+                s.show_settings = true;
+            }
         });
         ui.menu_button(s.tr("menu-image"), |ui| super::image_menu::menu(ui, s));
         ui.menu_button(s.tr("menu-layer"), |ui| layer_menu(ui, s));
@@ -175,18 +179,6 @@ pub fn menu(ui: &mut egui::Ui, s: &mut Shell) {
             }
             if ui.button(s.tr("help-about")).clicked() {
                 s.show_about = true;
-            }
-        });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            for (lang, label) in [(Lang::En, "EN"), (Lang::Uk, "UA")] {
-                let on = s.i18n.lang() == lang;
-                if ui
-                    .add(egui::Button::new(label).selected(on).small())
-                    .on_hover_text(s.tr("menu-language"))
-                    .clicked()
-                {
-                    s.set_lang(lang);
-                }
             }
         });
     });
@@ -1145,6 +1137,48 @@ fn memory_indicator(ui: &mut egui::Ui, s: &mut Shell) {
 }
 
 /// Вікно «Пам'ять і кеш»: межі кешів, зайняте зараз, дисковий кеш кадрів.
+/// Вікно «Налаштування»: мова інтерфейсу (запам'ятовується) і посилання на пам'ять.
+pub fn settings_window(ctx: &egui::Context, s: &mut Shell) {
+    if !s.show_settings {
+        return;
+    }
+    let mut open = true;
+    egui::Window::new(s.tr("settings-title"))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ctx, |ui| {
+            egui::Grid::new("settings-grid")
+                .num_columns(2)
+                .spacing([12.0, 8.0])
+                .show(ui, |ui| {
+                    ui.label(s.tr("menu-language"));
+                    let cur = s.i18n.lang();
+                    let mut pick = cur;
+                    egui::ComboBox::from_id_salt("settings-lang")
+                        .selected_text(cur.native_name())
+                        .show_ui(ui, |ui| {
+                            for l in Lang::ALL {
+                                ui.selectable_value(&mut pick, l, l.native_name());
+                            }
+                        });
+                    if pick != cur {
+                        s.choose_lang(pick);
+                    }
+                    ui.end_row();
+                    ui.label(s.tr("settings-memory"));
+                    if ui.button(s.tr("mem-menu")).clicked() {
+                        s.show_memory = true;
+                    }
+                    ui.end_row();
+                });
+        });
+    if !open {
+        s.show_settings = false;
+    }
+}
+
 pub fn memory_window(ctx: &egui::Context, s: &mut Shell) {
     if !s.show_memory {
         return;
