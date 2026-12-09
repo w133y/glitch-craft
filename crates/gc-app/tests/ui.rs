@@ -3139,3 +3139,64 @@ fn english_by_default_and_language_in_settings() {
     assert_eq!(h.state().shell.i18n.lang(), Lang::Uk);
     h.get_by_label("Налаштування");
 }
+
+/// A number field (DragValue) with value `v` in the row of label `row`: they have no
+/// accessible label of their own.
+fn spin<'a>(h: &'a Harness<'static, GlitchApp>, row: &str, v: f64) -> egui_kittest::Node<'a> {
+    use egui_kittest::kittest::{NodeT, Queryable};
+    let y = h.get_by_label(row).rect().center().y;
+    h.query_all_by_role(egui::accesskit::Role::SpinButton)
+        .find(|n| {
+            n.accesskit_node().numeric_value() == Some(v) && (n.rect().center().y - y).abs() < 8.0
+        })
+        .unwrap_or_else(|| panic!("no number field with {v} next to {row}"))
+}
+
+/// The chain button links width and height: canvas size grows proportionally, image size
+/// can be typed in percent.
+#[test]
+fn size_dialogs_link_width_and_height() {
+    use egui::{Event, Key, Modifiers};
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    // Canvas size: unlinked by default; the chain links the sides.
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::C);
+    h.run_steps(2);
+    assert!(!h.state().shell.canvas_dialog.as_ref().unwrap().linked);
+    h.get_by_label("Keep proportions").click();
+    h.run_steps(1);
+    assert!(h.state().shell.canvas_dialog.as_ref().unwrap().linked);
+    spin(&h, "Size", 960.0).click();
+    h.run_steps(1);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.event(Event::Text("1920".into()));
+    h.key_press(Key::Tab);
+    h.run_steps(2);
+    let d = h.state().shell.canvas_dialog.as_ref().unwrap();
+    assert_eq!((d.w, d.h), (1920, 1280));
+    snap(&mut h, "51-canvas-size-linked");
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+
+    // Image size: in percent, 50 % halves both sides.
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::I);
+    h.run_steps(2);
+    h.get_by_label("%").click();
+    h.run_steps(2);
+    assert!(h.state().shell.resize_dialog.as_ref().unwrap().percent);
+    spin(&h, "Size", 100.0).click();
+    h.run_steps(1);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.event(Event::Text("50".into()));
+    h.key_press(Key::Tab);
+    h.run_steps(2);
+    let d = h.state().shell.resize_dialog.as_ref().unwrap();
+    assert_eq!((d.w, d.h), (480, 320));
+    snap(&mut h, "52-image-size-percent");
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+    assert_eq!(doc_size(&h), (480, 320));
+}

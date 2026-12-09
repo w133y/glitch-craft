@@ -10,6 +10,8 @@ pub struct ResizeDialog {
     pub w: u32,
     pub h: u32,
     pub keep_ratio: bool,
+    /// Show the size in % of the current one instead of pixels.
+    pub percent: bool,
     pub filter: Resample,
 }
 
@@ -19,6 +21,7 @@ impl ResizeDialog {
             w,
             h,
             keep_ratio: true,
+            percent: false,
             filter: Resample::Lanczos,
         }
     }
@@ -42,6 +45,8 @@ pub struct CanvasDialog {
     pub anchor: (u8, u8),
     pub fill: FillKind,
     pub color: egui::Color32,
+    /// Width and height change together, keeping the document's proportions.
+    pub linked: bool,
 }
 
 impl CanvasDialog {
@@ -53,6 +58,7 @@ impl CanvasDialog {
             anchor: (1, 1),
             fill: FillKind::Transparent,
             color: egui::Color32::WHITE,
+            linked: false,
         }
     }
 
@@ -365,13 +371,14 @@ pub fn resize_window(ctx: &egui::Context, s: &mut Shell) {
         return;
     }
     let tr = |k: &str| s.i18n.tr(k);
-    let (tw, th, tk, tm, tok, tcancel) = (
+    let (tw, th, tk, tm, tok, tcancel, tsize) = (
         tr("resize-width"),
         tr("resize-height"),
         tr("resize-keep"),
         tr("resize-method"),
         tr("resize-apply"),
         tr("exp-cancel"),
+        tr("exp-size"),
     );
     let names = Resample::ALL.map(|f| tr(resample_key(f)));
     let title = tr("image-resize-title");
@@ -384,18 +391,53 @@ pub fn resize_window(ctx: &egui::Context, s: &mut Shell) {
             .num_columns(2)
             .spacing([12.0, 8.0])
             .show(ui, |ui| {
-                ui.label(tw);
-                if ui.add(px(&mut d.w)).changed() && d.keep_ratio {
-                    d.h = ((d.w as f64 / ratio).round() as u32).max(1);
-                }
-                ui.end_row();
-                ui.label(th);
-                if ui.add(px(&mut d.h)).changed() && d.keep_ratio {
-                    d.w = ((d.h as f64 * ratio).round() as u32).max(1);
-                }
-                ui.end_row();
-                ui.label("");
-                ui.checkbox(&mut d.keep_ratio, tk);
+                ui.label(tsize);
+                ui.horizontal(|ui| {
+                    let labels = super::widgets::SizeLabels {
+                        width: &tw,
+                        height: &th,
+                        link: &tk,
+                    };
+                    if d.percent {
+                        let (mut pw, mut ph) = (
+                            d.w as f64 * 100.0 / w0 as f64,
+                            d.h as f64 * 100.0 / h0 as f64,
+                        );
+                        let r = super::widgets::linked_size(
+                            ui,
+                            &mut pw,
+                            &mut ph,
+                            &mut d.keep_ratio,
+                            1.0,
+                            0.1..=1000.0,
+                            " %",
+                            1,
+                            &labels,
+                        );
+                        if r {
+                            d.w = ((w0 as f64 * pw / 100.0).round() as u32).clamp(1, 16384);
+                            d.h = ((h0 as f64 * ph / 100.0).round() as u32).clamp(1, 16384);
+                        }
+                    } else {
+                        let (mut fw, mut fh) = (d.w as f64, d.h as f64);
+                        let r = super::widgets::linked_size(
+                            ui,
+                            &mut fw,
+                            &mut fh,
+                            &mut d.keep_ratio,
+                            ratio,
+                            1.0..=16384.0,
+                            " px",
+                            0,
+                            &labels,
+                        );
+                        if r {
+                            (d.w, d.h) = (fw as u32, fh as u32);
+                        }
+                    }
+                    ui.selectable_value(&mut d.percent, false, "px");
+                    ui.selectable_value(&mut d.percent, true, "%");
+                });
                 ui.end_row();
                 ui.label(tm);
                 let i = Resample::ALL
@@ -483,12 +525,14 @@ fn canvas_window(ctx: &egui::Context, s: &mut Shell) {
     let current = s
         .i18n
         .tr_args("canvas-current", &[("w", w0.into()), ("h", h0.into())]);
-    let (tw, th, trel, tanc, tfill) = (
+    let (tw, th, trel, tanc, tfill, tsize, tlink) = (
         tr("resize-width"),
         tr("resize-height"),
         tr("canvas-relative"),
         tr("canvas-anchor"),
         tr("canvas-fill"),
+        tr("exp-size"),
+        tr("resize-keep"),
     );
     let fills = [
         (FillKind::Transparent, tr("fill-transparent")),
@@ -506,20 +550,27 @@ fn canvas_window(ctx: &egui::Context, s: &mut Shell) {
             .num_columns(2)
             .spacing([12.0, 8.0])
             .show(ui, |ui| {
-                let lo = if d.relative { -16384 } else { 1 };
-                ui.label(tw);
-                ui.add(
-                    egui::DragValue::new(&mut d.w)
-                        .range(lo..=16384)
-                        .suffix(" px"),
-                );
-                ui.end_row();
-                ui.label(th);
-                ui.add(
-                    egui::DragValue::new(&mut d.h)
-                        .range(lo..=16384)
-                        .suffix(" px"),
-                );
+                let lo = if d.relative { -16384.0 } else { 1.0 };
+                ui.label(tsize);
+                let (mut fw, mut fh) = (d.w as f64, d.h as f64);
+                let labels = super::widgets::SizeLabels {
+                    width: &tw,
+                    height: &th,
+                    link: &tlink,
+                };
+                if super::widgets::linked_size(
+                    ui,
+                    &mut fw,
+                    &mut fh,
+                    &mut d.linked,
+                    w0 as f64 / h0 as f64,
+                    lo..=16384.0,
+                    " px",
+                    0,
+                    &labels,
+                ) {
+                    (d.w, d.h) = (fw as i64, fh as i64);
+                }
                 ui.end_row();
                 ui.label("");
                 if ui.checkbox(&mut d.relative, trel).changed() {

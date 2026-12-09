@@ -263,6 +263,108 @@ fn slider_core(
 /// ("Drag to change, double-click to reset"); `ui::show` sets it every frame.
 pub const SLIDER_TIP: &str = "slider-tip";
 
+/// Labels for [`linked_size`]: width, height and the chain button tooltip.
+pub struct SizeLabels<'a> {
+    pub width: &'a str,
+    pub height: &'a str,
+    pub link: &'a str,
+}
+
+/// Width and height with a chain button between them, as in photo editors. While linked,
+/// changing one side sets the other by `ratio` (width / height). Returns whether a value changed.
+#[allow(clippy::too_many_arguments)]
+pub fn linked_size(
+    ui: &mut egui::Ui,
+    w: &mut f64,
+    h: &mut f64,
+    linked: &mut bool,
+    ratio: f64,
+    range: std::ops::RangeInclusive<f64>,
+    suffix: &str,
+    decimals: usize,
+    labels: &SizeLabels,
+) -> bool {
+    fn field<'a>(
+        v: &'a mut f64,
+        range: &std::ops::RangeInclusive<f64>,
+        suffix: &str,
+        decimals: usize,
+    ) -> egui::DragValue<'a> {
+        egui::DragValue::new(v)
+            .range(range.clone())
+            .suffix(suffix)
+            .fixed_decimals(decimals)
+            .speed(if decimals > 0 { 0.5 } else { 1.0 })
+    }
+    let round = |v: f64| {
+        let k = 10f64.powi(decimals as i32);
+        ((v * k).round() / k).clamp(*range.start(), *range.end())
+    };
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        let rw = ui
+            .add(field(w, &range, suffix, decimals))
+            .on_hover_text(labels.width);
+        if chain_button(ui, *linked, labels.link).clicked() {
+            *linked = !*linked;
+            if *linked {
+                *h = round(*w / ratio);
+                changed = true;
+            }
+        }
+        let rh = ui
+            .add(field(h, &range, suffix, decimals))
+            .on_hover_text(labels.height);
+        if rw.changed() {
+            if *linked {
+                *h = round(*w / ratio);
+            }
+            changed = true;
+        } else if rh.changed() {
+            if *linked {
+                *w = round(*h * ratio);
+            }
+            changed = true;
+        }
+    });
+    changed
+}
+
+/// A chain icon button: two links joined (linked) or apart (not linked).
+fn chain_button(ui: &mut egui::Ui, linked: bool, tip: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(22.0, 20.0), egui::Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, linked, tip));
+    let v = ui.style().interact_selectable(&resp, linked);
+    ui.painter().rect(
+        rect,
+        3.0,
+        v.weak_bg_fill,
+        v.bg_stroke,
+        egui::StrokeKind::Inside,
+    );
+    let c = rect.center();
+    let stroke = egui::Stroke::new(1.6, v.fg_stroke.color);
+    // Each link is a stadium (a capsule) at 45°; apart, they are pulled away from each other.
+    let dir = egui::vec2(1.0, -1.0).normalized();
+    let side = egui::vec2(dir.y, -dir.x);
+    let (half, r) = (2.6, 2.3);
+    let gap = if linked { 3.0 } else { 4.6 };
+    for k in [-1.0f32, 1.0] {
+        let o = c + dir * (k * gap);
+        let mut pts = Vec::with_capacity(20);
+        for (end, from) in [(1.0f32, -1.0f32), (-1.0, 1.0)] {
+            let e = o + dir * (end * half);
+            for i in 0..=8 {
+                let a = std::f32::consts::PI * i as f32 / 8.0;
+                let (sn, cs) = a.sin_cos();
+                pts.push(e + side * (from * r * cs) + dir * (end * r * sn));
+            }
+        }
+        ui.painter().add(egui::Shape::closed_line(pts, stroke));
+    }
+    resp.on_hover_text(tip)
+}
+
 /// An ℹ icon with an explanation on hover (instead of small text under the field).
 pub fn info(ui: &mut egui::Ui, text: &str) -> egui::Response {
     ui.add(
