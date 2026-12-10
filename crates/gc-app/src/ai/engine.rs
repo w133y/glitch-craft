@@ -272,7 +272,16 @@ fn control_json(d: &gc_core::ControlDef) -> Value {
             max,
             step,
             default,
-        } => json!({ "kind": "number", "min": min, "max": max, "step": step, "default": default }),
+        } => {
+            let (lo, hi) = d.limits().unwrap_or((min, max));
+            let mut v = json!({ "kind": "number", "min": min, "max": max, "step": step, "default": default });
+            if (lo, hi) != (min, max) {
+                // Values past the slider are accepted up to these.
+                v["accepts_min"] = json!(lo);
+                v["accepts_max"] = json!(hi);
+            }
+            v
+        }
         Control::Toggle { default } => json!({ "kind": "boolean", "default": default }),
         Control::Dropdown { options, default } => {
             json!({ "kind": "choice", "options": options, "default": default })

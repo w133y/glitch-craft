@@ -771,7 +771,8 @@ fn control(ui: &mut egui::Ui, t: &I18n, c: &gc_core::ControlDef, e: &mut EffectI
             default,
         } => {
             let mut v = e.params.num(c.id);
-            widgets::slider_f64_d(ui, &label, &mut v, min..=max, step, "", default);
+            let limits = c.limits().unwrap_or((min, max));
+            widgets::slider_wide(ui, &label, &mut v, min..=max, limits, step, "", default);
             e.params.set(c.id, v);
         }
         Control::Dial { default } => {

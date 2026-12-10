@@ -1850,3 +1850,4 @@ align-right = Align to the right edge of the canvas
 align-top = Align to the top edge of the canvas
 align-center-y = Centre vertically on the canvas
 align-bottom = Align to the bottom edge of the canvas
+slider-wide-tip = Type a number past the slider ends:

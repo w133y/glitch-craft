@@ -36,7 +36,9 @@ fn target_info(e: &EffectInstance, target: &str) -> (f64, f64, f64, f64) {
         } else {
             cur
         };
-        return (min, max, from, to);
+        // The number fields may go as far as the control allows past its slider.
+        let (lo, hi) = c.limits().unwrap_or((min, max));
+        return (lo, hi, from, to);
     }
     FIELDS
         .iter()

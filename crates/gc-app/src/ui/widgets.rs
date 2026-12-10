@@ -190,6 +190,22 @@ pub fn slider_f64_d(
     slider_core(ui, label, v, range, step, suffix, Some(default));
 }
 
+/// A slider row whose typed or scrubbed value may leave the slider range, up to `limits`
+/// (as in motion graphics apps: the slider covers the usual values, the number goes further).
+#[allow(clippy::too_many_arguments)]
+pub fn slider_wide(
+    ui: &mut egui::Ui,
+    label: &str,
+    v: &mut f64,
+    range: std::ops::RangeInclusive<f64>,
+    limits: (f64, f64),
+    step: f64,
+    suffix: &str,
+    default: f64,
+) -> bool {
+    slider_limits(ui, label, v, range, limits, step, suffix, Some(default))
+}
+
 /// A "label — slider" grid row. Returns whether the value changed.
 fn slider_core(
     ui: &mut egui::Ui,
@@ -200,7 +216,25 @@ fn slider_core(
     suffix: &str,
     default: Option<f64>,
 ) -> bool {
+    let limits = (*range.start(), *range.end());
+    slider_limits(ui, label, v, range, limits, step, suffix, default)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn slider_limits(
+    ui: &mut egui::Ui,
+    label: &str,
+    v: &mut f64,
+    range: std::ops::RangeInclusive<f64>,
+    limits: (f64, f64),
+    step: f64,
+    suffix: &str,
+    default: Option<f64>,
+) -> bool {
     let (lo, hi) = (*range.start(), *range.end());
+    let wide = limits.0 < lo || limits.1 > hi;
+    let (lo, hi) = (limits.0.min(lo), limits.1.max(hi));
+    let soft = (*range.end() - *range.start()).max(1e-9);
     let snap = |x: f64| {
         let x = x.clamp(lo, hi);
         if step > 0.0 {
@@ -224,7 +258,7 @@ fn slider_core(
             }));
         if lab.dragged() {
             let fine = ui.input(|i| i.modifiers.shift);
-            let k = (hi - lo) / if fine { 2000.0 } else { 200.0 };
+            let k = soft / if fine { 2000.0 } else { 200.0 };
             // Accumulate the fractional part so slow movement changes the value too.
             let id = lab.id.with("scrub");
             let acc: f64 = ui.data(|m| m.get_temp(id)).unwrap_or(x);
@@ -243,7 +277,24 @@ fn slider_core(
     if step > 0.0 {
         s = s.step_by(step);
     }
+    if wide {
+        // The number box accepts values past the slider ends; they are kept within `limits`.
+        s = s.clamping(egui::SliderClamping::Never);
+    }
     let resp = ui.add(s);
+    if wide {
+        x = snap(x);
+        if resp.hovered() {
+            let tip = ui.ctx().data(|m| {
+                m.get_temp::<String>(egui::Id::unique(WIDE_TIP))
+                    .unwrap_or_default()
+            });
+            if !tip.is_empty() {
+                resp.clone()
+                    .on_hover_text(format!("{tip} {}…{}", fmt_num(lo), fmt_num(hi)));
+            }
+        }
+    }
     if let Some(d) = default
         && resp.double_clicked()
     {
@@ -264,6 +315,18 @@ fn slider_core(
 /// The egui temp data key with the translated tooltip for slider labels
 /// ("Drag to change, double-click to reset"); `ui::show` sets it every frame.
 pub const SLIDER_TIP: &str = "slider-tip";
+
+/// The egui temp data key with the translated tooltip for sliders whose number may go past
+/// the slider ("Type a value from"); `ui::show` sets it every frame.
+pub const WIDE_TIP: &str = "slider-wide-tip";
+
+fn fmt_num(v: f64) -> String {
+    if v.fract() == 0.0 {
+        format!("{v:.0}")
+    } else {
+        format!("{v}")
+    }
+}
 
 /// Labels for [`linked_size`]: width, height and the chain button tooltip.
 pub struct SizeLabels<'a> {
@@ -587,6 +650,46 @@ pub fn swatches(ui: &mut egui::Ui, colors: &[Rgb]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Type `text` into the slider's number box; returns the value after.
+    fn type_into_wide_slider(text: &str) -> f64 {
+        use egui_kittest::kittest::Queryable;
+        let v = std::rc::Rc::new(std::cell::Cell::new(1.0f64));
+        let vv = v.clone();
+        let mut h = egui_kittest::Harness::builder()
+            .with_accessibility_check(false)
+            .build_ui(move |ui| {
+                let mut x = vv.get();
+                egui::Grid::new("g").show(ui, |ui| {
+                    slider_wide(
+                        ui,
+                        "Speed",
+                        &mut x,
+                        -5.0..=6.0,
+                        (-100.0, 100.0),
+                        1.0,
+                        "",
+                        1.0,
+                    );
+                });
+                vv.set(x);
+            });
+        h.run();
+        h.get_by_role(egui::Role::SpinButton).click();
+        h.run();
+        h.get_by_role(egui::Role::SpinButton).type_text(text);
+        h.run();
+        h.key_press(egui::Key::Enter);
+        h.run();
+        v.get()
+    }
+
+    #[test]
+    fn wide_slider_takes_numbers_past_its_ends_within_limits() {
+        assert_eq!(type_into_wide_slider("40"), 40.0);
+        assert_eq!(type_into_wide_slider("-30"), -30.0);
+        assert_eq!(type_into_wide_slider("5000"), 100.0);
+    }
 
     #[test]
     fn blend_keys_exist_in_locales() {
