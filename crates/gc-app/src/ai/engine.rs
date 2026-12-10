@@ -706,7 +706,13 @@ fn apply_props(host: &dyn Host, l: &mut Layer, a: &Args) -> R<()> {
             return Err("The layer type cannot be changed.".into());
         }
         v["id"] = l.id.into();
-        let mut nl: Layer = serde_json::from_value(v).map_err(|e| format!("Bad patch: {e}"))?;
+        let nl: Layer = serde_json::from_value(v).map_err(|e| format!("Bad patch: {e}"))?;
+        // The same checks as a loaded file: values within bounds, known keys and effects.
+        let mut one = vec![nl];
+        let warnings = gc_algos::sanitize_layers(&mut one);
+        let Some(mut nl) = one.pop() else {
+            return Err(format!("Bad patch: {}", warnings.join("; ")));
+        };
         nl.mask = keep_mask;
         if let (LayerKind::Image(il), Some(px)) = (&mut nl.kind, keep_pixels) {
             il.image = px;
@@ -1818,6 +1824,25 @@ mod tests {
         };
         assert_eq!((il.x, (*il.image).clone()), (5, px));
         assert!(!l.visible);
+        // A patch is checked like a loaded file: keys on unknown targets go, values clamp.
+        ok(
+            &mut h,
+            "update_layer",
+            json!({ "layer": id, "patch": { "opacity": 7, "tracks": [
+                { "target": "x", "keys": [{ "t": 0, "v": 1 }, { "t": 2, "v": 9 }] },
+                { "target": "size", "keys": [{ "t": 0, "v": 1 }] }
+            ] } }),
+        );
+        let l = h.tabs[0].doc.find(id).unwrap();
+        assert_eq!(l.opacity, 1.0);
+        assert_eq!(l.tracks.len(), 1);
+        assert_eq!(l.tracks[0].keys[1].t, 1.0);
+        let e = err(
+            &mut h,
+            "add_effect",
+            json!({ "effect": "halftone", "patch": { "kind": { "algo_id": "nope" } } }),
+        );
+        assert!(e.contains("nope"), "{e}");
     }
 
     #[test]
