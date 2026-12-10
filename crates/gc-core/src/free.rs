@@ -150,6 +150,7 @@ pub fn warp_image(
 /// Effects, adjustments and groups do not change.
 pub fn transform_layer(orig: &Layer, from: &Frame, to: &Frame) -> Layer {
     let mut l = orig.clone();
+    let before = key_basis(&l.kind);
     let (m, sx, sy) = linear(from, to);
     let pt = |p: [f32; 2]| {
         let d = apply(&m, [p[0] - from.center[0], p[1] - from.center[1]]);
@@ -180,7 +181,45 @@ pub fn transform_layer(orig: &Layer, from: &Frame, to: &Frame) -> Layer {
         }
         LayerKind::Effect(_) | LayerKind::Adjustment(_) | LayerKind::Group { .. } => {}
     }
+    // Keyframes go along: positions shift, sizes scale, rotations turn by the same amount.
+    if let (Some(b), Some(a)) = (before, key_basis(&l.kind)) {
+        for tr in &mut l.tracks {
+            // v → v · mul + add.
+            let (add, mul) = match tr.target.as_str() {
+                "x" => ((a[0] - b[0]) as f64, 1.0),
+                "y" => ((a[1] - b[1]) as f64, 1.0),
+                "size" | "width" if b[2] > 0.0 => (0.0, (a[2] / b[2]) as f64),
+                "rotation" => ((a[3] - b[3]) as f64, 1.0),
+                _ => continue,
+            };
+            for k in &mut tr.keys {
+                k.v = k.v * mul + add;
+                for e in [&mut k.ease_in, &mut k.ease_out] {
+                    if let crate::anim::Ease::Curve { slope, .. } = e {
+                        *slope *= mul;
+                    }
+                }
+            }
+        }
+    }
     l
+}
+
+/// What a layer's keys are measured from: the position (an image's corner, a text's
+/// centre, a shape's top-left), the size (text) or line width (shape), the rotation (text).
+fn key_basis(k: &LayerKind) -> Option<[f32; 4]> {
+    match k {
+        LayerKind::Image(im) => Some([im.x as f32, im.y as f32, 0.0, 0.0]),
+        LayerKind::Text(t) => Some([t.x, t.y, t.size, t.rotation]),
+        LayerKind::Path(p) => {
+            let line = p.polyline();
+            let lo = line
+                .iter()
+                .fold([f32::MAX; 2], |m, q| [m[0].min(q[0]), m[1].min(q[1])]);
+            line.first().map(|_| [lo[0], lo[1], p.width, 0.0])
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -206,6 +245,26 @@ mod tests {
             LayerKind::Image(im) => (im.image.width(), im.image.height(), im.x, im.y),
             _ => panic!(),
         }
+    }
+
+    #[test]
+    fn keys_follow_the_transform() {
+        use crate::anim::{Key, Track};
+        let mut l = img_layer(10, 10, 0, 0);
+        l.tracks = vec![Track::new(
+            "x",
+            vec![Key::new(0.0, 0.0), Key::new(1.0, 50.0)],
+        )];
+        let from = Frame::rect(0.0, 0.0, 10.0, 10.0);
+        let mut to = from;
+        to.center = [to.center[0] + 7.0, to.center[1]];
+        let out = transform_layer(&l, &from, &to);
+        let LayerKind::Image(im) = &out.kind else {
+            panic!()
+        };
+        assert_eq!(im.x, 7);
+        let v: Vec<f64> = out.tracks[0].keys.iter().map(|k| k.v).collect();
+        assert_eq!(v, [7.0, 57.0]);
     }
 
     #[test]

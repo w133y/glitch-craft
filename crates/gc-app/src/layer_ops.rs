@@ -692,12 +692,29 @@ impl DocTab {
             Some(r) => (r.image, r.x, r.y),
             None => (Image::new(1, 1), 0, 0),
         };
+        // Position keys move from the text centre to the picture corner; size and rotation
+        // keys have nothing left to act on.
+        let (dx, dy) = (x as f64 - t.x as f64, y as f64 - t.y as f64);
         let mut layer = old.clone();
         layer.kind = LayerKind::Image(ImageLayer {
             image: image.into(),
             x,
             y,
         });
+        let valid = gc_algos::anim::layer_targets(&layer.kind);
+        layer
+            .tracks
+            .retain(|tr| valid.contains(&tr.target.as_str()));
+        for tr in &mut layer.tracks {
+            let d = match tr.target.as_str() {
+                "x" => dx,
+                "y" => dy,
+                _ => continue,
+            };
+            for k in &mut tr.keys {
+                k.v += d;
+            }
+        }
         self.push(Box::new(ReplaceLayer::new(layer, "Rasterize")))
     }
 
@@ -1016,11 +1033,21 @@ mod tests {
             _ => panic!(),
         }
         t.doc.find_mut(id).unwrap().clip = true;
+        // Keys: the frame at X = 70 (the second key) looks the same after rasterising.
+        use gc_core::{Key, Track};
+        t.doc.find_mut(id).unwrap().tracks = vec![
+            Track::new("x", vec![Key::new(0.0, 55.0), Key::new(0.5, 70.0)]),
+            Track::new("size", vec![Key::new(0.0, 10.0)]),
+        ];
+        let at_end = |t: &DocTab| render(&gc_algos::anim::frame(&t.doc, t.doc.anim.frames() / 2));
         let want = render(&t.doc);
+        let want_end = at_end(&t);
         one_step(&mut t, |t| assert!(t.rasterize(id, Image::default())));
         let l = t.doc.find(id).unwrap();
         assert!(matches!(l.kind, LayerKind::Image(_)) && l.clip);
-        assert_eq!(render(&t.doc), want);
+        assert_eq!(l.tracks.len(), 1, "size keys have nothing to act on");
+        assert!(render(&t.doc) == want);
+        assert!(at_end(&t) == want_end, "the keyed frame moved");
     }
 
     #[test]
