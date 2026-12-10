@@ -407,7 +407,16 @@ fn layer_options(ui: &mut egui::Ui, s: &mut Shell) {
     let id = l.id;
     let locked = t.is_locked(id);
     let mut blend = l.blend;
-    let before = (l.opacity * 100.0).round();
+    // Keyed opacity: this frame's value, and a change sets a key there.
+    let kc = super::keys::KeyCtx {
+        phase: t.doc.anim.phase(t.anim.frame),
+        frames: t.doc.anim.frames(),
+        seek: None,
+    };
+    let keyed = super::keys::opacity_track(l)
+        .and_then(|tr| tr.value(kc.phase))
+        .map(|v| v.clamp(0.0, 1.0) as f32);
+    let before = (keyed.unwrap_or(l.opacity) * 100.0).round();
     let mut pct = before;
     let label = if matches!(l.kind, gc_core::LayerKind::Group { .. }) {
         s.tr("props-strength")
@@ -455,7 +464,9 @@ fn layer_options(ui: &mut egui::Ui, s: &mut Shell) {
             t.begin_edit(id);
             let l = t.doc.find_mut(id).expect("selected");
             l.blend = blend;
-            l.opacity = pct / 100.0;
+            if pct != before && !super::keys::set_opacity_key(l, pct as f64 / 100.0, &kc) {
+                l.opacity = pct / 100.0;
+            }
         });
     }
 }

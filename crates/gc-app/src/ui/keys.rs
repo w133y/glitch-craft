@@ -109,6 +109,35 @@ pub fn key_frames(t: &crate::state::DocTab) -> Vec<u32> {
     keys
 }
 
+/// A layer's opacity keys: in an effect's motion, otherwise the layer's own.
+pub fn opacity_track(l: &gc_core::Layer) -> Option<&Track> {
+    let tracks = match &l.kind {
+        gc_core::LayerKind::Effect(e) => &e.motion.tracks,
+        _ => &l.tracks,
+    };
+    tracks
+        .iter()
+        .find(|tr| tr.target == "opacity" && !tr.keys.is_empty())
+}
+
+/// Set the opacity key on the frame of `kc` (when the opacity is keyed).
+pub fn set_opacity_key(l: &mut gc_core::Layer, v: f64, kc: &KeyCtx) -> bool {
+    let tracks = match &mut l.kind {
+        gc_core::LayerKind::Effect(e) => &mut e.motion.tracks,
+        _ => &mut l.tracks,
+    };
+    match tracks
+        .iter_mut()
+        .find(|tr| tr.target == "opacity" && !tr.keys.is_empty())
+    {
+        Some(tr) => {
+            tr.set_key(kc.snap(kc.phase), v.clamp(0.0, 1.0), kc.eps());
+            true
+        }
+        None => false,
+    }
+}
+
 /// The next (or the previous) key frame from `frame`, around the loop.
 pub fn jump(keys: &[u32], frame: u32, frames: u32, forward: bool) -> Option<u32> {
     let mut ks: Vec<u32> = keys.iter().map(|k| k % frames.max(1)).collect();
@@ -527,6 +556,24 @@ mod tests {
             frames: 10,
             seek: None,
         }
+    }
+
+    #[test]
+    fn a_keyed_opacity_takes_a_key_and_a_plain_one_does_not() {
+        use gc_core::{Layer, LayerKind};
+        let mut l = Layer::new(1, "t", LayerKind::Text(Box::default()));
+        assert!(!set_opacity_key(&mut l, 0.4, &kc(0.5)));
+        l.tracks = vec![Track::new("opacity", vec![Key::new(0.0, 1.0)])];
+        assert!(set_opacity_key(&mut l, 1.7, &kc(0.5)));
+        let tr = opacity_track(&l).unwrap();
+        assert_eq!(tr.keys.len(), 2);
+        assert_eq!(tr.keys[1].v, 1.0, "clamped");
+        // An effect keeps its opacity keys in its motion.
+        let mut e = gc_core::EffectInstance::new("atkinson");
+        e.motion.tracks = vec![Track::new("opacity", vec![Key::new(0.0, 0.2)])];
+        let mut fx = Layer::new(2, "fx", LayerKind::Effect(Box::new(e)));
+        assert!(set_opacity_key(&mut fx, 0.6, &kc(0.0)));
+        assert_eq!(opacity_track(&fx).unwrap().keys[0].v, 0.6);
     }
 
     #[test]

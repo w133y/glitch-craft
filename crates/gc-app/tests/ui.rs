@@ -3768,6 +3768,25 @@ fn picture_layers_animate_with_keys_and_move_with_their_path() {
     let k0 = l.tracks[0].keys[0].v;
     assert!((k0 - 340.0).abs() <= 1.0, "{k0}");
     assert!((l.tracks[0].keys[1].v - k0 - 300.0).abs() < 1e-9);
+    // Keyed opacity: the Layer slider shows this frame's value without writing anything.
+    h.state_mut()
+        .shell
+        .tab_mut()
+        .unwrap()
+        .doc
+        .find_mut(id)
+        .unwrap()
+        .tracks
+        .push(gc_core::Track::new(
+            "opacity",
+            vec![gc_core::Key::new(0.0, 1.0), gc_core::Key::new(1.0, 0.0)],
+        ));
+    let steps = h.state().shell.tab().unwrap().history.position();
+    let edits = h.state().shell.tab().unwrap().edits();
+    h.run_steps(4);
+    assert_eq!(h.state().shell.tab().unwrap().history.position(), steps);
+    assert_eq!(h.state().shell.tab().unwrap().edits(), edits);
+    assert_eq!(layer(&h).opacity, 1.0);
     settle(&mut h);
     snap(&mut h, "61-picture-keys");
 }

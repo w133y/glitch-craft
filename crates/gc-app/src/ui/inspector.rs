@@ -86,6 +86,13 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         .filter(|s| s.is_active())
         .map(|s| s.enabled_parts())
         .unwrap_or_default();
+    // Keyed opacity: the slider shows the value on this frame, and a change sets a key there.
+    let op_keyed = super::keys::opacity_track(layer)
+        .and_then(|tr| tr.value(kc.phase))
+        .map(|v| v.clamp(0.0, 1.0) as f32);
+    if let Some(v) = op_keyed {
+        opacity = v;
+    }
     layer_section(
         ui,
         t18,
@@ -97,6 +104,18 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         &mut opacity,
         &mut req,
     );
+    let op_key = op_keyed.filter(|&v| v != opacity).map(|_| opacity as f64);
+    if op_keyed.is_some() {
+        opacity = layer.opacity;
+    }
+    let set_op_key = |tracks: &mut Vec<gc_core::Track>, kc: &super::keys::KeyCtx| {
+        if let (Some(v), Some(tr)) = (op_key, tracks.iter_mut().find(|t| t.target == "opacity")) {
+            tr.set_key(kc.snap(kc.phase), v, kc.eps());
+        }
+    };
+    if let Some(LayerKind::Effect(e)) = &mut kind {
+        set_op_key(&mut e.motion.tracks, &kc);
+    }
     match (&mut kind, &layer.kind) {
         (Some(LayerKind::Effect(e)), _) => {
             replace = effect_sections(ui, t18, id, e, &custom, &mut req, &mut kc);
@@ -161,6 +180,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         let mut work = gc_core::Layer::new(id, "", kind.clone().unwrap_or(layer.kind.clone()));
         work.opacity = opacity;
         work.tracks = layer.tracks.clone();
+        set_op_key(&mut work.tracks, &kc);
         super::layer_keys::show(ui, t18, id, &mut work, &mut kc, doc_size);
         opacity = work.opacity;
         tracks = Some(work.tracks);
