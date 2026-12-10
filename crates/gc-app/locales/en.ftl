@@ -1839,3 +1839,14 @@ val-archive = Archive
 val-echo = Echo
 val-windows = Windows
 val-bands = Bands
+# Snapping
+view-snap = Snap to canvas and layers
+view-snap-tip = Dragged layers and particles stick to the canvas edges and centre and to other layers. Hold Ctrl while dragging to move freely.
+keys-snap-off = Move without snapping
+align-to-canvas = Align
+align-left = Align to the left edge of the canvas
+align-center-x = Centre horizontally on the canvas
+align-right = Align to the right edge of the canvas
+align-top = Align to the top edge of the canvas
+align-center-y = Centre vertically on the canvas
+align-bottom = Align to the bottom edge of the canvas

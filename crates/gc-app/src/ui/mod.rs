@@ -19,6 +19,7 @@ mod palettes;
 pub mod pen;
 mod postfx;
 mod recovery;
+pub mod snap;
 pub mod style;
 pub mod text;
 pub mod text_tool;

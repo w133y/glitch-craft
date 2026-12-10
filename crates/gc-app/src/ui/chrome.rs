@@ -425,6 +425,7 @@ fn layer_options(ui: &mut egui::Ui, s: &mut Shell) {
         return;
     }
     ui.separator();
+    super::snap::align_bar(ui, s);
     if toggle_clip {
         s.with_tab(|t| {
             t.set_clip(id, !clipped);

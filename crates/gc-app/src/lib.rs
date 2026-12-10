@@ -1577,6 +1577,9 @@ impl Shell {
             if pressed(sc(cmd, Key::R)) {
                 self.guides.rulers = !self.guides.rulers;
             }
+            if pressed(sc(cmd_shift, Key::Semicolon)) {
+                self.guides.snap = !self.guides.snap;
+            }
             if pressed(sc(cmd, Key::Quote)) {
                 self.guides.toggle();
             }

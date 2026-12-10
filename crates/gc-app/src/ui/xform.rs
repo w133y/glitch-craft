@@ -334,6 +334,18 @@ pub fn canvas(ui: &egui::Ui, s: &mut Shell, resp: &egui::Response, r: Rect, zoom
         }
         _ => {}
     }
+    // Smart guides while dragging (Ctrl — off for the moment).
+    let targets = (resp.dragged() && super::snap::active(ui, s))
+        .then(|| {
+            let t = s.tab()?;
+            Some(match s.xform.as_ref().map(|x| x.target) {
+                Some(Target::Layer(id)) => super::snap::layer_targets(t, id),
+                _ => super::snap::Targets::canvas(t.doc.width as f32, t.doc.height as f32),
+            })
+        })
+        .flatten();
+    let tol = super::snap::tolerance(zoom);
+    let mut guides = Vec::new();
     let x = s.xform.as_mut().expect("session");
     let quad = x.frame.corners().map(|p| to_screen(p, r, zoom));
     let handle_pos = |f: &Frame, h: (i8, i8)| to_screen(f.at(h.0 as f32, h.1 as f32), r, zoom);
@@ -374,9 +386,39 @@ pub fn canvas(ui: &egui::Ui, s: &mut Shell, resp: &egui::Response, r: Rect, zoom
                     d.start.center[0] + q[0] - d.origin[0],
                     d.start.center[1] + q[1] - d.origin[1],
                 ];
+                if let Some(tg) = &targets {
+                    let (lo, hi) = super::snap::bounds(&f.corners());
+                    let sn = super::snap::snap_box(lo, hi, tg, tol);
+                    f.center[0] += sn.dx;
+                    f.center[1] += sn.dy;
+                    guides = sn.lines;
+                }
                 f
             }
-            Grab::Scale(hx, hy) => scaled(&d.start, hx, hy, q, m.shift, m.alt),
+            Grab::Scale(hx, hy) => {
+                // An unturned box: the dragged edge sticks.
+                let mut q = q;
+                if let Some(tg) = &targets
+                    && d.start.angle == 0.0
+                {
+                    let sn = super::snap::snap_box(q, q, tg, tol);
+                    if hx != 0 {
+                        q[0] += sn.dx;
+                    }
+                    if hy != 0 {
+                        q[1] += sn.dy;
+                    }
+                    guides = sn
+                        .lines
+                        .into_iter()
+                        .filter(|l| match l {
+                            super::snap::Line::V { .. } => hx != 0,
+                            super::snap::Line::H { .. } => hy != 0,
+                        })
+                        .collect();
+                }
+                scaled(&d.start, hx, hy, q, m.shift, m.alt)
+            }
             Grab::Rotate => {
                 let c = d.start.center;
                 let mut a = d.start.angle + angle_deg(c, q) - angle_deg(c, d.origin);
@@ -420,6 +462,9 @@ pub fn canvas(ui: &egui::Ui, s: &mut Shell, resp: &egui::Response, r: Rect, zoom
     }
     let center = to_screen(x.frame.center, r, zoom);
     painter.circle_stroke(center, 4.0, Stroke::new(1.0, theme::ACCENT));
+    if x.drag.is_some() {
+        super::snap::draw(&painter, &guides, r, zoom);
+    }
     let dragging = x.drag.map(|d| d.grab);
     match dragging.or(hover) {
         Some(Grab::Move) => {

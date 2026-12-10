@@ -212,10 +212,27 @@ pub fn canvas(
             None => s.obj_pick = None,
         }
     }
+    let mut guides = Vec::new();
+    let mut drag_q = None;
     if let (Some(d), Some(p)) = (s.obj_drag, pointer)
         && resp.dragged()
     {
-        let q = to_doc(p, r, zoom);
+        let mut q = to_doc(p, r, zoom);
+        // Smart guides: the particle centre sticks to the canvas lines and other particles.
+        if super::snap::active(ui, s) {
+            let mut tg = super::snap::Targets::canvas(w, h);
+            for o in list.iter().filter(|o| o.i != d.i) {
+                tg.add_point([o.x, o.y]);
+            }
+            let c = [
+                d.centre[0] + q[0] - d.from[0],
+                d.centre[1] + q[1] - d.from[1],
+            ];
+            let sn = super::snap::snap_box(c, c, &tg, super::snap::tolerance(zoom));
+            q = [q[0] + sn.dx, q[1] + sn.dy];
+            guides = sn.lines;
+        }
+        drag_q = Some(q);
         let (dx, dy) = (
             d.start.0 + (q[0] - d.from[0]) / w,
             d.start.1 + (q[1] - d.from[1]) / h,
@@ -232,6 +249,7 @@ pub fn canvas(
         return true;
     }
     let painter = ui.painter_at(resp.rect);
+    super::snap::draw(&painter, &guides, r, zoom);
     let picked = s.obj_pick.filter(|p| p.0 == id).map(|p| p.1);
     let hover = pointer.and_then(|p| pick(&list, to_doc(p, r, zoom), zoom));
     for hit in list.iter() {
@@ -240,10 +258,9 @@ pub fn canvas(
             continue;
         }
         let mut c = [hit.x, hit.y];
-        if let (Some(d), Some(p)) = (s.obj_drag, pointer)
+        if let (Some(d), Some(q)) = (s.obj_drag, drag_q)
             && d.i == hit.i
         {
-            let q = to_doc(p, r, zoom);
             c = [
                 d.centre[0] + q[0] - d.from[0],
                 d.centre[1] + q[1] - d.from[1],

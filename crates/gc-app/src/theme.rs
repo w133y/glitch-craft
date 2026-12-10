@@ -8,6 +8,8 @@ pub const BORDER: Color32 = Color32::from_rgb(0x1e, 0x1e, 0x1e);
 pub const TEXT: Color32 = Color32::from_rgb(0xd6, 0xd6, 0xd6);
 pub const TEXT_DIM: Color32 = Color32::from_rgb(0x9a, 0x9a, 0x9a);
 pub const WARN: Color32 = Color32::from_rgb(0xe8, 0xa3, 0x3d);
+/// Snapping guides (smart guides).
+pub const SNAP: Color32 = Color32::from_rgb(0xff, 0x3d, 0xc8);
 
 pub fn apply(ctx: &egui::Context) {
     // Ctrl+plus / minus / 0 zoom the canvas, not the whole UI.

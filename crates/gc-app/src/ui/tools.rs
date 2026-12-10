@@ -226,10 +226,32 @@ fn move_image(
         && resp.dragged()
     {
         let q = to_doc(p, r, zoom);
-        let want = [
+        let mut want = [
             start[0] + (q[0] - origin[0]).round() as i32,
             start[1] + (q[1] - origin[1]).round() as i32,
         ];
+        // Smart guides: the layer box at the wanted place sticks to the canvas and other layers.
+        let snapped = if super::snap::active(ui, s) {
+            s.tab().and_then(|t| {
+                let l = t.doc.find(id)?;
+                let (lo, hi) = super::snap::bounds(&layer_frame(l)?);
+                let (ox, oy) = ((want[0] - x) as f32, (want[1] - y) as f32);
+                let tg = super::snap::layer_targets(t, id);
+                Some(super::snap::snap_box(
+                    [lo[0] + ox, lo[1] + oy],
+                    [hi[0] + ox, hi[1] + oy],
+                    &tg,
+                    super::snap::tolerance(zoom),
+                ))
+            })
+        } else {
+            None
+        };
+        if let Some(sn) = &snapped {
+            want[0] += sn.dx.round() as i32;
+            want[1] += sn.dy.round() as i32;
+            super::snap::draw(&ui.painter_at(resp.rect), &sn.lines, r, zoom);
+        }
         if want != [x, y] {
             s.with_tab(|t| {
                 t.nudge(want[0] - x, want[1] - y);

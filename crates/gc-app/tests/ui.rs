@@ -3454,3 +3454,67 @@ fn particles_taken_apart_are_picked_dragged_and_hidden() {
     let e = effect(&h);
     assert!(!e.objects.on && !e.objects.edits.is_empty());
 }
+
+#[test]
+fn moved_layers_snap_to_the_canvas_unless_ctrl_is_held_and_align_buttons_work() {
+    use egui::Modifiers;
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    let png = out_dir().join("test-snap-sticker.png");
+    Image::from_pixel(200, 120, image::Rgba([250, 120, 60, 255]))
+        .save(&png)
+        .unwrap();
+    h.state_mut().shell.place_image_path(&png);
+    std::fs::remove_file(&png).ok();
+    h.state_mut().shell.tool = gc_app::Tool::Move;
+    h.run_steps(2);
+    let pos = |h: &Harness<'static, GlitchApp>| {
+        let t = h.state().shell.tab().unwrap();
+        match &t.doc.find(t.selected.unwrap()).unwrap().kind {
+            gc_core::LayerKind::Image(im) => (im.x, im.y),
+            _ => panic!("not an image layer"),
+        }
+    };
+    // Placed in the centre of the 960×640 canvas.
+    assert_eq!(pos(&h), (380, 260));
+    let rect = h
+        .ctx
+        .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("canvas-rect")))
+        .expect("canvas");
+    let zoom = h.state().shell.tab().unwrap().view.zoom;
+    let c = rect.center();
+    // 4 screen px off the centre: it stays on the centre lines.
+    drag(&mut h, c, c + egui::vec2(4.0, 4.0));
+    assert_eq!(pos(&h), (380, 260));
+    // With Ctrl it moves freely.
+    drag_mod(&mut h, Modifiers::COMMAND, c, c + egui::vec2(4.0, 4.0));
+    let (x, y) = pos(&h);
+    let off = (4.0 / zoom).round() as i32;
+    assert!(
+        (x - 380 - off).abs() <= 1 && (y - 260 - off).abs() <= 1,
+        "{x},{y}"
+    );
+    // Snapping off in the View settings: it moves freely too.
+    h.state_mut().shell.guides.snap = false;
+    drag(&mut h, c, c + egui::vec2(4.0, 4.0));
+    let (x2, _) = pos(&h);
+    assert!((x2 - x - off).abs() <= 1, "{x2}");
+    h.state_mut().shell.guides.snap = true;
+    // The align buttons in the Move bar.
+    h.get_by_label("Align to the right edge of the canvas")
+        .click();
+    h.run_steps(2);
+    assert_eq!(pos(&h).0, 760);
+    h.get_by_label("Align to the top edge of the canvas")
+        .click();
+    h.run_steps(2);
+    assert_eq!(pos(&h), (760, 0));
+    h.get_by_label("Centre horizontally on the canvas").click();
+    h.run_steps(2);
+    assert_eq!(pos(&h).0, 380);
+    settle(&mut h);
+    snap(&mut h, "57-align-bar");
+}

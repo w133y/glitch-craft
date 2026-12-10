@@ -53,6 +53,8 @@ pub struct Guides {
     /// Grid cells along each axis.
     pub grid: u32,
     pub rulers: bool,
+    /// Snapping of dragged layers and particles (smart guides).
+    pub snap: bool,
 }
 
 impl Default for Guides {
@@ -64,6 +66,7 @@ impl Default for Guides {
             turn: 0,
             grid: 4,
             rulers: false,
+            snap: true,
         }
     }
 }
@@ -332,6 +335,17 @@ pub fn view_menu(ui: &mut egui::Ui, s: &mut Shell, has_doc: bool) {
         .changed()
     {
         s.guides.rulers = rulers;
+    }
+    let mut snap = s.guides.snap;
+    if ui
+        .add_enabled(
+            has_doc,
+            egui::Checkbox::new(&mut snap, format!("{}  (Ctrl+Shift+;)", s.tr("view-snap"))),
+        )
+        .on_hover_text(s.tr("view-snap-tip"))
+        .changed()
+    {
+        s.guides.snap = snap;
     }
     ui.add_enabled_ui(has_doc, |ui| {
         ui.menu_button(s.tr("view-guides"), |ui| {
