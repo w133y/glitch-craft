@@ -86,7 +86,12 @@ pub fn layer_hits(t: &DocTab, id: LayerId) -> Vec<ObjHit> {
             gc_algos::anim::apply_frame(&mut doc.layers, doc.anim, t.anim.frame);
         }
         let doc = crate::preview::scale_document_by(&doc, f as f64, Some(photo));
-        input = gc_algos::Renderer::new(0).render(&doc).image;
+        // A renderer kept between lookups: layers below that did not change come from its cache.
+        thread_local! {
+            static PICK: std::cell::RefCell<gc_algos::Renderer> =
+                std::cell::RefCell::new(gc_algos::Renderer::new(256 << 20));
+        }
+        input = PICK.with(|r| r.borrow_mut().render(&doc).image);
         &*input
     } else {
         photo
