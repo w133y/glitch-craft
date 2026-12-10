@@ -69,7 +69,7 @@ fn text_at(layers: &[Layer], q: [f32; 2]) -> Option<LayerId> {
                 let c = gc_algos::typeset::corners(tx).map(|p| pos2(p[0], p[1]));
                 in_quad(&c, pos2(q[0], q[1])).then_some(l.id)
             }
-            LayerKind::Group { children } => text_at(children, q),
+            LayerKind::Group { children, .. } => text_at(children, q),
             _ => None,
         })
 }

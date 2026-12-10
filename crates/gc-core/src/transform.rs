@@ -418,7 +418,7 @@ fn layers(ls: &mut [Layer], t: Transform, w: u32, h: u32) {
                     (im.x, im.y) = (x, y);
                 }
             },
-            LayerKind::Group { children } => layers(children, t, w, h),
+            LayerKind::Group { children, .. } => layers(children, t, w, h),
             LayerKind::Text(tx) => {
                 // Text stays readable: the centre moves, the rotation is added,
                 // on a flip only the angle is mirrored.

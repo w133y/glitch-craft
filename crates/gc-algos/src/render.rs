@@ -10,6 +10,7 @@ use crate::pipeline::{EffectSettings, run_with};
 use crate::postfx::apply_post_at;
 use crate::registry::get;
 use gc_core::{BlendMode, Document, EffectInstance, Image, Layer, LayerId, LayerKind, Mask};
+use rayon::prelude::*;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -113,6 +114,269 @@ fn multiply(a: &Mask, b: &Mask) -> Mask {
     out
 }
 
+/// The alpha channel of an image as a mask.
+fn alpha_of(img: &Image) -> Mask {
+    Mask {
+        width: img.width(),
+        height: img.height(),
+        data: img
+            .as_raw()
+            .chunks(4)
+            .map(|p| p[3])
+            .collect::<Vec<u8>>()
+            .into(),
+    }
+}
+
+/// The image laid over an opaque grey `v` (straight alpha).
+fn over_bg(img: &Image, v: u8) -> Image {
+    let mut o = img.clone();
+    o.par_chunks_mut(4).for_each(|p| {
+        let a = p[3] as u32;
+        for c in &mut p[..3] {
+            *c = ((*c as u32 * a + v as u32 * (255 - a) + 127) / 255) as u8;
+        }
+        p[3] = 255;
+    });
+    o
+}
+
+/// The content's colours spread over its transparent surroundings (pull-push: averaged down a
+/// pyramid, filled back up), alpha unchanged. Effects look at neighbours; without this they would
+/// see black around a picture on transparency and fringe its edges.
+fn bleed(img: &Image) -> Cow<'_, Image> {
+    if img.as_raw().chunks(4).all(|p| p[3] == 255) {
+        return Cow::Borrowed(img);
+    }
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    // Each level: straight colour and weight 0…1.
+    let mut levels: Vec<(usize, usize, Vec<[f32; 4]>)> = vec![(
+        w,
+        h,
+        img.as_raw()
+            .chunks(4)
+            .map(|p| [p[0] as f32, p[1] as f32, p[2] as f32, p[3] as f32 / 255.0])
+            .collect(),
+    )];
+    while let Some((lw, lh, px)) = levels.last()
+        && (*lw > 1 || *lh > 1)
+    {
+        let (nw, nh) = (lw.div_ceil(2), lh.div_ceil(2));
+        let mut next = vec![[0.0f32; 4]; nw * nh];
+        for (i, n) in next.iter_mut().enumerate() {
+            let (x, y) = (i % nw * 2, i / nw * 2);
+            let mut acc = [0.0f32; 4];
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let (sx, sy) = (x + dx, y + dy);
+                if sx < *lw && sy < *lh {
+                    let p = px[sy * lw + sx];
+                    for c in 0..3 {
+                        acc[c] += p[c] * p[3];
+                    }
+                    acc[3] += p[3];
+                }
+            }
+            if acc[3] > 0.0 {
+                *n = [
+                    acc[0] / acc[3],
+                    acc[1] / acc[3],
+                    acc[2] / acc[3],
+                    acc[3].min(1.0),
+                ];
+            }
+        }
+        levels.push((nw, nh, next));
+    }
+    // Back up: a pixel keeps its own colour by its weight and takes the rest from its parent.
+    for l in (0..levels.len() - 1).rev() {
+        let (upper, lower) = levels.split_at_mut(l + 1);
+        let (lw, _, px) = &mut upper[l];
+        let (pw, _, parent) = &lower[0];
+        for (i, p) in px.iter_mut().enumerate() {
+            let q = parent[(i / *lw / 2) * pw + i % *lw / 2];
+            for c in 0..3 {
+                p[c] = p[c] * p[3] + q[c] * (1.0 - p[3]);
+            }
+            p[3] = 1.0;
+        }
+    }
+    let filled = &levels[0].2;
+    let mut out = img.clone();
+    for (p, f) in out.chunks_mut(4).zip(filled) {
+        if p[3] == 0 {
+            for c in 0..3 {
+                p[c] = f[c].round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    Cow::Owned(out)
+}
+
+/// Difference matting: the same picture rendered over black and over white gives back its
+/// colour and alpha. Light added on top (glows) keeps its hue: the alpha follows the brightest
+/// channel.
+fn matte(on_black: &Image, on_white: &Image) -> Image {
+    let mut o = on_black.clone();
+    o.par_chunks_mut(4)
+        .zip(on_white.par_chunks(4))
+        .for_each(|(b, w)| {
+            let d = (0..3).map(|c| w[c].saturating_sub(b[c])).min().unwrap_or(0);
+            let a = 255 - d as u32;
+            if a == 0 {
+                b.copy_from_slice(&[0; 4]);
+                return;
+            }
+            for c in &mut b[..3] {
+                *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
+            }
+            b[3] = a as u8;
+        });
+    o
+}
+
+/// Sharper edges for a drawn shape. The rough shape saturates early, so at the rim of a particle
+/// it would also take in the photo under it. Where the particle's own colour is known (its fully
+/// drawn core, carried a few pixels out) the edge alpha is how far the pixel moved towards that
+/// colour.
+fn refine_edges(input: &Image, out: &Image, m: &mut Mask) {
+    let (w, h) = (m.width as usize, m.height as usize);
+    let full = |x: usize, y: usize| m.data[y * w + x] == 255;
+    let px = |img: &Image, i: usize| {
+        let p = &img.as_raw()[i * 4..i * 4 + 3];
+        [p[0] as f32, p[1] as f32, p[2] as f32]
+    };
+    let diff: Vec<u8> = input
+        .as_raw()
+        .chunks(4)
+        .zip(out.as_raw().chunks(4))
+        .map(|(a, b)| (0..3).map(|k| a[k].abs_diff(b[k])).max().unwrap_or(0))
+        .collect();
+    let mut col: Vec<Option<[f32; 3]>> = (0..w * h)
+        .map(|i| {
+            let (x, y) = (i % w, i / w);
+            let inner = (x == 0 || full(x - 1, y))
+                && (x + 1 == w || full(x + 1, y))
+                && (y == 0 || full(x, y - 1))
+                && (y + 1 == h || full(x, y + 1));
+            // The middle of a thin stroke: it moved furthest of its neighbours.
+            let ridge = || {
+                (y.saturating_sub(1)..(y + 2).min(h)).all(|ny| {
+                    (x.saturating_sub(1)..(x + 2).min(w)).all(|nx| diff[ny * w + nx] <= diff[i])
+                })
+            };
+            (full(x, y) && (inner || ridge())).then(|| px(out, i))
+        })
+        .collect();
+    let core: Vec<bool> = col.iter().map(Option::is_some).collect();
+    for _ in 0..3 {
+        let prev = col.clone();
+        for (i, c) in col.iter_mut().enumerate() {
+            if c.is_some() || m.data[i] == 0 {
+                continue;
+            }
+            let (x, y) = (i % w, i / w);
+            let (mut sum, mut n) = ([0.0f32; 3], 0.0);
+            for (dx, dy) in [
+                (-1, -1),
+                (0, -1),
+                (1, -1),
+                (-1, 0),
+                (1, 0),
+                (-1, 1),
+                (0, 1),
+                (1, 1),
+            ] {
+                let (nx, ny) = (x as i64 + dx, y as i64 + dy);
+                if nx < 0 || ny < 0 || nx >= w as i64 || ny >= h as i64 {
+                    continue;
+                }
+                if let Some(q) = prev[ny as usize * w + nx as usize] {
+                    for k in 0..3 {
+                        sum[k] += q[k];
+                    }
+                    n += 1.0;
+                }
+            }
+            if n > 0.0 {
+                *c = Some(sum.map(|v| v / n));
+            }
+        }
+    }
+    for (i, d) in m.data.iter_mut().enumerate() {
+        let Some(c) = col[i].filter(|_| *d > 0 && !core[i]) else {
+            continue;
+        };
+        let (a, b) = (px(input, i), px(out, i));
+        let e: [f32; 3] = std::array::from_fn(|k| c[k] - a[k]);
+        let ee: f32 = e.iter().map(|v| v * v).sum();
+        // A particle much like the photo under it: the rough shape is all there is.
+        if ee < 300.0 {
+            continue;
+        }
+        let t: f32 = (0..3).map(|k| (b[k] - a[k]) * e[k]).sum::<f32>() / ee;
+        *d = (t.clamp(0.0, 1.0) * 255.0).round() as u8;
+    }
+}
+
+/// What an effect drew over its input: the colour difference and, on transparency, the alpha
+/// it added.
+fn drawn_shape(input: &Image, out: &Image) -> Mask {
+    let mut m = crate::motion::drawn_alpha(input, out);
+    refine_edges(input, out, &mut m);
+    for ((d, a), b) in m
+        .data
+        .iter_mut()
+        .zip(input.as_raw().chunks(4))
+        .zip(out.as_raw().chunks(4))
+    {
+        *d = (*d).max(b[3].saturating_sub(a[3]));
+    }
+    m
+}
+
+/// A layer whose shape is what it draws: particles over the photo, an isolated group.
+fn is_drawn(l: &Layer) -> bool {
+    match &l.kind {
+        LayerKind::Effect(e) => crate::motion::draws_over(&e.algo_id),
+        LayerKind::Group { isolated, .. } => *isolated,
+        _ => false,
+    }
+}
+
+fn is_isolated(l: &Layer) -> bool {
+    matches!(l.kind, LayerKind::Group { isolated: true, .. })
+}
+
+/// The base of a clipped layer: the nearest lower unclipped one.
+fn clip_base(layers: &[Layer], i: usize) -> Option<usize> {
+    if layers[i].clip {
+        (0..i).rev().find(|&j| !layers[j].clip)
+    } else {
+        None
+    }
+}
+
+/// The key of a transparent frame: where an isolated group starts.
+fn clear_key(w: u32, h: u32) -> Key {
+    hash_parts(&[b"transparent", &w.to_le_bytes(), &h.to_le_bytes()])
+}
+
+/// Whether a new group of these layers should be isolated: it holds pictures, text, paths or
+/// particles, whose effects are meant for them alone.
+pub fn wants_isolation(layers: &[Layer]) -> bool {
+    let mut found = false;
+    for l in layers {
+        l.walk(&mut |s| {
+            found |= match &s.kind {
+                LayerKind::Image(_) | LayerKind::Text(_) | LayerKind::Path(_) => true,
+                LayerKind::Effect(e) => crate::motion::draws_over(&e.algo_id),
+                _ => false,
+            };
+        });
+    }
+    found
+}
+
 /// The clipping mask base is the nearest lower unclipped layer.
 enum Base {
     /// The base acts on the whole frame (an effect / adjustment without a mask).
@@ -128,6 +392,8 @@ pub struct Renderer {
     /// (see [`Renderer::set_res_scale`]).
     res_scale: f32,
     cache: HashMap<Key, Entry>,
+    /// The shapes of drawn layers that something is clipped to, by output key.
+    shapes: HashMap<Key, Arc<Mask>>,
     text: TextCache,
     failures: HashMap<Key, String>,
     limit: usize,
@@ -212,6 +478,7 @@ impl Renderer {
             accel: None,
             res_scale: 1.0,
             cache: HashMap::new(),
+            shapes: HashMap::new(),
             text: HashMap::new(),
             failures: HashMap::new(),
             limit: limit_bytes,
@@ -270,10 +537,12 @@ impl Renderer {
     pub fn forget_before(&mut self, tick: u64) {
         self.cache.retain(|_, e| e.tick > tick);
         self.used = self.cache.values().map(|e| e.bytes).sum();
+        self.shapes.clear();
     }
 
     pub fn clear(&mut self) {
         self.cache.clear();
+        self.shapes.clear();
         self.text.clear();
         self.failures.clear();
         self.used = 0;
@@ -328,7 +597,7 @@ impl Renderer {
                 }
                 Some(m)
             }
-            LayerKind::Group { children } => {
+            LayerKind::Group { children, .. } => {
                 // The union of the alphas of pictures and texts inside (if there are none — the whole frame).
                 let mut m: Option<Mask> = None;
                 let mut stack: Vec<&Layer> = children.iter().collect();
@@ -363,6 +632,7 @@ impl Renderer {
         l: &Layer,
         acc: &Arc<Image>,
         out_key: Key,
+        iso: bool,
         errors: &mut Vec<(LayerId, String)>,
     ) -> Option<Arc<Image>> {
         if let Some(o) = self.lookup(&out_key) {
@@ -372,11 +642,8 @@ impl Renderer {
             return None;
         };
         self.stats.layer_runs += 1;
-        let (accel, k) = (self.accel.as_deref(), self.res_scale);
-        let res = catch_unwind(AssertUnwindSafe(|| {
-            apply_effect_instance_at(e, acc, accel, k)
-        }))
-        .unwrap_or_else(|p| Err(panic_text(p)));
+        let res = catch_unwind(AssertUnwindSafe(|| self.run_effect(e, acc, iso)))
+            .unwrap_or_else(|p| Err(panic_text(p)));
         match res {
             Ok(img) => {
                 let o = Arc::new(img);
@@ -388,6 +655,21 @@ impl Renderer {
                 self.failures.insert(out_key, msg);
                 None
             }
+        }
+    }
+
+    /// An effect on `acc`. Inside an isolated group particles have no photo to draw over, so they
+    /// are drawn over black and over white and their own alpha is matted out.
+    fn run_effect(&self, e: &EffectInstance, acc: &Image, iso: bool) -> Result<Image, String> {
+        let (accel, k) = (self.accel.as_deref(), self.res_scale);
+        if iso && crate::motion::draws_over(&e.algo_id) {
+            let on_black = apply_effect_instance_at(e, &over_bg(acc, 0), accel, k)?;
+            let on_white = apply_effect_instance_at(e, &over_bg(acc, 255), accel, k)?;
+            Ok(matte(&on_black, &on_white))
+        } else if iso {
+            apply_effect_instance_at(e, &bleed(acc), accel, k)
+        } else {
+            apply_effect_instance_at(e, acc, accel, k)
         }
     }
 
@@ -419,24 +701,21 @@ impl Renderer {
 
     /// The effective mask of layer `layers[i]` (painted × falloff × clipping base).
     /// `None` — the base is hidden, the layer has no effect; `Some(None)` — applies everywhere.
+    /// `drawn` — the shape of a drawn base (particles, an isolated group).
     fn layer_mask<'a>(
         &mut self,
         layers: &'a [Layer],
         i: usize,
         w: u32,
         h: u32,
+        drawn: Option<&Mask>,
     ) -> Option<Option<Cow<'a, Mask>>> {
         let l = &layers[i];
         let own = crate::falloff::effective_mask(l, w, h);
-        let base = if l.clip {
-            (0..i).rev().find(|&j| !layers[j].clip)
-        } else {
-            None
-        };
-        let Some(j) = base else {
+        let Some(j) = clip_base(layers, i) else {
             return Some(own);
         };
-        match self.base(&layers[j], w, h) {
+        match self.base(&layers[j], w, h, drawn) {
             Base::Hidden => None,
             Base::Full => Some(own),
             Base::Alpha(m) => Some(Some(Cow::Owned(match own {
@@ -446,9 +725,19 @@ impl Renderer {
         }
     }
 
-    fn base(&mut self, l: &Layer, w: u32, h: u32) -> Base {
+    fn base(&mut self, l: &Layer, w: u32, h: u32, drawn: Option<&Mask>) -> Base {
         if !l.visible {
             return Base::Hidden;
+        }
+        if is_drawn(l) {
+            // Without a shape (the layer failed) nothing shows through.
+            return match drawn {
+                Some(d) => Base::Alpha(match crate::falloff::effective_mask(l, w, h) {
+                    Some(m) => multiply(d, &m),
+                    None => d.clone(),
+                }),
+                None => Base::Hidden,
+            };
         }
         match self.base_alpha(l, w, h) {
             Some(m) => Base::Alpha(m),
@@ -511,18 +800,23 @@ impl Renderer {
             src.as_raw(),
         ]);
         let mut errors = Vec::new();
-        let (image, _) = self.render_list(&doc.layers, src.arc(), key, &mut errors, cancel)?;
+        let (image, _) =
+            self.render_list(&doc.layers, src.arc(), key, false, &mut errors, cancel)?;
         Some(Rendered { image, errors })
     }
 
+    /// `iso` — inside an isolated group (the input is transparent where there is no content).
     fn render_list(
         &mut self,
         layers: &[Layer],
         input: Arc<Image>,
         input_key: Key,
+        iso: bool,
         errors: &mut Vec<(LayerId, String)>,
         cancel: &AtomicBool,
     ) -> Option<(Arc<Image>, Key)> {
+        let (w, h) = (input.width(), input.height());
+        let clear = clear_key(w, h);
         // Forward pass: the keys after each layer.
         let mut keys = Vec::with_capacity(layers.len());
         let mut k = input_key;
@@ -530,17 +824,27 @@ impl Renderer {
         let mut base_key: Option<Key> = None;
         for l in layers {
             let ck = content_key(l);
+            // An isolated group does not see what is below it.
+            let out = hash_parts(&[if is_isolated(l) { &clear } else { &k }, &ck]);
             let clip_base = if l.clip { base_key } else { None };
             if !l.clip {
+                // A drawn shape also depends on what the layer drew.
+                let drawn: &[u8] = if is_drawn(l) { &out } else { &[] };
                 base_key = Some(hash_parts(&[
                     &ck,
                     &composite_key(&[0; 32], l),
                     &[l.visible as u8],
+                    drawn,
                 ]));
             }
             if l.visible {
-                let out = hash_parts(&[&k, &ck]);
-                k = composite_key(&out, l);
+                // The group's picture does not depend on what is below, the composite does.
+                let mixed = if is_isolated(l) {
+                    hash_parts(&[&out, &k])
+                } else {
+                    out
+                };
+                k = composite_key(&mixed, l);
                 if let Some(b) = clip_base {
                     k = hash_parts(&[&k, &b]);
                 }
@@ -549,9 +853,21 @@ impl Renderer {
                 keys.push(None);
             }
         }
+        let bases: Vec<Option<usize>> = (0..layers.len()).map(|i| clip_base(layers, i)).collect();
+        // Drawn layers that a visible layer is clipped to: their shapes are kept.
+        let shaped: Vec<bool> = (0..layers.len())
+            .map(|j| {
+                is_drawn(&layers[j])
+                    && bases
+                        .iter()
+                        .zip(layers)
+                        .any(|(b, l)| *b == Some(j) && l.visible)
+            })
+            .collect();
+        let shape_key = |j: usize| keys[j].map(|(out, _)| out);
         // The topmost layer whose result is already cached.
         let mut start = 0;
-        let mut acc = input;
+        let mut acc = input.clone();
         let mut acc_key = input_key;
         for i in (0..layers.len()).rev() {
             if let Some((_, ak)) = keys[i]
@@ -562,6 +878,20 @@ impl Renderer {
                 acc_key = ak;
                 break;
             }
+        }
+        // A shape a layer above needs was forgotten: render from the bottom (the layer outputs
+        // still come from the cache).
+        let lost = (start..layers.len()).any(|i| {
+            bases[i].is_some_and(|j| {
+                j < start
+                    && shaped[j]
+                    && shape_key(j).is_some_and(|s| !self.shapes.contains_key(&s))
+            })
+        });
+        if lost {
+            start = 0;
+            acc = input;
+            acc_key = input_key;
         }
         for (l, k) in layers[..start].iter().zip(&keys) {
             if let Some((out, _)) = k
@@ -577,9 +907,43 @@ impl Renderer {
             let Some((out_key, next_key)) = keys[i] else {
                 continue;
             };
-            let (w, h) = (acc.width(), acc.height());
+            // An isolated group: its own picture on transparency.
+            let iso_out = match &l.kind {
+                LayerKind::Group {
+                    children,
+                    isolated: true,
+                } => Some(match self.lookup(&out_key) {
+                    Some(o) => o,
+                    None => {
+                        let empty = Arc::new(Image::new(w, h));
+                        let (o, _) =
+                            self.render_list(children, empty, clear, true, errors, cancel)?;
+                        self.store(out_key, &o);
+                        o
+                    }
+                }),
+                _ => None,
+            };
+            if shaped[i] {
+                let shape = match &iso_out {
+                    Some(o) => Some(alpha_of(o)),
+                    None => self
+                        .effect_out(l, &acc, out_key, iso, errors)
+                        .map(|o| drawn_shape(&acc, &o)),
+                };
+                if let Some(m) = shape {
+                    if self.shapes.len() > 32 {
+                        self.shapes.clear();
+                    }
+                    self.shapes.insert(out_key, Arc::new(m));
+                }
+            }
             // The layer mask with clipping applied; a hidden base — the layer is skipped.
-            let Some(mask) = self.layer_mask(layers, i, w, h) else {
+            let drawn = bases[i]
+                .filter(|&j| shaped[j])
+                .and_then(shape_key)
+                .and_then(|s| self.shapes.get(&s).cloned());
+            let Some(mask) = self.layer_mask(layers, i, w, h, drawn.as_deref()) else {
                 acc_key = next_key;
                 self.store(acc_key, &acc);
                 continue;
@@ -593,9 +957,9 @@ impl Renderer {
                     if crate::motion::draws_over(&e.algo_id)
                         && (style.is_some() || l.blend != BlendMode::Normal) =>
                 {
-                    match self.effect_out(l, &acc, out_key, errors) {
+                    match self.effect_out(l, &acc, out_key, iso, errors) {
                         Some(out) => {
-                            let drawn = crate::motion::drawn_alpha(&acc, &out);
+                            let drawn = drawn_shape(&acc, &out);
                             let m = match mask.as_deref() {
                                 Some(k) => multiply(&drawn, k),
                                 None => drawn,
@@ -610,9 +974,17 @@ impl Renderer {
                 }
                 _ => None,
             };
-            let shape = style.map(|_| match &over {
-                Some((_, m)) => crate::style::Plane::from_mask(Some(m), w, h),
-                None => self.style_shape(l, mask.as_deref(), w, h),
+            let shape = style.map(|_| match (&over, &iso_out) {
+                (Some((_, m)), _) => crate::style::Plane::from_mask(Some(m), w, h),
+                (None, Some(o)) => {
+                    let a = alpha_of(o);
+                    let a = match mask.as_deref() {
+                        Some(k) => multiply(&a, k),
+                        None => a,
+                    };
+                    crate::style::Plane::from_mask(Some(&a), w, h)
+                }
+                (None, None) => self.style_shape(l, mask.as_deref(), w, h),
             });
             let opacity = l.opacity * style.map_or(1.0, |s| s.fill_opacity);
             let backdrop = match (style, &shape) {
@@ -641,6 +1013,24 @@ impl Renderer {
                         None => backdrop,
                     }
                 }
+                LayerKind::Group { isolated: true, .. } => {
+                    let o = iso_out.clone().expect("rendered above");
+                    let o = match &l.falloff {
+                        Some(f) if crate::falloff::has_color(l) => {
+                            Arc::new(crate::falloff::apply_color(&o, f))
+                        }
+                        _ => o,
+                    };
+                    Arc::new(source_over(
+                        &backdrop,
+                        &o,
+                        0,
+                        0,
+                        l.blend,
+                        opacity,
+                        mask.as_deref(),
+                    ))
+                }
                 LayerKind::Effect(_) if over.is_some() => {
                     let (out, m) = over.as_ref().expect("checked");
                     let out = match &l.falloff {
@@ -660,16 +1050,19 @@ impl Renderer {
                 kind => {
                     let out = if let Some(o) = self.lookup(&out_key) {
                         o
-                    } else if let LayerKind::Group { children } = kind {
+                    } else if let LayerKind::Group { children, .. } = kind {
                         let (o, _) =
-                            self.render_list(children, acc.clone(), acc_key, errors, cancel)?;
+                            self.render_list(children, acc.clone(), acc_key, iso, errors, cancel)?;
                         self.store(out_key, &o);
                         o
                     } else {
                         self.stats.layer_runs += 1;
                         let (accel, k) = (self.accel.as_deref(), self.res_scale);
                         let res = catch_unwind(AssertUnwindSafe(|| match kind {
-                            LayerKind::Effect(e) => apply_effect_instance_at(e, &acc, accel, k),
+                            LayerKind::Effect(e) => self.run_effect(e, &acc, iso),
+                            LayerKind::Adjustment(a) if iso => {
+                                Ok(apply_adjustments_at(&bleed(&acc), a, accel, k))
+                            }
                             LayerKind::Adjustment(a) => Ok(apply_adjustments_at(&acc, a, accel, k)),
                             _ => unreachable!("image, text and group handled above"),
                         }))
@@ -1014,6 +1407,7 @@ mod tests {
             "g",
             LayerKind::Group {
                 children: flat.layers.clone(),
+                isolated: false,
             },
         );
         g.opacity = 1.0;
@@ -1021,6 +1415,163 @@ mod tests {
         let a = Renderer::new(1 << 30).render(&flat).image;
         let b = Renderer::new(1 << 30).render(&grouped).image;
         assert_eq!(a, b);
+    }
+
+    fn group(id: LayerId, children: Vec<Layer>, isolated: bool) -> Layer {
+        Layer::new(id, "g", LayerKind::Group { children, isolated })
+    }
+
+    /// A 16×10 opaque red picture at (8, 6).
+    fn red_patch(id: LayerId) -> Layer {
+        let im = Image::from_pixel(16, 10, Rgba([200, 30, 30, 255]));
+        Layer::new(
+            id,
+            "pic",
+            LayerKind::Image(ImageLayer {
+                image: im.into(),
+                x: 8,
+                y: 6,
+            }),
+        )
+    }
+
+    #[test]
+    fn isolated_group_keeps_effects_to_its_content() {
+        let inv = || adj(2, |a| a.invert = true);
+        let s = src();
+        // Pass-through: the invert inside reaches the photo below.
+        let pass = Renderer::new(1 << 30)
+            .render(&doc(vec![group(3, vec![red_patch(1), inv()], false)]))
+            .image;
+        assert_eq!(pass.get_pixel(0, 0)[0], 255 - s.get_pixel(0, 0)[0]);
+        // Isolated: only the picture is inverted, the photo stays as it was.
+        let mut r = Renderer::new(1 << 30);
+        let d = doc(vec![group(3, vec![red_patch(1), inv()], true)]);
+        let iso = r.render(&d).image;
+        assert_eq!(iso.get_pixel(0, 0), s.get_pixel(0, 0));
+        assert_eq!(iso.get_pixel(40, 30), s.get_pixel(40, 30));
+        assert_eq!(*iso.get_pixel(12, 10), Rgba([55, 225, 225, 255]));
+        // The group's opacity and blend apply to its picture as a whole.
+        let mut d2 = d.clone();
+        d2.layers[0].opacity = 0.5;
+        let half = r.render(&d2).image;
+        let (p, b) = (half.get_pixel(12, 10), s.get_pixel(12, 10));
+        assert!((p[0] as i32 - (55 + b[0] as i32) / 2).abs() <= 1, "{p:?}");
+        assert_eq!(half.get_pixel(0, 0), s.get_pixel(0, 0));
+        let mut d3 = d.clone();
+        d3.layers[0].blend = BlendMode::Multiply;
+        let mul = r.render(&d3).image;
+        let (p, b) = (mul.get_pixel(12, 10), s.get_pixel(12, 10));
+        assert_eq!(p[0] as u32, (55 * b[0] as u32 + 127) / 255);
+        // A change below the group does not re-render it.
+        let runs = r.stats().layer_runs;
+        let mut d4 = d.clone();
+        d4.layers.insert(0, adj(5, |a| a.hue = 40.0));
+        r.render(&d4);
+        assert_eq!(r.stats().layer_runs, runs + 1, "only the new layer runs");
+    }
+
+    #[test]
+    fn particles_in_an_isolated_group_carry_their_own_alpha() {
+        let grey = Image::from_pixel(200, 150, Rgba([128, 128, 128, 255]));
+        let mk = |layers: Vec<Layer>| {
+            let mut d = Document::new(grey.clone());
+            d.layers = layers;
+            d.next_id = 100;
+            d
+        };
+        let plain = Renderer::new(1 << 30)
+            .render(&mk(vec![fx(1, "confetti")]))
+            .image;
+        let free = |img: &Image| -> Vec<bool> {
+            img.as_raw()
+                .chunks(4)
+                .map(|p| p[..3] == [128, 128, 128])
+                .collect()
+        };
+        let plain_free = free(&plain);
+        // The same confetti, isolated, with an invert that must reach only them.
+        let inv = adj(2, |a| a.invert = true);
+        let iso = Renderer::new(1 << 30)
+            .render(&mk(vec![group(3, vec![fx(1, "confetti"), inv], true)]))
+            .image;
+        let iso_free = free(&iso);
+        let same = plain_free
+            .iter()
+            .zip(&iso_free)
+            .filter(|(a, b)| a == b)
+            .count();
+        assert!(same * 100 >= plain_free.len() * 98, "same {same}");
+        // Where the confetti were drawn the colours are inverted, so they differ from plain.
+        let drawn: Vec<usize> = (0..plain_free.len()).filter(|&i| !plain_free[i]).collect();
+        let changed = drawn
+            .iter()
+            .filter(|&&i| iso.as_raw()[i * 4..i * 4 + 3] != plain.as_raw()[i * 4..i * 4 + 3])
+            .count();
+        assert!(changed * 2 > drawn.len(), "{changed} of {}", drawn.len());
+    }
+
+    #[test]
+    fn layers_clip_to_particles_and_isolated_groups() {
+        let grey = Image::from_pixel(200, 150, Rgba([128, 128, 128, 255]));
+        let mk = |layers: Vec<Layer>| {
+            let mut d = Document::new(grey.clone());
+            d.layers = layers;
+            d.next_id = 100;
+            d
+        };
+        let plain = Renderer::new(1 << 30)
+            .render(&mk(vec![fx(1, "confetti")]))
+            .image;
+        let mut inv = adj(2, |a| a.invert = true);
+        inv.clip = true;
+        let mut r = Renderer::new(1 << 30);
+        let d = mk(vec![fx(1, "confetti"), inv.clone()]);
+        let out = r.render(&d).image;
+        let mut free = 0;
+        let mut inverted = 0;
+        for (p, q) in plain.as_raw().chunks(4).zip(out.as_raw().chunks(4)) {
+            if p[..3] == [128, 128, 128] {
+                free += 1;
+                assert!(q[..3] == [128, 128, 128], "the photo is not inverted");
+            } else if q[0] == 255 - p[0] {
+                inverted += 1;
+            }
+        }
+        assert!(
+            free > 1000 && inverted > 50,
+            "free {free}, inverted {inverted}"
+        );
+        // From the cache with the shape forgotten: the same picture.
+        r.shapes.clear();
+        let mut d2 = d.clone();
+        d2.layers[1].opacity = 0.99;
+        r.render(&d2);
+        assert_eq!(r.render(&d).image, out);
+        // Clipped to an isolated group: only its picture.
+        let s = src();
+        let d = doc(vec![group(3, vec![red_patch(1)], true), inv]);
+        let out = Renderer::new(1 << 30).render(&d).image;
+        assert_eq!(out.get_pixel(0, 0), s.get_pixel(0, 0));
+        assert_eq!(*out.get_pixel(12, 10), Rgba([55, 225, 225, 255]));
+    }
+
+    #[test]
+    fn isolation_suits_pictures_and_particles() {
+        assert!(!wants_isolation(&[
+            fx(1, "floyd-steinberg"),
+            adj(2, |_| {})
+        ]));
+        assert!(wants_isolation(&[red_patch(1), fx(2, "floyd-steinberg")]));
+        assert!(wants_isolation(&[fx(1, "snowfall")]));
+        assert!(wants_isolation(&[group(3, vec![text(1)], false)]));
+        // An older document without the field opens pass-through.
+        let l: Layer =
+            serde_json::from_str(r#"{"id":1,"name":"g","kind":{"type":"group","children":[]}}"#)
+                .unwrap();
+        assert!(!is_isolated(&l));
+        let json = serde_json::to_string(&group(1, vec![], false)).unwrap();
+        assert!(!json.contains("isolated"), "{json}");
     }
 
     #[test]

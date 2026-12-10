@@ -131,6 +131,11 @@ pub enum LayerKind {
     Image(ImageLayer),
     Group {
         children: Vec<Layer>,
+        /// Isolated: the content is rendered on transparency, the effects inside act only on it,
+        /// and the result is composited with the group's blend and opacity. Otherwise (the
+        /// default, and every older group) the layers inside act on everything below.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        isolated: bool,
     },
     Text(Box<crate::text::TextLayer>),
     /// A pen path with fill / stroke.
@@ -191,14 +196,14 @@ impl Layer {
 
     pub fn children(&self) -> Option<&Vec<Layer>> {
         match &self.kind {
-            LayerKind::Group { children } => Some(children),
+            LayerKind::Group { children, .. } => Some(children),
             _ => None,
         }
     }
 
     pub fn children_mut(&mut self) -> Option<&mut Vec<Layer>> {
         match &mut self.kind {
-            LayerKind::Group { children } => Some(children),
+            LayerKind::Group { children, .. } => Some(children),
             _ => None,
         }
     }
@@ -423,7 +428,14 @@ mod tests {
             "fx",
             LayerKind::Effect(Box::new(EffectInstance::new("atkinson"))),
         ));
-        let mut grp = Layer::new(g, "group", LayerKind::Group { children: vec![] });
+        let mut grp = Layer::new(
+            g,
+            "group",
+            LayerKind::Group {
+                children: vec![],
+                isolated: false,
+            },
+        );
         grp.children_mut().unwrap().push(Layer::new(
             b,
             "adj",

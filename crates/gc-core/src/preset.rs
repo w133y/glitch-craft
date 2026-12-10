@@ -112,6 +112,7 @@ mod tests {
             "g",
             LayerKind::Group {
                 children: vec![img.clone(), fx.clone()],
+                isolated: false,
             },
         );
         let p = Preset::from_layers(PresetKind::Stack, &[fx, img, grp]);

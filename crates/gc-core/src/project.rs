@@ -202,6 +202,7 @@ mod tests {
             "grp",
             LayerKind::Group {
                 children: vec![pic, adj],
+                isolated: false,
             },
         );
         grp.mask = Some(Mask::filled(20, 10, 50));

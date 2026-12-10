@@ -1405,6 +1405,22 @@ fn random_style_and_random_params() {
         tab.history.labels()
     );
     assert_ne!(tab.doc.find(group).unwrap(), &before);
+    // Mode: a preset group is pass-through; "Isolated" switches it in one history step.
+    let isolated = |h: &Harness<'static, GlitchApp>| {
+        matches!(
+            h.state().shell.tab().unwrap().doc.find(group).unwrap().kind,
+            gc_core::LayerKind::Group { isolated: true, .. }
+        )
+    };
+    assert!(!isolated(&h));
+    let steps = h.state().shell.tab().unwrap().history.position();
+    h.get_by_label("Isolated").click();
+    h.run_steps(3);
+    assert!(isolated(&h));
+    assert_eq!(h.state().shell.tab().unwrap().history.position(), steps + 1);
+    h.get_by_label("Pass-through").click();
+    h.run_steps(3);
+    assert!(!isolated(&h));
     settle(&mut h);
     snap(&mut h, "22-group-properties");
 }

@@ -431,7 +431,14 @@ mod tests {
             "fx",
             LayerKind::Effect(Box::new(EffectInstance::new("atkinson"))),
         ));
-        let mut grp = Layer::new(g, "group", LayerKind::Group { children: vec![] });
+        let mut grp = Layer::new(
+            g,
+            "group",
+            LayerKind::Group {
+                children: vec![],
+                isolated: false,
+            },
+        );
         let mut adj = Layer::new(b, "adj", LayerKind::Adjustment(Adjustments::default()));
         adj.mask = Some(Mask::filled(130, 70, 255));
         grp.children_mut().unwrap().push(adj);

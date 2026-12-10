@@ -648,7 +648,14 @@ fn make_addition(a: &Addition, selection: Option<&Selection>, doc: &mut Document
             });
             doc.next_id = next;
             let id = doc.alloc_id();
-            Layer::new(id, name, LayerKind::Group { children: layers })
+            Layer::new(
+                id,
+                name,
+                LayerKind::Group {
+                    children: layers,
+                    isolated: false,
+                },
+            )
         }
         Addition::Style(_) => unreachable!("a style is applied to the selected layer"),
     };

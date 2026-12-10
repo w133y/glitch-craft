@@ -321,6 +321,7 @@ fn demo_doc() -> gc_core::Document {
         "grp",
         LayerKind::Group {
             children: vec![wl, adj],
+            isolated: false,
         },
     );
     grp.blend = BlendMode::Screen;

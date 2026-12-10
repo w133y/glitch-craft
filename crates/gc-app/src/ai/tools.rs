@@ -172,6 +172,7 @@ pub fn specs() -> Vec<ToolSpec> {
                     "opacity": { "type": "number", "minimum": 0, "maximum": 1 },
                     "blend": { "type": "string" },
                     "clip": { "type": "boolean", "description": "Clipping mask: limit to the alpha of the layer below." },
+                    "isolated": { "type": "boolean", "description": "Groups only. Isolated: effects inside touch only the group's pictures, text and particles, and the group is composited as one picture. Pass-through (false): effects inside act on everything below." },
                     "params": { "type": "object" },
                     "palette": { "description": "Palette name or an array of hex colors." },
                     "motion": { "type": "object", "description": "Animation of this effect: {\"boil\": N (new random seed every N frames, 0 = off), \"lfos\": [{\"target\": control id or field such as opacity, post.glow.intensity, \"from\": n, \"to\": n, \"cycles\": whole loops per animation, \"wave\": sine|triangle|saw|square, \"offset\": 0..1}]}. Effects in the motion category move on their own." },

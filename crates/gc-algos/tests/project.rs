@@ -46,6 +46,7 @@ fn gcraft_round_trip_renders_identically() {
         "grp",
         LayerKind::Group {
             children: vec![g, pic],
+            isolated: false,
         },
     );
     grp.opacity = 0.7;

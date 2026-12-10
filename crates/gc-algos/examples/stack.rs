@@ -96,6 +96,7 @@ fn stack(src: Image) -> Document {
         "group",
         LayerKind::Group {
             children: vec![g, adj],
+            isolated: false,
         },
     );
     grp.blend = BlendMode::Screen;

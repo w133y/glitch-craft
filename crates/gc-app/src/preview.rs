@@ -83,7 +83,7 @@ pub fn scale_layers(layers: &mut [Layer], s: f64) {
                 il.x = (il.x as f64 * s).round() as i32;
                 il.y = (il.y as f64 * s).round() as i32;
             }
-            LayerKind::Group { children } => scale_layers(children, s),
+            LayerKind::Group { children, .. } => scale_layers(children, s),
             LayerKind::Text(t) => {
                 let s = s as f32;
                 t.x *= s;
@@ -171,7 +171,7 @@ fn fit_masks(layers: &mut [Layer], w: u32, h: u32) {
                 data: out.into_raw().into(),
             };
         }
-        if let LayerKind::Group { children } = &mut l.kind {
+        if let LayerKind::Group { children, .. } = &mut l.kind {
             fit_masks(children, w, h);
         }
     }

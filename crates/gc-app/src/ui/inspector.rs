@@ -66,7 +66,11 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     }
     ui.add_space(2.0);
     let group = match &layer.kind {
-        LayerKind::Group { children } => Some(children.len()),
+        LayerKind::Group { children, .. } => Some(children.len()),
+        _ => None,
+    };
+    let mut isolated = match &layer.kind {
+        LayerKind::Group { isolated, .. } => Some(*isolated),
         _ => None,
     };
     let parts = layer
@@ -80,6 +84,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         t18,
         id,
         group,
+        &mut isolated,
         &parts,
         &mut blend,
         &mut opacity,
@@ -145,7 +150,8 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         || blend != layer.blend
         || opacity != layer.opacity
         || falloff != layer.falloff
-        || kind.as_ref().is_some_and(|k| *k != layer.kind);
+        || kind.as_ref().is_some_and(|k| *k != layer.kind)
+        || matches!((isolated, &layer.kind), (Some(v), LayerKind::Group { isolated, .. }) if v != *isolated);
     if changed && !locked {
         s.with_tab(|t| {
             t.begin_edit(id);
@@ -156,6 +162,9 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
             l.falloff = falloff;
             if let Some(k) = kind {
                 l.kind = k;
+            }
+            if let (Some(v), LayerKind::Group { isolated, .. }) = (isolated, &mut l.kind) {
+                *isolated = v;
             }
         });
     }
@@ -336,6 +345,7 @@ fn layer_section(
     t: &I18n,
     id: gc_core::LayerId,
     group: Option<usize>,
+    isolated: &mut Option<bool>,
     style: &[&str],
     blend: &mut BlendMode,
     opacity: &mut f32,
@@ -359,6 +369,16 @@ fn layer_section(
                 ui.label(t.tr("layers-blend"));
                 widgets::blend_combo(ui, "layer-blend", t, blend);
                 ui.end_row();
+                if let Some(iso) = isolated.as_mut() {
+                    ui.label(t.tr("props-group-mode"));
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(iso, false, t.tr("props-pass"))
+                            .on_hover_text(t.tr("props-pass-tip"));
+                        ui.selectable_value(iso, true, t.tr("props-isolated"))
+                            .on_hover_text(t.tr("props-isolated-tip"));
+                    });
+                    ui.end_row();
+                }
                 // Compare percentages so rounding noise is not written.
                 let before = (*opacity * 100.0).round();
                 let mut pct = before;

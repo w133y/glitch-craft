@@ -481,7 +481,8 @@ fn layer_json(l: &Layer) -> Value {
             v["width"] = il.image.width().into();
             v["height"] = il.image.height().into();
         }
-        LayerKind::Group { children } => {
+        LayerKind::Group { children, isolated } => {
+            v["isolated"] = (*isolated).into();
             v["children"] = children.iter().map(layer_json).collect();
         }
         LayerKind::Path(p) => {
@@ -684,7 +685,7 @@ fn apply_props(host: &dyn Host, l: &mut Layer, a: &Args) -> R<()> {
             _ => None,
         };
         let keep_children = match &mut l.kind {
-            LayerKind::Group { children } => Some(std::mem::take(children)),
+            LayerKind::Group { children, .. } => Some(std::mem::take(children)),
             _ => None,
         };
         let mut v = raw_json(l);
@@ -699,7 +700,7 @@ fn apply_props(host: &dyn Host, l: &mut Layer, a: &Args) -> R<()> {
         if let (LayerKind::Image(il), Some(px)) = (&mut nl.kind, keep_pixels) {
             il.image = px;
         }
-        if let (LayerKind::Group { children }, Some(c)) = (&mut nl.kind, keep_children) {
+        if let (LayerKind::Group { children, .. }, Some(c)) = (&mut nl.kind, keep_children) {
             *children = c;
         }
         *l = nl;
@@ -718,6 +719,12 @@ fn apply_props(host: &dyn Host, l: &mut Layer, a: &Args) -> R<()> {
     }
     if let Some(c) = a.bool("clip")? {
         l.clip = c;
+    }
+    if let Some(v) = a.bool("isolated")? {
+        let LayerKind::Group { isolated, .. } = &mut l.kind else {
+            return Err("'isolated' applies only to groups.".into());
+        };
+        *isolated = v;
     }
     let params = a.obj("params")?;
     let pal = a.get("palette");
@@ -1683,6 +1690,38 @@ mod tests {
             json!({ "layer": id, "patch": { "kind": { "type": "text" } } }),
         );
         assert!(e.contains("type"), "{e}");
+    }
+
+    #[test]
+    fn groups_switch_isolation() {
+        let mut h = host();
+        let g = ok(&mut h, "add_preset", json!({ "preset": "classic-1bit" }))["layer"]
+            .as_u64()
+            .unwrap();
+        let isolated = |h: &HeadlessHost| {
+            matches!(
+                h.tabs[0].doc.find(g).unwrap().kind,
+                LayerKind::Group { isolated: true, .. }
+            )
+        };
+        assert!(!isolated(&h), "presets stay pass-through");
+        ok(
+            &mut h,
+            "update_layer",
+            json!({ "layer": g, "isolated": true }),
+        );
+        assert!(isolated(&h));
+        let doc = ok(&mut h, "get_document", json!({}));
+        assert!(doc.to_string().contains("\"isolated\":true"), "{doc}");
+        let fx = ok(&mut h, "add_effect", json!({ "effect": "halftone" }))["layer"]
+            .as_u64()
+            .unwrap();
+        let e = err(
+            &mut h,
+            "update_layer",
+            json!({ "layer": fx, "isolated": true }),
+        );
+        assert!(e.contains("groups"), "{e}");
     }
 
     #[test]

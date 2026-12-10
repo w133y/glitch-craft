@@ -223,12 +223,15 @@ impl DocTab {
                 .iter()
                 .filter(|(p, i)| *p == parent && *i < top)
                 .count();
-        let children = ids
+        let children: Vec<Layer> = ids
             .iter()
             .map(|&id| self.doc.find(id).expect("located").clone())
             .collect();
         let gid = self.doc.alloc_id();
-        let group = Layer::new(gid, name, LayerKind::Group { children });
+        // Pictures, text and particles are grouped to keep their effects to themselves;
+        // a group of effects alone still acts on everything below.
+        let isolated = gc_algos::render::wants_isolation(&children);
+        let group = Layer::new(gid, name, LayerKind::Group { children, isolated });
         let mut cmds: Vec<Box<dyn Command>> = ids
             .iter()
             .map(|&id| Box::new(RemoveLayer::new(id)) as Box<dyn Command>)
@@ -809,6 +812,27 @@ mod tests {
         let g = t.selected.unwrap();
         t.toggle_selected(b);
         assert_eq!(t.targets(), vec![g]);
+    }
+
+    #[test]
+    fn grouping_pictures_isolates_effects_alone_pass_through() {
+        let iso = |t: &DocTab| {
+            matches!(
+                t.doc.find(t.selected.unwrap()).unwrap().kind,
+                LayerKind::Group { isolated: true, .. }
+            )
+        };
+        let (mut t, [a, b, ..]) = four();
+        t.select_only(a);
+        t.toggle_selected(b);
+        t.group_targets("G");
+        assert!(!iso(&t), "effects alone act on what is below");
+        let p = t.place_image(Image::from_pixel(4, 4, image::Rgba([1, 2, 3, 255])), "p");
+        let fx = t.add_effect("atkinson");
+        t.select_only(p);
+        t.toggle_selected(fx);
+        t.group_targets("G2");
+        assert!(iso(&t), "a picture with its effect is isolated");
     }
 
     #[test]

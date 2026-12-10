@@ -169,7 +169,7 @@ pub fn vary_layers(layers: &mut [Layer], rng: &mut Rng) {
     for l in layers {
         match &mut l.kind {
             LayerKind::Effect(e) => randomize_effect(e, rng),
-            LayerKind::Group { children } => vary_layers(children, rng),
+            LayerKind::Group { children, .. } => vary_layers(children, rng),
             _ => {}
         }
     }

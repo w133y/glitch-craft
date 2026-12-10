@@ -35,6 +35,6 @@ pub use pipeline::{EffectSettings, run, run_with};
 pub use registry::{all, get};
 pub use render::{
     RenderStats, Rendered, Renderer, apply_effect_instance, apply_effect_instance_at,
-    apply_effect_instance_with,
+    apply_effect_instance_with, wants_isolation,
 };
 pub use sanitize::sanitize_layers;
