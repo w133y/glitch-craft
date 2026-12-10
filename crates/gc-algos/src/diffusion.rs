@@ -10,6 +10,12 @@ pub type Tap = (i32, i32, f32);
 pub trait KernelSource: Sync {
     /// Writes the weights for pixel (x, y) with luminance `lum` (0..1) into `out` (empty on input).
     fn taps(&self, x: u32, y: u32, lum: f32, out: &mut Vec<Tap>);
+
+    /// The weights depend only on the position (not on `lum`) and are costly to compute:
+    /// [`diffuse`] computes them ahead, several rows at a time in parallel.
+    fn by_position(&self) -> bool {
+        false
+    }
 }
 
 pub struct Fixed(pub Vec<Tap>);
@@ -44,28 +50,55 @@ pub fn diffuse(
     strength: f32,
     k: &dyn KernelSource,
 ) -> Image {
+    use rayon::prelude::*;
     let (w, h) = img.dimensions();
     let (wi, hi) = (w as i32, h as i32);
     let mut buf = util::to_f32_buf(img);
     let mut out = Image::new(w, h);
     let mut taps = Vec::with_capacity(16);
+    let lk = pal.lookup();
+    // Weights computed ahead for a block of rows: (taps, offsets per pixel) of each row.
+    const BLOCK: u32 = 32;
+    let ahead = k.by_position();
+    let mut block: Vec<(Vec<Tap>, Vec<u32>)> = Vec::new();
     for y in 0..h {
+        if ahead && y % BLOCK == 0 {
+            block = (y..(y + BLOCK).min(h))
+                .into_par_iter()
+                .map(|yy| {
+                    let mut t = Vec::with_capacity(w as usize * 4);
+                    let mut off = Vec::with_capacity(w as usize + 1);
+                    off.push(0u32);
+                    for x in 0..w {
+                        k.taps(x, yy, 0.0, &mut t);
+                        off.push(t.len() as u32);
+                    }
+                    (t, off)
+                })
+                .collect();
+        }
         let rev = serpentine && y % 2 == 1;
         for i in 0..w {
             let x = if rev { w - 1 - i } else { i };
             let idx = (y * w + x) as usize;
             let old = buf[idx].map(|v| v.clamp(-1.0, 2.0));
-            let c = pal.nearest(old);
-            let new = c.to_f32();
+            let ci = lk.index(old);
+            let (c, new) = (lk.color(ci), lk.color_f32(ci));
             out.put_pixel(x, y, Rgba([c.0, c.1, c.2, img.get_pixel(x, y)[3]]));
             let err = [
                 (old[0] - new[0]) * strength,
                 (old[1] - new[1]) * strength,
                 (old[2] - new[2]) * strength,
             ];
-            taps.clear();
-            k.taps(x, y, util::luma(old).clamp(0.0, 1.0), &mut taps);
-            for &(dx, dy, wt) in &taps {
+            let taps: &[Tap] = if ahead {
+                let (t, off) = &block[(y % BLOCK) as usize];
+                &t[off[x as usize] as usize..off[x as usize + 1] as usize]
+            } else {
+                taps.clear();
+                k.taps(x, y, util::luma(old).clamp(0.0, 1.0), &mut taps);
+                &taps
+            };
+            for &(dx, dy, wt) in taps {
                 let dx = if rev { -dx } else { dx };
                 let (nx, ny) = (x as i32 + dx, y as i32 + dy);
                 if nx >= 0 && nx < wi && ny < hi {
@@ -443,6 +476,9 @@ struct CrackSource {
     scale: f32,
 }
 impl KernelSource for CrackSource {
+    fn by_position(&self) -> bool {
+        true
+    }
     fn taps(&self, x: u32, y: u32, _lum: f32, out: &mut Vec<Tap>) {
         let n = util::fbm(x as f32 / self.scale, y as f32 / self.scale, self.seed, 3);
         let k = if (n - 0.5).abs() < 0.035 {
@@ -488,6 +524,9 @@ struct FractalSource {
     scale: f32,
 }
 impl KernelSource for FractalSource {
+    fn by_position(&self) -> bool {
+        true
+    }
     fn taps(&self, x: u32, y: u32, _lum: f32, out: &mut Vec<Tap>) {
         if self.strength == 0.0 {
             out.extend_from_slice(&FS_TAPS);
@@ -548,6 +587,9 @@ struct VortexSource {
     freq: f32,
 }
 impl KernelSource for VortexSource {
+    fn by_position(&self) -> bool {
+        true
+    }
     fn taps(&self, x: u32, y: u32, _lum: f32, out: &mut Vec<Tap>) {
         if self.twist == 0.0 {
             out.extend_from_slice(&FS_TAPS);

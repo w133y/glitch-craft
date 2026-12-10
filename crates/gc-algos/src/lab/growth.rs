@@ -88,21 +88,25 @@ fn gray_scott(
                 let ym = y.saturating_sub(1) * gw;
                 let yp = (y + 1).min(gh - 1) * gw;
                 let yc = y * gw;
+                // Whole rows as slices: no bounds checks on the neighbours in the loop.
+                let (am, ac, ap) = (&a[ym..ym + gw], &a[yc..yc + gw], &a[yp..yp + gw]);
+                let (bm, bc, bp) = (&b[ym..ym + gw], &b[yc..yc + gw], &b[yp..yp + gw]);
+                let fr = &feed[yc..yc + gw];
+                let (ra, rb) = (&mut ra[..gw], &mut rb[..gw]);
+                let lap = |(m, c, p): (&[f32], &[f32], &[f32]), x: usize, xm: usize, xp: usize| {
+                    wx * (c[xm] + c[xp]) + wy * (m[x] + p[x]) + WD * (m[xm] + m[xp] + p[xm] + p[xp])
+                        - wc * c[x]
+                };
                 for x in 0..gw {
                     let xm = x.saturating_sub(1);
                     let xp = (x + 1).min(gw - 1);
-                    let i = yc + x;
-                    let lap = |v: &[f32]| {
-                        wx * (v[yc + xm] + v[yc + xp])
-                            + wy * (v[ym + x] + v[yp + x])
-                            + WD * (v[ym + xm] + v[ym + xp] + v[yp + xm] + v[yp + xp])
-                            - wc * v[i]
-                    };
-                    let (av, bv) = (a[i], b[i]);
+                    let (av, bv) = (ac[x], bc[x]);
                     let abb = av * bv * bv;
-                    let f = feed[i];
-                    ra[x] = (av + lap(&a) - abb + f * (1.0 - av)).clamp(0.0, 1.0);
-                    rb[x] = (bv + 0.5 * lap(&b) + abb - (kill + f) * bv).clamp(0.0, 1.0);
+                    let f = fr[x];
+                    ra[x] =
+                        (av + lap((am, ac, ap), x, xm, xp) - abb + f * (1.0 - av)).clamp(0.0, 1.0);
+                    rb[x] = (bv + 0.5 * lap((bm, bc, bp), x, xm, xp) + abb - (kill + f) * bv)
+                        .clamp(0.0, 1.0);
                 }
             });
         std::mem::swap(&mut a, &mut na);

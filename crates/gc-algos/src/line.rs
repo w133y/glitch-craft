@@ -53,6 +53,7 @@ pub fn line_diffuse(
     let mut out = Image::new(w, h);
     let mut bleed_in = vec![[0f32; 3]; len as usize];
     let mut bleed_out = vec![[0f32; 3]; len as usize];
+    let lk = pal.lookup();
     for a in 0..lines {
         let rev = o.serpentine && a % 2 == 1;
         let mut err = [0f32; 3];
@@ -65,9 +66,9 @@ pub fn line_diffuse(
             let c: [f32; 3] =
                 std::array::from_fn(|ch| (src[ch] + err[ch] * k + b[ch]).clamp(-1.0, 2.0));
             let t = bias(x, y);
-            let q = pal.nearest([c[0] + t, c[1] + t, c[2] + t]);
+            let qi = lk.index([c[0] + t, c[1] + t, c[2] + t]);
+            let (q, qf) = (lk.color(qi), lk.color_f32(qi));
             out.put_pixel(x, y, Rgba([q.0, q.1, q.2, img.get_pixel(x, y)[3]]));
-            let qf = q.to_f32();
             for ch in 0..3 {
                 let e = c[ch] - qf[ch];
                 bleed_out[pos as usize][ch] = e * o.bleed;

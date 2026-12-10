@@ -93,19 +93,54 @@ pub const PATTERN_N: usize = 16;
 /// sort by luminance, threshold `t` (0..1) picks a candidate. For a b/w palette this is
 /// classic ordered dithering; for colour ones — a correct mix of several colours.
 pub fn ordered_pick(pal: &Palette, c: [f32; 3], t: f32) -> Rgb {
-    let mut cand = [Rgb(0, 0, 0); PATTERN_N];
-    let mut err = [0f32; 3];
-    for slot in cand.iter_mut() {
-        let attempt = [c[0] + err[0], c[1] + err[1], c[2] + err[2]];
-        let pick = pal.nearest(attempt);
-        let q = pick.to_f32();
-        for k in 0..3 {
-            err[k] += c[k] - q[k];
+    let pp = PickPalette::new(pal);
+    pp.color(&pp.candidates(c), t)
+}
+
+/// A palette prepared for many [`ordered_pick`]s: the colours as floats and their luminance,
+/// computed once instead of in every comparison (the result is the same).
+pub(crate) struct PickPalette {
+    lk: gc_palette::Lookup,
+    luma: Vec<f32>,
+}
+
+impl PickPalette {
+    pub(crate) fn new(pal: &Palette) -> Self {
+        Self {
+            lk: pal.lookup(),
+            luma: pal.colors.iter().map(|c| c.luma()).collect(),
         }
-        *slot = pick;
     }
-    cand.sort_by(|a, b| a.luma().total_cmp(&b.luma()));
-    cand[((t * PATTERN_N as f32) as usize).min(PATTERN_N - 1)]
+
+    /// The `PATTERN_N` candidates of colour `c`, sorted by luminance (palette indices).
+    pub(crate) fn candidates(&self, c: [f32; 3]) -> [u16; PATTERN_N] {
+        let mut cand = [0u16; PATTERN_N];
+        if self.lk.is_empty() {
+            return cand;
+        }
+        let mut err = [0f32; 3];
+        for slot in cand.iter_mut() {
+            let attempt = [c[0] + err[0], c[1] + err[1], c[2] + err[2]];
+            let i = self.lk.index(attempt);
+            let q = self.lk.color_f32(i);
+            for k in 0..3 {
+                err[k] += c[k] - q[k];
+            }
+            *slot = i as u16;
+        }
+        // A stable sort on the same keys as before: equal colours keep their order.
+        cand.sort_by(|&a, &b| self.luma[a as usize].total_cmp(&self.luma[b as usize]));
+        cand
+    }
+
+    pub(crate) fn color(&self, cand: &[u16; PATTERN_N], t: f32) -> Rgb {
+        let i = cand[((t * PATTERN_N as f32) as usize).min(PATTERN_N - 1)] as usize;
+        if i < self.lk.len() {
+            self.lk.color(i)
+        } else {
+            Rgb(0, 0, 0)
+        }
+    }
 }
 
 /// The threshold engine: the `t(x, y)` map is always computed here (on the CPU), and the colour pick —
@@ -121,7 +156,30 @@ pub(crate) fn threshold(img: &Image, ctx: &EffectCtx, t: impl Fn(u32, u32) -> f3
             return out;
         }
     }
-    util::map_pixels(img, |x, y, c| ordered_pick(ctx.palette, c, t(x, y)))
+    let pp = PickPalette::new(ctx.palette);
+    let w = img.width() as usize;
+    let mut out = img.clone();
+    out.par_chunks_mut(w * 4).enumerate().for_each(|(y, row)| {
+        // Neighbouring pixels are often the same colour: their candidates are reused.
+        let mut last: Option<([u8; 3], [u16; PATTERN_N])> = None;
+        for x in 0..w {
+            let px = &mut row[x * 4..x * 4 + 4];
+            let key = [px[0], px[1], px[2]];
+            let cand = match last {
+                Some((k, c)) if k == key => c,
+                _ => {
+                    let c = pp.candidates(key.map(|v| v as f32 / 255.0));
+                    last = Some((key, c));
+                    c
+                }
+            };
+            let n = pp.color(&cand, t(x as u32, y as u32));
+            px[0] = n.0;
+            px[1] = n.1;
+            px[2] = n.2;
+        }
+    });
+    out
 }
 
 const fn meta(

@@ -1,5 +1,5 @@
 //! Special: structural effects — honeycomb, Sobel contours, offset contour lines, topography.
-use crate::ordered::{bayer, ordered_pick, threshold};
+use crate::ordered::{PickPalette, bayer, threshold};
 use crate::polygon::hex_key;
 use crate::{Category, Effect, EffectCtx, EffectMeta, Features, util};
 use gc_core::params::slider;
@@ -67,11 +67,12 @@ effect!(Diagonal, DIAGONAL_META, |img, ctx, p| {
     let es = p.num("edgeSensitivity") as f32;
     let bg = util::darkest_lightest(ctx.palette).0;
     let k = ctx.scale;
+    let pp = PickPalette::new(ctx.palette);
     util::map_pixels(img, |x, y, c| {
         if g[(y * w + x) as usize] * es * 0.6 * k > 0.25 {
             ctx.palette.nearest(c)
         } else if (((x + y) as f32 / k) as u32).is_multiple_of(4) {
-            ordered_pick(ctx.palette, c, 0.5)
+            pp.color(&pp.candidates(c), 0.5)
         } else {
             bg
         }
@@ -137,13 +138,14 @@ effect!(Topography, TOPO_META, |img, ctx, p| {
     let (dark, light) = util::darkest_lightest(ctx.palette);
     let m = bayer(4);
     let seed = ctx.seed;
+    let pp = PickPalette::new(ctx.palette);
     util::map_pixels(img, |x, y, c| {
         let base = l[(y * w + x) as usize];
         let lw = base + (util::fbm(x as f32 / 40.0 / k, y as f32 / 40.0 / k, seed, 3) - 0.5) * warp;
         if (lw * 12.0).rem_euclid(1.0) < 0.12 {
             if base < 0.35 { light } else { dark }
         } else {
-            ordered_pick(ctx.palette, c, m[(y as usize % 4) * 4 + x as usize % 4])
+            pp.color(&pp.candidates(c), m[(y as usize % 4) * 4 + x as usize % 4])
         }
     })
 });

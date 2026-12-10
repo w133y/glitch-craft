@@ -59,21 +59,25 @@ pub fn place_orbs(w: u32, h: u32, l: OrbLayout, seed: u64) -> Vec<Orb> {
 
 /// Lightens the image towards white: `c + (1 − c)·intensity·Σ exp(−d²/r²)` (the sum is capped at 1).
 pub fn apply_orbs(img: &Image, orbs: &[Orb], intensity: f32) -> Image {
+    use rayon::prelude::*;
     let mut out = img.clone();
-    for (x, y, p) in out.enumerate_pixels_mut() {
-        let g: f32 = orbs
-            .iter()
-            .map(|o| {
-                let d2 = (x as f32 - o.x).powi(2) + (y as f32 - o.y).powi(2);
-                (-d2 / (o.r * o.r)).exp()
-            })
-            .sum::<f32>()
-            .min(1.0);
-        let k = intensity * g;
-        for c in 0..3 {
-            p[c] = (p[c] as f32 + (255.0 - p[c] as f32) * k).round() as u8;
+    let w = img.width() as usize;
+    out.par_chunks_mut(w * 4).enumerate().for_each(|(y, row)| {
+        for (x, p) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let g: f32 = orbs
+                .iter()
+                .map(|o| {
+                    let d2 = (x as f32 - o.x).powi(2) + (y as f32 - o.y).powi(2);
+                    (-d2 / (o.r * o.r)).exp()
+                })
+                .sum::<f32>()
+                .min(1.0);
+            let k = intensity * g;
+            for v in p.iter_mut().take(3) {
+                *v = (*v as f32 + (255.0 - *v as f32) * k).round() as u8;
+            }
         }
-    }
+    });
     out
 }
 

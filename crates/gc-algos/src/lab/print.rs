@@ -975,6 +975,20 @@ impl Effect for Impressionist {
         let mut cells: Vec<(u32, u32)> =
             (0..gh).flat_map(|y| (0..gw).map(move |x| (x, y))).collect();
         cells.sort_by_key(|&(x, y)| (hash2(x, y, seed ^ 0x5) * 1e6) as u32);
+        // The strokes first (cheap), then they are painted band by band in parallel:
+        // each band takes every stroke that reaches it in the same order, so the overlaps
+        // come out exactly as when painting the whole picture in one pass.
+        struct Stroke {
+            cxi: u32,
+            cyi: u32,
+            col: [f32; 3],
+            seg: (f32, f32, f32, f32),
+            ll: f32,
+            rr: f32,
+            bx: (usize, usize),
+            by: (usize, usize),
+        }
+        let mut strokes = Vec::with_capacity(cells.len());
         for (cxi, cyi) in cells {
             let x = (cxi as f32 + hash2(cxi, cyi, seed ^ 1)) * step;
             let y = (cyi as f32 + hash2(cxi, cyi, seed ^ 2)) * step;
@@ -1001,24 +1015,49 @@ impl Effect for Impressionist {
             let by0 = (y0.min(y1) - rr).floor().max(0.0) as usize;
             let bx1 = ((x0.max(x1) + rr).ceil() as usize).min(wu - 1);
             let by1 = ((y0.max(y1) + rr).ceil() as usize).min(hu - 1);
-            let ll = (dx * dx + dy * dy).max(1e-6) * 4.0;
-            for yy in by0..=by1 {
-                for xx in bx0..=bx1 {
-                    let (px, py) = (xx as f32 + 0.5, yy as f32 + 0.5);
-                    let t = (((px - x0) * (x1 - x0) + (py - y0) * (y1 - y0)) / ll).clamp(0.0, 1.0);
-                    let (qx, qy) = (x0 + (x1 - x0) * t - px, y0 + (y1 - y0) * t - py);
-                    let d = (qx * qx + qy * qy).sqrt();
-                    let rt = rr * (0.55 + 0.45 * (std::f32::consts::PI * t).sin());
-                    let a = (rt - d + 0.5).clamp(0.0, 1.0);
-                    if a > 0.0 {
-                        // Bristles: strips along the stroke.
-                        let bristle = 0.9 + 0.1 * hash2((d * 3.0 / k) as u32, cxi ^ cyi, seed ^ 8);
-                        let o = &mut out[yy * wu + xx];
-                        *o = mix3(*o, col.map(|v| v * bristle), a * 0.9);
+            strokes.push(Stroke {
+                cxi,
+                cyi,
+                col,
+                seg: (x0, y0, x1, y1),
+                ll: (dx * dx + dy * dy).max(1e-6) * 4.0,
+                rr,
+                bx: (bx0, bx1),
+                by: (by0, by1),
+            });
+        }
+        const BAND: usize = 32;
+        out.par_chunks_mut(wu * BAND)
+            .enumerate()
+            .for_each(|(band, rows)| {
+                let top = band * BAND;
+                let bottom = top + rows.len() / wu - 1;
+                for s in &strokes {
+                    if s.by.1 < top || s.by.0 > bottom {
+                        continue;
+                    }
+                    let (x0, y0, x1, y1) = s.seg;
+                    let ll = s.ll;
+                    for yy in s.by.0.max(top)..=s.by.1.min(bottom) {
+                        for xx in s.bx.0..=s.bx.1 {
+                            let (px, py) = (xx as f32 + 0.5, yy as f32 + 0.5);
+                            let t = (((px - x0) * (x1 - x0) + (py - y0) * (y1 - y0)) / ll)
+                                .clamp(0.0, 1.0);
+                            let (qx, qy) = (x0 + (x1 - x0) * t - px, y0 + (y1 - y0) * t - py);
+                            let d = (qx * qx + qy * qy).sqrt();
+                            let rt = s.rr * (0.55 + 0.45 * (std::f32::consts::PI * t).sin());
+                            let a = (rt - d + 0.5).clamp(0.0, 1.0);
+                            if a > 0.0 {
+                                // Bristles: strips along the stroke.
+                                let bristle = 0.9
+                                    + 0.1 * hash2((d * 3.0 / k) as u32, s.cxi ^ s.cyi, seed ^ 8);
+                                let o = &mut rows[(yy - top) * wu + xx];
+                                *o = mix3(*o, s.col.map(|v| v * bristle), a * 0.9);
+                            }
+                        }
                     }
                 }
-            }
-        }
+            });
         render(img, |x, y| out[y as usize * wu + x as usize])
     }
 }

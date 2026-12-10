@@ -152,6 +152,14 @@ impl Palette {
         self.colors[self.nearest_index(c)]
     }
 
+    /// The palette prepared for many nearest-colour lookups (in a pixel loop).
+    pub fn lookup(&self) -> Lookup {
+        Lookup {
+            colors: self.colors.clone(),
+            f: self.colors.iter().map(|c| c.to_f32()).collect(),
+        }
+    }
+
     /// Keeps `n` (at least 2) colours, picked evenly by brightness,
     /// including the darkest and the lightest.
     pub fn reduced(&self, n: usize) -> Palette {
@@ -173,9 +181,61 @@ impl Palette {
     }
 }
 
+/// [`Palette::nearest`] with the colours converted to floats once: the same choice, faster.
+#[derive(Clone, Debug)]
+pub struct Lookup {
+    colors: Vec<Rgb>,
+    f: Vec<[f32; 3]>,
+}
+
+impl Lookup {
+    /// The same index as [`Palette::nearest_index`].
+    pub fn index(&self, c: [f32; 3]) -> usize {
+        let mut best = (f32::MAX, 0);
+        for (i, &q) in self.f.iter().enumerate() {
+            let d = Palette::distance(c, q);
+            if d < best.0 {
+                best = (d, i);
+            }
+        }
+        best.1
+    }
+
+    pub fn color(&self, i: usize) -> Rgb {
+        self.colors[i]
+    }
+
+    /// Colour `i` as floats (0..1).
+    pub fn color_f32(&self, i: usize) -> [f32; 3] {
+        self.f[i]
+    }
+
+    pub fn len(&self) -> usize {
+        self.colors.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.colors.is_empty()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lookup_picks_like_nearest() {
+        let p = Palette::from_hex_list("x", "x", "#000000 #ff0000 #00ff00 #0000ff #808080 #ffffff");
+        let lk = p.lookup();
+        for i in 0..400u32 {
+            let c = [
+                (i * 37 % 101) as f32 / 90.0 - 0.05,
+                (i * 53 % 97) as f32 / 90.0 - 0.05,
+                (i * 71 % 89) as f32 / 80.0 - 0.05,
+            ];
+            assert_eq!(lk.color(lk.index(c)), p.nearest(c), "{c:?}");
+        }
+    }
 
     fn bw() -> Palette {
         Palette::from_hex_list("BW", "Test", "#000000 #ffffff")
