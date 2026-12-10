@@ -1907,3 +1907,7 @@ lk-size = Size
 lk-rotation = Rotation
 lk-width = Line width
 lk-opacity = Opacity
+lk-letter_spacing = Letter spacing
+lk-line_height = Line spacing
+lk-bend = Bend
+lk-wave_phase = Wave phase

@@ -72,7 +72,17 @@ pub fn apply_frame(layers: &mut [Layer], anim: Animation, k: u32) {
 pub fn layer_targets(k: &LayerKind) -> &'static [&'static str] {
     match k {
         LayerKind::Image(_) => &["x", "y", "opacity"],
-        LayerKind::Text(_) => &["x", "y", "size", "rotation", "opacity"],
+        LayerKind::Text(_) => &[
+            "x",
+            "y",
+            "size",
+            "rotation",
+            "letter_spacing",
+            "line_height",
+            "bend",
+            "wave_phase",
+            "opacity",
+        ],
         LayerKind::Path(_) => &["x", "y", "width", "opacity"],
         _ => &[],
     }
@@ -93,6 +103,18 @@ pub fn layer_value(l: &Layer, target: &str) -> Option<f64> {
         (LayerKind::Text(t), "y") => t.y,
         (LayerKind::Text(t), "size") => t.size,
         (LayerKind::Text(t), "rotation") => t.rotation,
+        (LayerKind::Text(t), "letter_spacing") => t.letter_spacing,
+        (LayerKind::Text(t), "line_height") => t.line_height,
+        // The arc's bend or the perspective amount (−1…1); the wave's phase (degrees).
+        (LayerKind::Text(t), "bend") => match t.warp {
+            gc_core::Warp::Arc { bend } => bend,
+            gc_core::Warp::Perspective { amount } => amount,
+            _ => return None,
+        },
+        (LayerKind::Text(t), "wave_phase") => match t.warp {
+            gc_core::Warp::Wave { phase, .. } => phase,
+            _ => return None,
+        },
         (LayerKind::Path(p), "x" | "y") => {
             let k = usize::from(target == "y");
             p.polyline().iter().map(|q| q[k]).reduce(f32::min)?
@@ -120,6 +142,18 @@ pub fn set_layer_target(l: &mut Layer, target: &str, v: f64) {
         (LayerKind::Text(t), "y") => t.y = f,
         (LayerKind::Text(t), "size") => t.size = f,
         (LayerKind::Text(t), "rotation") => t.rotation = f,
+        (LayerKind::Text(t), "letter_spacing") => t.letter_spacing = f,
+        (LayerKind::Text(t), "line_height") => t.line_height = f,
+        (LayerKind::Text(t), "bend") => match &mut t.warp {
+            gc_core::Warp::Arc { bend } => *bend = f,
+            gc_core::Warp::Perspective { amount } => *amount = f,
+            _ => {}
+        },
+        (LayerKind::Text(t), "wave_phase") => {
+            if let gc_core::Warp::Wave { phase, .. } = &mut t.warp {
+                *phase = f;
+            }
+        }
         (LayerKind::Path(p), "x" | "y") => {
             let k = usize::from(target == "y");
             if let Some(now) = p.polyline().iter().map(|q| q[k]).reduce(f32::min) {
@@ -336,7 +370,7 @@ mod tests {
 
     #[test]
     fn picture_text_and_shape_layers_follow_their_own_keys() {
-        use gc_core::{ImageLayer, Key, PathLayer, PenNode, Track};
+        use gc_core::{ImageLayer, Key, PathLayer, PenNode, TextLayer, Track};
         let mut d = Document::new(Image::new(8, 8));
         d.anim = Animation {
             duration: 1.0,
@@ -387,6 +421,24 @@ mod tests {
         };
         assert_eq!((p.nodes[0].p, p.nodes[1].p), ([5.0, 100.0], [9.0, 102.0]));
         assert_eq!(layer_value(&f.layers[2], "y"), Some(100.0));
+        // A text's wave phase runs past a turn and wraps; a bend needs an arc.
+        let mut t = Layer::new(
+            9,
+            "w",
+            LayerKind::Text(Box::new(TextLayer {
+                warp: gc_core::Warp::Wave {
+                    amplitude: 10.0,
+                    length: 50.0,
+                    phase: 0.0,
+                },
+                ..Default::default()
+            })),
+        );
+        set_layer_target(&mut t, "wave_phase", 450.0);
+        assert_eq!(layer_value(&t, "wave_phase"), Some(90.0));
+        assert_eq!(layer_value(&t, "bend"), None);
+        set_layer_target(&mut t, "letter_spacing", 0.25);
+        assert_eq!(layer_value(&t, "letter_spacing"), Some(0.25));
         // A hidden keyed layer does not animate the document.
         let mut quiet = d.clone();
         quiet.layers.iter_mut().for_each(|l| l.visible = false);

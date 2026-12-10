@@ -23,6 +23,8 @@ fn rows(l: &Layer, w: f64, h: f64) -> Vec<Row> {
     let m = w.max(h);
     gc_algos::anim::layer_targets(&l.kind)
         .iter()
+        // Only what applies now (the bend with an arc or a perspective, the phase with a wave).
+        .filter(|tg| gc_algos::anim::layer_value(l, tg).is_some())
         .map(|&tg| match tg {
             "x" => (
                 "x",
@@ -48,6 +50,42 @@ fn rows(l: &Layer, w: f64, h: f64) -> Vec<Row> {
                 "lk-rotation",
                 0.0..=360.0,
                 (-3600.0, 3600.0),
+                1.0,
+                "°",
+                1.0,
+            ),
+            "letter_spacing" => (
+                "letter_spacing",
+                "lk-letter_spacing",
+                -50.0..=200.0,
+                (-50.0, 200.0),
+                1.0,
+                " %",
+                100.0,
+            ),
+            "line_height" => (
+                "line_height",
+                "lk-line_height",
+                50.0..=400.0,
+                (50.0, 400.0),
+                1.0,
+                " %",
+                100.0,
+            ),
+            "bend" => (
+                "bend",
+                "lk-bend",
+                -100.0..=100.0,
+                (-100.0, 100.0),
+                1.0,
+                " %",
+                100.0,
+            ),
+            "wave_phase" => (
+                "wave_phase",
+                "lk-wave_phase",
+                0.0..=360.0,
+                (-36000.0, 36000.0),
                 1.0,
                 "°",
                 1.0,

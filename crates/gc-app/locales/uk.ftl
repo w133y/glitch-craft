@@ -1912,3 +1912,7 @@ lk-size = Розмір
 lk-rotation = Поворот
 lk-width = Товщина лінії
 lk-opacity = Непрозорість
+lk-letter_spacing = Міжлітерний інтервал
+lk-line_height = Міжрядковий інтервал
+lk-bend = Вигин
+lk-wave_phase = Фаза хвилі
