@@ -27,6 +27,8 @@ pub enum Category {
     Matter,
     /// Lab: growth and reaction-diffusion.
     Growth,
+    /// Lab: geometric drawings on the structure of the picture.
+    Geometry,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -72,6 +74,7 @@ impl Category {
                 | Category::Glass
                 | Category::Matter
                 | Category::Growth
+                | Category::Geometry
         )
     }
 }
@@ -94,6 +97,13 @@ const MOVING: &[&str] = &[
     "liquid-onyx",
     "holographic-grid",
     "dappled-light",
+    "contour-nodes",
+    "drafting-marks",
+    "editorial-grid",
+    "color-curtain",
+    "pixel-memory",
+    "isolines",
+    "circle-packing",
 ];
 
 impl EffectMeta {

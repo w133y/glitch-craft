@@ -3,6 +3,7 @@
 mod film;
 mod generate;
 mod generators;
+mod geometry;
 mod glass;
 mod growth;
 mod matter;
@@ -16,6 +17,9 @@ pub use generate::TreeBranches;
 pub use generators::{
     Chladni, DappledLight, HoloGrid, IsoCubes, LightRibbons, LiquidOnyx, ParticleFlow, Penrose,
     Phyllotaxis, ProceduralPaper, Truchet, Venation,
+};
+pub use geometry::{
+    CirclePacking, ColorCurtain, ContourNodes, DraftingMarks, EditorialGrid, Isolines, PixelMemory,
 };
 pub use glass::{
     BrokenGlass, Fire, FrostedGlass, GlassBlocks, GlassPanel, Magnifier, OilSlick, PressedGlass,

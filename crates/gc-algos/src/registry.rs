@@ -175,6 +175,13 @@ static ALL: &[&dyn Effect] = &[
     &lab::HoloGrid,
     &lab::DappledLight,
     &lab::ProceduralPaper,
+    &lab::ContourNodes,
+    &lab::DraftingMarks,
+    &lab::EditorialGrid,
+    &lab::ColorCurtain,
+    &lab::PixelMemory,
+    &lab::Isolines,
+    &lab::CirclePacking,
 ];
 
 pub fn all() -> &'static [&'static dyn Effect] {
