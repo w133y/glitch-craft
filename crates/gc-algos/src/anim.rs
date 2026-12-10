@@ -398,6 +398,118 @@ mod tests {
         assert_eq!(l.tracks[1].keys[0].v, 1.0);
     }
 
+    /// Transforming the document, then taking a frame, puts every keyed layer where taking the
+    /// frame, then transforming, does.
+    #[test]
+    fn document_transforms_carry_the_keys_along() {
+        use gc_core::transform::{Fill, Resample, RotateFit, Transform};
+        use gc_core::{ImageLayer, Key, PathLayer, PenNode, Place, TextLayer, Track};
+        let mut d = Document::new(Image::new(40, 30));
+        d.anim = Animation {
+            duration: 1.0,
+            fps: 8,
+        };
+        let keys = |a: f64, b: f64, t: f32| vec![Key::new(0.0, a), Key::new(t, b)];
+        let mut im = Layer::new(
+            1,
+            "pic",
+            LayerKind::Image(ImageLayer {
+                image: Image::new(6, 4).into(),
+                x: 5,
+                y: 7,
+            }),
+        );
+        im.tracks = vec![
+            Track::new("x", keys(5.0, 21.0, 0.5)),
+            Track::new("y", keys(7.0, 15.0, 1.0)),
+        ];
+        let mut tx = Layer::new(
+            2,
+            "t",
+            LayerKind::Text(Box::new(TextLayer {
+                x: 10.0,
+                y: 12.0,
+                ..Default::default()
+            })),
+        );
+        tx.tracks = vec![
+            Track::new("x", keys(10.0, 30.0, 0.75)),
+            Track::new("rotation", keys(0.0, 40.0, 1.0)),
+        ];
+        let mut sh = Layer::new(
+            3,
+            "s",
+            LayerKind::Path(Box::new(PathLayer {
+                nodes: vec![PenNode::corner([2.0, 3.0]), PenNode::corner([9.0, 8.0])],
+                ..Default::default()
+            })),
+        );
+        sh.tracks = vec![Track::new("y", keys(3.0, 20.0, 0.5))];
+        let mut e = EffectInstance::new("atkinson");
+        e.place = Place {
+            x: 0.1,
+            y: -0.2,
+            scale: 1.0,
+        };
+        e.motion.tracks = vec![Track::new("place.x", keys(0.1, 0.4, 1.0))];
+        let fx = Layer::new(4, "fx", LayerKind::Effect(Box::new(e)));
+        d.layers = vec![im, tx, sh, fx];
+        let probe = |d: &Document| -> Vec<f64> {
+            let mut out = Vec::new();
+            for l in &d.layers {
+                match &l.kind {
+                    LayerKind::Effect(e) => out.extend([e.place.x as f64, e.place.y as f64]),
+                    LayerKind::Text(t) => {
+                        out.extend([t.x as f64, t.y as f64, t.rotation.rem_euclid(360.0) as f64])
+                    }
+                    _ => out.extend([layer_value(l, "x").unwrap(), layer_value(l, "y").unwrap()]),
+                }
+            }
+            out
+        };
+        for t in [
+            Transform::Rot90,
+            Transform::Rot180,
+            Transform::Rot270,
+            Transform::FlipH,
+            Transform::FlipV,
+            Transform::Crop {
+                x: 3,
+                y: 2,
+                w: 30,
+                h: 20,
+            },
+            Transform::Canvas {
+                w: 60,
+                h: 50,
+                x: 7,
+                y: -4,
+                fill: Fill::Transparent,
+            },
+            Transform::Resize {
+                w: 80,
+                h: 45,
+                filter: Resample::Lanczos,
+            },
+            Transform::Rotate {
+                centi: 9000,
+                fit: RotateFit::Expand,
+            },
+        ] {
+            let td = d.transformed(t);
+            for k in [0, 2, 3, 5, 7] {
+                let a = probe(&frame(&td, k));
+                let b = probe(&frame(&d, k).transformed(t));
+                for (i, (x, y)) in a.iter().zip(&b).enumerate() {
+                    // Pictures land on whole pixels; a turned text's angle may wrap.
+                    let d = (x - y).abs();
+                    let diff = d.min((d - 360.0).abs());
+                    assert!(diff <= 1.0, "{t:?} frame {k} value {i}: {x} vs {y}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn loaded_tracks_keep_known_targets_and_finite_keys() {
         use gc_core::{Key, Track};

@@ -207,7 +207,7 @@ pub fn transform_layer(orig: &Layer, from: &Frame, to: &Frame) -> Layer {
 
 /// What a layer's keys are measured from: the position (an image's corner, a text's
 /// centre, a shape's top-left), the size (text) or line width (shape), the rotation (text).
-fn key_basis(k: &LayerKind) -> Option<[f32; 4]> {
+pub(crate) fn key_basis(k: &LayerKind) -> Option<[f32; 4]> {
     match k {
         LayerKind::Image(im) => Some([im.x as f32, im.y as f32, 0.0, 0.0]),
         LayerKind::Text(t) => Some([t.x, t.y, t.size, t.rotation]),

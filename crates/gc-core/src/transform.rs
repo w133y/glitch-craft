@@ -392,9 +392,45 @@ fn layers(ls: &mut [Layer], t: Transform, w: u32, h: u32) {
         Transform::Resize { filter, .. } => filter.filter(),
         _ => FilterType::Triangle,
     };
+    let (nw, nh) = t.size(w, h);
+    // The linear part of the point mapping (the rest is a shift): keys move with the layers.
+    let o = point(t, 0.0, 0.0, w, h);
+    let (px, py) = (point(t, 1.0, 0.0, w, h), point(t, 0.0, 1.0, w, h));
+    let lin = [
+        [(px.0 - o.0) as f64, (py.0 - o.0) as f64],
+        [(px.1 - o.1) as f64, (py.1 - o.1) as f64],
+    ];
+    let flip = matches!(t, Transform::FlipH | Transform::FlipV);
     for l in ls {
         if let Some(m) = &mut l.mask {
             *m = mask(m, t, w, h);
+        }
+        let before = crate::free::key_basis(&l.kind);
+        if let LayerKind::Effect(e) = &mut l.kind {
+            // A moved effect result: its offset (fractions of the canvas) turns with the
+            // canvas and keeps its size in pixels.
+            let (sx, sy) = (w as f64 / nw as f64, h as f64 / nh as f64);
+            let off = |x: f64, y: f64| {
+                [
+                    (lin[0][0] * x + lin[0][1] * y * h as f64 / w as f64) * sx,
+                    (lin[1][0] * x * w as f64 / h as f64 + lin[1][1] * y) * sy,
+                ]
+            };
+            let p = off(e.place.x as f64, e.place.y as f64);
+            (e.place.x, e.place.y) = (p[0] as f32, p[1] as f32);
+            e.place.clamp();
+            // In the same units: x in widths, y in heights.
+            let m = [
+                [lin[0][0] * sx, lin[0][1] * h as f64 / w as f64 * sx],
+                [lin[1][0] * w as f64 / h as f64 * sy, lin[1][1] * sy],
+            ];
+            map_xy_tracks(
+                &mut e.motion.tracks,
+                ("place.x", "place.y"),
+                m,
+                [0.0; 2],
+                [0.0; 2],
+            );
         }
         if let (Transform::Resize { w: nw, h: nh, .. }, Some(st)) = (t, &mut l.style) {
             let k = ((nw as f32 / w as f32) * (nh as f32 / h as f32)).sqrt();
@@ -455,7 +491,85 @@ fn layers(ls: &mut [Layer], t: Transform, w: u32, h: u32) {
             }
             LayerKind::Effect(_) | LayerKind::Adjustment(_) => {}
         }
+        if let (false, Some(b), Some(a)) =
+            (l.tracks.is_empty(), before, crate::free::key_basis(&l.kind))
+        {
+            let (b, a) = (b.map(|v| v as f64), a.map(|v| v as f64));
+            // The shift: where the stored position went, less its linear part.
+            let c = [
+                a[0] - lin[0][0] * b[0] - lin[0][1] * b[1],
+                a[1] - lin[1][0] * b[0] - lin[1][1] * b[1],
+            ];
+            map_xy_tracks(&mut l.tracks, ("x", "y"), lin, c, [b[0], b[1]]);
+            for tr in &mut l.tracks {
+                let (add, mul) = match tr.target.as_str() {
+                    "size" | "width" if b[2] > 0.0 => (0.0, a[2] / b[2]),
+                    "rotation" if flip => (0.0, -1.0),
+                    "rotation" => (a[3] - b[3], 1.0),
+                    _ => continue,
+                };
+                map_keys(tr, mul, add);
+            }
+        }
     }
+}
+
+/// `v → v · mul + add` on every key (the handle slopes scale too).
+fn map_keys(tr: &mut crate::anim::Track, mul: f64, add: f64) {
+    for k in &mut tr.keys {
+        k.v = k.v * mul + add;
+        for e in [&mut k.ease_in, &mut k.ease_out] {
+            if let crate::anim::Ease::Curve { slope, .. } = e {
+                *slope *= mul;
+            }
+        }
+    }
+}
+
+/// Position keys through `(x, y) → m · (x, y) + c`. A new coordinate that depends on one old
+/// one takes that one's keys (a quarter turn swaps the X and Y keys); one that mixes both
+/// (a free rotation) keeps its own key times, with the other coordinate at those times
+/// (`stored` when it has no keys).
+fn map_xy_tracks(
+    tracks: &mut Vec<crate::anim::Track>,
+    (tx, ty): (&str, &str),
+    m: [[f64; 2]; 2],
+    c: [f64; 2],
+    stored: [f64; 2],
+) {
+    let find = |name: &str| tracks.iter().find(|t| t.target == name).cloned();
+    let (old_x, old_y) = (find(tx), find(ty));
+    if old_x.is_none() && old_y.is_none() {
+        return;
+    }
+    let value = |tr: &Option<crate::anim::Track>, at: f32, i: usize| {
+        tr.as_ref().and_then(|t| t.value(at)).unwrap_or(stored[i])
+    };
+    let make = |row: [f64; 2], c: f64, name: &str| -> Option<crate::anim::Track> {
+        let (own, other, oi) = match (row[0] != 0.0, row[1] != 0.0) {
+            (true, false) => (old_x.as_ref()?, None, 0),
+            (false, true) => (old_y.as_ref()?, None, 1),
+            _ => match (&old_x, &old_y) {
+                (Some(x), _) => (x, Some(&old_y), 0),
+                (None, Some(y)) => (y, Some(&old_x), 1),
+                (None, None) => return None,
+            },
+        };
+        let mut tr = own.clone();
+        tr.target = name.into();
+        let (mul, other_i) = (row[oi], 1 - oi);
+        map_keys(&mut tr, mul, c);
+        if let Some(o) = other {
+            for k in &mut tr.keys {
+                k.v += row[other_i] * value(o, k.t, other_i);
+            }
+        }
+        Some(tr)
+    };
+    let (nx, ny) = (make(m[0], c[0], tx), make(m[1], c[1], ty));
+    tracks.retain(|t| t.target != tx && t.target != ty);
+    tracks.extend(nx);
+    tracks.extend(ny);
 }
 
 /// The new source for "Canvas size".
