@@ -17,6 +17,7 @@ mod motion;
 mod palettes;
 pub mod pen;
 mod postfx;
+mod recovery;
 pub mod style;
 pub mod text;
 pub mod text_tool;
@@ -291,6 +292,7 @@ pub fn show(ui: &mut egui::Ui, shell: &mut Shell, dock: &mut DockState<Panel>) {
     chrome::settings_window(ui.ctx(), shell);
     chrome::quit_window(ui.ctx(), shell);
     chrome::memory_window(ui.ctx(), shell);
+    recovery::window(ui.ctx(), shell);
     export::window(ui.ctx(), shell);
     palettes::window(ui.ctx(), shell);
     style::window(ui.ctx(), shell);

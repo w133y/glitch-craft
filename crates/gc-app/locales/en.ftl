@@ -1234,6 +1234,28 @@ quit-unsaved = { $n ->
 }
 quit-export = An export is still running — closing will stop it.
 quit-discard = Close without saving
+quit-autosaved = Unsaved changes are kept in autosave: File › Recover unsaved projects.
+file-recover = Recover unsaved projects…
+rec-title = Recover unsaved projects
+rec-crash = Glitch Craft closed unexpectedly. These documents were autosaved — open the ones you need.
+rec-hint = Documents closed without saving are kept here for 14 days.
+rec-empty = Nothing to recover.
+rec-info = { $w } × { $h } px · { $n ->
+    [one] { $n } layer
+   *[other] { $n } layers
+}
+rec-ago-now = just now
+rec-ago-min = { $n } min ago
+rec-ago-hour = { $n } h ago
+rec-ago-day = { $n ->
+    [one] a day ago
+   *[other] { $n } days ago
+}
+rec-open = Open
+rec-delete = Delete
+rec-delete-all = Delete all
+rec-close = Close
+msg-recover-failed = Could not open the autosaved document: { $err }
 mem-title = Memory and cache
 mem-tip = Memory the app is using right now. Click to set up the caches.
 mem-auto = Auto

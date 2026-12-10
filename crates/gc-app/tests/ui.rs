@@ -3309,3 +3309,53 @@ fn quit_asks_about_unsaved_changes() {
     assert!(h.state().shell.quit_ok);
     assert!(h.state_mut().shell.allow_quit());
 }
+
+#[test]
+fn closed_unsaved_document_is_recovered_from_autosave() {
+    use egui_kittest::kittest::Queryable;
+    let dir = out_dir().join("autosave-test");
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.autosave = gc_app::autosave::Autosave::open(Some(dir.clone()));
+    h.state_mut().shell.add_tab(sample_tab());
+    h.state_mut().shell.with_tab(|t| {
+        t.add_effect("halftone");
+    });
+    settle(&mut h);
+    let layers = h.state().shell.tabs[0].doc.layers.len();
+    let title = h.state().shell.tabs[0].title.clone();
+    // Closing an unsaved document keeps it in autosave, with a thumbnail of the picture.
+    h.state_mut().shell.close_tab(0);
+    h.run_steps(2);
+    let entries = h.state().shell.autosave.entries();
+    assert_eq!(entries.len(), 1);
+    assert!(
+        h.state()
+            .shell
+            .autosave
+            .thumb_file(&entries[0])
+            .unwrap()
+            .exists()
+    );
+    // File → Recover unsaved projects… → Open.
+    h.get_by_label("File").click();
+    h.run_steps(2);
+    h.get_by_label("Recover unsaved projects…").click();
+    h.run_steps(3);
+    assert!(h.state().shell.show_recovery);
+    assert!(h.query_by_label(&title).is_some());
+    snap(&mut h, "55-recover-unsaved");
+    h.get_by_label("Open").click();
+    h.run_steps(3);
+    let s = &h.state().shell;
+    assert_eq!(s.tabs.len(), 1);
+    assert_eq!(s.tabs[0].doc.layers.len(), layers);
+    assert!(s.tabs[0].dirty, "recovered changes are still unsaved");
+    assert_eq!(s.tabs[0].title, title);
+    // The entry now belongs to the open tab: nothing else to recover.
+    assert!(s.autosave.recoverable(&s.tabs).is_empty());
+    assert_eq!(s.autosave.entries().len(), 1);
+    h.state_mut().shell.finish_autosave();
+    let _ = std::fs::remove_dir_all(&dir);
+}

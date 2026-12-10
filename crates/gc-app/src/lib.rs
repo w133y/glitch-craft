@@ -1,6 +1,7 @@
 //! The Glitch Craft app: a Photoshop-like shell over gc-core / gc-algos / gc-gpu.
 pub mod ai;
 pub mod anim;
+pub mod autosave;
 pub mod canvas;
 mod clipboard;
 pub mod display;
@@ -154,6 +155,11 @@ pub struct Shell {
     pub show_about: bool,
     /// The "Memory and cache" window.
     pub show_memory: bool,
+    /// Writes unsaved documents for recovery.
+    pub autosave: autosave::Autosave,
+    /// The "Recover unsaved projects" window.
+    pub show_recovery: bool,
+    pub recovery_thumbs: HashMap<String, Option<TextureHandle>>,
     /// The "Settings" window.
     pub show_settings: bool,
     /// The "Unsaved changes" question on quitting is open.
@@ -304,6 +310,9 @@ impl Shell {
             space_down: false,
             show_about: false,
             show_memory: false,
+            autosave: autosave::Autosave::disabled(),
+            show_recovery: false,
+            recovery_thumbs: HashMap::new(),
             show_settings: false,
             quit_confirm: false,
             quit_ok: false,
@@ -477,6 +486,12 @@ impl Shell {
 
     pub fn close_tab(&mut self, i: usize) {
         if i < self.tabs.len() {
+            // Unsaved changes stay recoverable.
+            let thumb = self
+                .renders
+                .get(&self.tabs[i].uid)
+                .and_then(|r| r.image.clone());
+            self.autosave.flush(&self.tabs[i], thumb);
             let t = self.tabs.remove(i);
             self.renders.remove(&t.uid);
             self.thumb_src.retain(|k, _| k.0 != t.uid);
@@ -2297,6 +2312,41 @@ impl Shell {
         self.receive_display(ctx);
         self.receive_thumbs(ctx);
         self.update_histogram(ctx);
+        let renders = &self.renders;
+        self.autosave.tick(&self.tabs, &|uid| {
+            renders.get(&uid).and_then(|r| r.image.clone())
+        });
+    }
+
+    /// Write every unsaved document for recovery and end the autosave session (the app closes).
+    pub fn finish_autosave(&mut self) {
+        for t in &self.tabs {
+            let thumb = self.renders.get(&t.uid).and_then(|r| r.image.clone());
+            self.autosave.flush(t, thumb);
+        }
+        self.autosave.shutdown();
+    }
+
+    /// Open an autosaved document as a new tab with unsaved changes; the entry moves to it.
+    pub fn open_recovered(&mut self, e: &autosave::Entry) {
+        let Some(file) = self.autosave.project_file(e) else {
+            return;
+        };
+        match state::open_path(&file) {
+            Ok((mut tab, _)) => {
+                tab.title = e.meta.title.clone();
+                tab.path = e.meta.path.clone();
+                tab.dirty = true;
+                self.add_tab(tab);
+                self.autosave.flush(&self.tabs[self.active], None);
+                self.autosave.remove(e);
+                self.recovery_thumbs.remove(&e.stem);
+            }
+            Err(err) => {
+                let t = self.tr1("msg-recover-failed", "err", err.0);
+                self.notify(t, true);
+            }
+        }
     }
 
     /// A ready display copy goes into the tab texture (pixels without smoothing: 1:1).
@@ -2418,6 +2468,8 @@ impl GlitchApp {
         app.shell.frame_disk_dir = memory::disk_cache_dir();
         app.shell.memory = memory::MemoryPrefs::load(app.shell.memory_file.as_deref());
         app.shell.apply_memory();
+        app.shell.autosave = autosave::Autosave::open(autosave::Autosave::default_dir());
+        app.shell.show_recovery = !app.shell.autosave.crashed.is_empty();
         app.shell.tour_file = palettes::config_dir().map(|d| d.join("tour-done"));
         if app.shell.tour_file.as_ref().is_some_and(|f| !f.exists()) {
             ui::tour::start(&mut app.shell);
@@ -2505,5 +2557,6 @@ impl eframe::App for GlitchApp {
     fn on_exit(&mut self) {
         let ctx = egui::Context::default();
         self.save_layout(&ctx, true);
+        self.shell.finish_autosave();
     }
 }

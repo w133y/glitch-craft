@@ -65,6 +65,15 @@ pub fn menu(ui: &mut egui::Ui, s: &mut Shell) {
             if item(ui, s.tr("file-close"), "Ctrl+W", has_doc) {
                 s.close_tab(s.active);
             }
+            if ui
+                .add_enabled(
+                    s.autosave.enabled(),
+                    egui::Button::new(s.tr("file-recover")),
+                )
+                .clicked()
+            {
+                s.show_recovery = true;
+            }
             ui.separator();
             if item(ui, s.tr("file-quit"), "", true) {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1206,6 +1215,9 @@ pub fn quit_window(ctx: &egui::Context, s: &mut Shell) {
             }
             if exporting {
                 ui.label(s.tr("quit-export"));
+            }
+            if !names.is_empty() && s.autosave.enabled() {
+                ui.label(egui::RichText::new(s.tr("quit-autosaved")).color(theme::TEXT_DIM));
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
