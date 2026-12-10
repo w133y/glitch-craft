@@ -1153,6 +1153,7 @@ fn image_options(path: &Path, a: &Args) -> R<crate::image_export::ImageOptions> 
                 ));
             }
         },
+        ..Default::default()
     })
 }
 

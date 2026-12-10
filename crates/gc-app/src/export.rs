@@ -45,6 +45,8 @@ pub struct ExportState {
     pub frame_shown: u64,
     /// Animation cycle repeats in the file.
     pub repeat: u32,
+    /// The live preview in the image export window.
+    pub preview: crate::export_preview::Preview,
 }
 
 /// A photo animation for export (the document is already at the needed scale).
@@ -189,6 +191,7 @@ impl Default for ExportState {
             frame: 0,
             frame_shown: 0,
             repeat: 3,
+            preview: Default::default(),
         }
     }
 }

@@ -5,6 +5,7 @@ pub mod canvas;
 mod clipboard;
 pub mod display;
 pub mod export;
+pub mod export_preview;
 pub mod i18n;
 pub mod image_export;
 pub mod layer_ops;
@@ -2380,7 +2381,7 @@ impl Shell {
     }
 }
 
-fn color_image(img: &Image) -> egui::ColorImage {
+pub(crate) fn color_image(img: &Image) -> egui::ColorImage {
     egui::ColorImage::from_rgba_unmultiplied(
         [img.width() as usize, img.height() as usize],
         img.as_raw(),

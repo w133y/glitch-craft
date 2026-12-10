@@ -94,6 +94,19 @@ fn settle(h: &mut Harness<'static, GlitchApp>) {
     h.run_steps(3);
 }
 
+/// The export window's live preview: wait until it is rendered for the current settings.
+fn settle_export(h: &mut Harness<'static, GlitchApp>) {
+    let t0 = std::time::Instant::now();
+    loop {
+        h.run_steps(1);
+        if !h.state().shell.export.preview.busy() || t0.elapsed() > Duration::from_secs(60) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    h.run_steps(2);
+}
+
 /// Scroll the panel under `at` until the node with the label is visible (bottom ≤ `max_y`).
 fn scroll_to(h: &mut Harness<'static, GlitchApp>, label: &str, at: egui::Pos2, max_y: f32) {
     use egui_kittest::kittest::Queryable;
@@ -1153,7 +1166,7 @@ fn image_export_window_and_file() {
     assert!(h.state().shell.export.open);
     h.state_mut().shell.export.image.format = gc_app::image_export::ImageFormat::Jpeg;
     h.state_mut().shell.export.image.scale = 0.5;
-    h.run_steps(2);
+    settle_export(&mut h);
     snap(&mut h, "17-image-export");
     let out = out_dir().join("test-image-export.jpg");
     let _ = std::fs::remove_file(&out);
@@ -1161,6 +1174,56 @@ fn image_export_window_and_file() {
     let img = image::open(&out).unwrap();
     assert_eq!((img.width(), img.height()), (480, 320));
     std::fs::remove_file(&out).ok();
+}
+
+#[test]
+fn image_export_preview_presets_and_background() {
+    use egui_kittest::kittest::Queryable;
+    use gc_app::image_export::{ImageFormat, Upscale};
+    let mut h = harness();
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    h.state_mut().shell.with_tab(|t| {
+        t.add_effect("halftone");
+    });
+    h.state_mut().shell.open_export();
+    settle_export(&mut h);
+    // The file size of the actual PNG is shown.
+    let d = h.state().shell.export.preview.done.as_ref().unwrap();
+    let png = *d.bytes.as_ref().unwrap().as_ref().unwrap();
+    assert_eq!(d.image.as_ref().unwrap().dimensions(), (960, 640));
+    // The "×2" preset and the JPEG card: a high-quality 2× picture on black.
+    h.get_by_label("×2").click();
+    h.get_by_label("JPEG").click();
+    h.run_steps(2);
+    h.get_by_label("Black").click();
+    settle_export(&mut h);
+    let s = &h.state().shell;
+    assert_eq!(s.export.image.scale, 2.0);
+    assert_eq!(s.export.image.format, ImageFormat::Jpeg);
+    assert_eq!(s.export.image.upscale, Upscale::Detailed);
+    assert_eq!(s.export.image.background, [0; 3]);
+    let d = s.export.preview.done.as_ref().unwrap();
+    assert_eq!(d.image.as_ref().unwrap().dimensions(), (1920, 1280));
+    let jpg = *d.bytes.as_ref().unwrap().as_ref().unwrap();
+    assert_ne!(jpg, png);
+    // A click on the thumbnail moves the 1:1 fragment there.
+    let thumb = h
+        .get_by_label("Click the picture to choose the part shown at 100 %")
+        .rect();
+    let at = egui::pos2(thumb.left() + 40.0, thumb.top() - 40.0);
+    click_at(&mut h, at);
+    let f = h.state().shell.export.preview.focus;
+    assert!(f[0] < 0.3 && f[1] > 0.7, "{f:?}");
+    snap(&mut h, "54-image-export-preview");
+    // "1080p": the shorter side becomes 1080.
+    h.get_by_label("1080p").click();
+    h.run_steps(2);
+    assert!((h.state().shell.export.image.scale - 1080.0 / 640.0).abs() < 1e-4);
+    h.key_press(egui::Key::Escape);
+    h.state_mut().shell.export.open = false;
+    h.run_steps(2);
+    assert!(!h.state().shell.export.preview.busy());
 }
 
 #[test]
@@ -1188,7 +1251,7 @@ fn image_export_picks_size_and_frame() {
     assert!(h.state().shell.still_frames() > 10);
     h.state_mut().shell.export.image.format = ImageFormat::Tiff;
     h.state_mut().shell.export.image.scale = 0.25;
-    h.run_steps(2);
+    settle_export(&mut h);
     snap(&mut h, "49-image-export-frame");
     let dir = out_dir();
     let mut frames = Vec::new();

@@ -8,6 +8,10 @@ const SPEEDS: [f32; 7] = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 4.0];
 
 pub fn window(ctx: &egui::Context, s: &mut Shell) {
     if !s.export.open {
+        // Closed (also from outside the window): the preview render is not needed.
+        if s.export.preview.busy() {
+            s.export.preview.cancel();
+        }
         return;
     }
     let Some(t) = s.tab() else {
@@ -266,14 +270,25 @@ fn anim_window(ctx: &egui::Context, s: &mut Shell) {
     }
 }
 
-/// The "Export image" window.
+/// The "Export image" window: a live preview with a 1:1 fragment, format cards, the size
+/// with presets, enlarging, quality, background, frame and the file size.
 fn image_window(ctx: &egui::Context, s: &mut Shell) {
-    use crate::image_export::{ImageFormat, Upscale, scaled_size};
-    let Some((w, h)) = s.tab().map(|t| (t.doc.width, t.doc.height)) else {
+    use crate::export_preview::Key;
+    let Some((uid, edits)) = s.tab().map(|t| (t.uid, t.edits())) else {
         return;
     };
     s.follow_shown_frame();
     let frames = s.still_frames();
+    let frame = s.export.frame.min(frames - 1);
+    let key = Key::new((uid, edits, frame), &s.export.image);
+    let opts = s.export.image.clone();
+    let accel = s.accel_if_on();
+    let mut pv = std::mem::take(&mut s.export.preview);
+    let busy = pv.update(key, || s.still_doc(frame), &opts, accel);
+    s.export.preview = pv;
+    if busy {
+        ctx.request_repaint_after(std::time::Duration::from_millis(60));
+    }
     let mut open = true;
     let mut save = false;
     egui::Window::new(s.tr("exp-image-title"))
@@ -283,86 +298,27 @@ fn image_window(ctx: &egui::Context, s: &mut Shell) {
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ctx, |ui| {
             mode_switch(ui, s);
-            let o = &mut s.export.image;
-            egui::Grid::new("export-image-grid")
-                .num_columns(2)
-                .spacing([12.0, 8.0])
-                .show(ui, |ui| {
-                    ui.label(s.i18n.tr("exp-format"));
-                    ui.horizontal(|ui| {
-                        for f in ImageFormat::ALL {
-                            ui.selectable_value(&mut o.format, f, f.label());
-                        }
-                    });
-                    ui.end_row();
-                    if o.format == ImageFormat::Jpeg {
-                        ui.label(s.i18n.tr("exp-quality"));
-                        ui.add(egui::Slider::new(&mut o.quality, 1..=100));
-                        ui.end_row();
-                    }
-                    // Size in pixels: width and height are linked by the document's aspect ratio.
-                    ui.label(s.i18n.tr("exp-size"));
-                    ui.horizontal(|ui| {
-                        let (mut sw, mut sh) = scaled_size(w, h, o.scale);
-                        let (lo, hi) = (|v: u32| (v / 20).max(1), |v: u32| v * 8);
-                        let rw = ui.add(egui::DragValue::new(&mut sw).range(lo(w)..=hi(w)));
-                        ui.label("×");
-                        let rh = ui.add(egui::DragValue::new(&mut sh).range(lo(h)..=hi(h)));
-                        ui.label("px");
-                        if rw.changed() {
-                            o.scale = sw as f32 / w as f32;
-                        } else if rh.changed() {
-                            o.scale = sh as f32 / h as f32;
-                        }
-                    });
-                    ui.end_row();
-                    ui.label(s.i18n.tr("exp-scale"));
-                    ui.horizontal(|ui| {
-                        for p in [25u32, 50, 100, 200, 400] {
-                            let on = (o.scale * 100.0 - p as f32).abs() < 0.01;
-                            if ui.selectable_label(on, format!("{p}%")).clicked() {
-                                o.scale = p as f32 / 100.0;
-                            }
-                        }
-                    });
-                    ui.end_row();
-                    if o.scale > 1.0 {
-                        ui.label(s.i18n.tr("exp-upscale"));
-                        ui.horizontal(|ui| {
-                            for u in Upscale::ALL {
-                                ui.selectable_value(&mut o.upscale, u, s.i18n.tr(u.label_key()))
-                                    .on_hover_text(s.i18n.tr(u.hint_key()));
-                            }
-                        });
-                        ui.end_row();
-                    }
-                    if frames > 1 {
-                        ui.label(s.i18n.tr("exp-frame"));
-                        ui.horizontal(|ui| {
-                            let mut k = s.export.frame.min(frames - 1) + 1;
-                            ui.add(egui::Slider::new(&mut k, 1..=frames));
-                            ui.label(
-                                RichText::new(
-                                    s.i18n.tr_args("exp-frame-of", &[("n", frames.into())]),
-                                )
-                                .color(theme::TEXT_DIM),
-                            );
-                            s.export.frame = k - 1;
-                        });
-                        ui.end_row();
-                    }
-                });
-            let o = &s.export.image;
-            let hint = o.format.hint_key();
+            preview_row(ui, s, key);
+            ui.add_space(8.0);
+            format_cards(ui, s);
+            ui.add_space(6.0);
+            settings_grid(ui, s, frames);
+            ui.add_space(4.0);
+            let hint = s.export.image.format.hint_key();
             ui.label(
                 RichText::new(s.i18n.tr(hint))
                     .color(theme::TEXT_DIM)
                     .small(),
             );
-            ui.add_space(6.0);
-            save = ui
-                .add(egui::Button::new(RichText::new(s.tr("exp-start")).strong()))
-                .clicked();
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(file_line(s, key)).color(theme::TEXT_DIM));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    save = ui
+                        .add(egui::Button::new(RichText::new(s.tr("exp-start")).strong()))
+                        .clicked();
+                });
+            });
         });
     if save
         && let Some(out) = s.image_export_dialog()
@@ -373,4 +329,368 @@ fn image_window(ctx: &egui::Context, s: &mut Shell) {
     if !open {
         s.export.open = false;
     }
+}
+
+/// The thumbnail box and the 1:1 fragment box, points.
+const THUMB_BOX: egui::Vec2 = egui::vec2(360.0, 240.0);
+const FRAG_BOX: f32 = 240.0;
+
+/// The result thumbnail (a click picks the fragment) and the fragment at 100 %.
+fn preview_row(ui: &mut egui::Ui, s: &mut Shell, key: crate::export_preview::Key) {
+    use crate::export_preview::fragment;
+    let o = s.export.image.clone();
+    let (tw, th) = crate::image_export::scaled_size(
+        s.tab().map_or(1, |t| t.doc.width),
+        s.tab().map_or(1, |t| t.doc.height),
+        o.scale,
+    );
+    let flat = (!o.format.alpha()).then_some(o.background);
+    let ppp = ui.ctx().pixels_per_point();
+    let stale = s.export.preview.stale(key);
+    let pv = &mut s.export.preview;
+    // Textures: reloaded when the result or the background changes.
+    let tkey = (pv.version, flat);
+    if let Some(thumb) = pv.done.as_ref().map(|d| d.thumb.clone())
+        && pv.thumb_tex.as_ref().is_none_or(|t| t.0 != tkey)
+    {
+        let img = on_background(&thumb, flat);
+        let tex = ui.ctx().load_texture(
+            "export-thumb",
+            crate::color_image(&img),
+            egui::TextureOptions::LINEAR,
+        );
+        pv.thumb_tex = Some((tkey, tex));
+    }
+    let side = (FRAG_BOX * ppp).round() as u32;
+    let fkey = (pv.version, flat, pv.focus.map(f32::to_bits), side);
+    if let Some(img) = pv.done.as_ref().and_then(|d| d.image.clone())
+        && pv.frag_tex.as_ref().is_none_or(|t| t.0 != fkey)
+    {
+        let part = on_background(&fragment(&img, pv.focus, side, side), flat);
+        let tex = ui.ctx().load_texture(
+            "export-fragment",
+            crate::color_image(&part),
+            egui::TextureOptions::NEAREST,
+        );
+        pv.frag_tex = Some((fkey, tex));
+    }
+    ui.horizontal_top(|ui| {
+        ui.vertical(|ui| {
+            let (rect, resp) = ui.allocate_exact_size(THUMB_BOX, egui::Sense::click_and_drag());
+            let painter = ui.painter_at(rect);
+            painter.rect_filled(rect, 4.0, theme::CANVAS);
+            if let Some((_, tex)) = &pv.thumb_tex {
+                let size = tex.resolution_vec2();
+                let k = (rect.width() / size.x).min(rect.height() / size.y);
+                let img_rect = egui::Rect::from_center_size(rect.center(), size * k);
+                if flat.is_none() {
+                    checker(&painter, img_rect);
+                }
+                painter.image(
+                    tex.id(),
+                    img_rect,
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    egui::Color32::WHITE,
+                );
+                if (resp.clicked() || resp.dragged())
+                    && let Some(p) = resp.interact_pointer_pos()
+                {
+                    let f = (p - img_rect.min) / img_rect.size();
+                    pv.focus = [f.x.clamp(0.0, 1.0), f.y.clamp(0.0, 1.0)];
+                }
+                // The fragment frame on the thumbnail.
+                let fw = (side as f32 / tw as f32).min(1.0) * img_rect.width();
+                let fh = (side as f32 / th as f32).min(1.0) * img_rect.height();
+                let c = img_rect.min + img_rect.size() * egui::vec2(pv.focus[0], pv.focus[1]);
+                let fr = egui::Rect::from_center_size(c, egui::vec2(fw, fh));
+                let fr = fr.translate(egui::vec2(
+                    (img_rect.left() - fr.left()).max(0.0)
+                        + (img_rect.right() - fr.right()).min(0.0),
+                    (img_rect.top() - fr.top()).max(0.0)
+                        + (img_rect.bottom() - fr.bottom()).min(0.0),
+                ));
+                painter.rect_stroke(
+                    fr,
+                    0.0,
+                    egui::Stroke::new(1.5, theme::ACCENT),
+                    egui::StrokeKind::Outside,
+                );
+            }
+            if stale {
+                let at = egui::Rect::from_min_size(
+                    rect.right_top() + egui::vec2(-22.0, 6.0),
+                    egui::vec2(16.0, 16.0),
+                );
+                egui::Spinner::new().size(16.0).paint_at(ui, at);
+            }
+            ui.label(
+                RichText::new(s.i18n.tr("exp-preview-hint"))
+                    .color(theme::TEXT_DIM)
+                    .small(),
+            );
+        });
+        ui.vertical(|ui| {
+            let (rect, _) =
+                ui.allocate_exact_size(egui::vec2(FRAG_BOX, FRAG_BOX), egui::Sense::hover());
+            let painter = ui.painter_at(rect);
+            painter.rect_filled(rect, 4.0, theme::CANVAS);
+            let has_image = pv.done.as_ref().is_some_and(|d| d.image.is_some());
+            match &pv.frag_tex {
+                Some((_, tex)) if has_image => {
+                    // One picture pixel — one screen pixel.
+                    let size = tex.resolution_vec2() / ppp;
+                    let r = egui::Rect::from_center_size(rect.center(), size);
+                    if flat.is_none() {
+                        checker(&painter, r);
+                    }
+                    painter.image(
+                        tex.id(),
+                        r,
+                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                        egui::Color32::WHITE,
+                    );
+                }
+                _ if pv.done.is_some() => {
+                    painter.text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        s.i18n.tr("exp-too-large"),
+                        egui::FontId::proportional(12.0),
+                        theme::TEXT_DIM,
+                    );
+                }
+                _ => {}
+            }
+            ui.label(
+                RichText::new(s.i18n.tr("exp-actual"))
+                    .color(theme::TEXT_DIM)
+                    .small(),
+            );
+        });
+    });
+}
+
+/// A light-and-dark checkerboard under transparent pictures.
+fn checker(painter: &egui::Painter, r: egui::Rect) {
+    const CELL: f32 = 8.0;
+    painter.rect_filled(r, 0.0, egui::Color32::from_gray(200));
+    let (nx, ny) = (
+        (r.width() / CELL).ceil() as i32,
+        (r.height() / CELL).ceil() as i32,
+    );
+    for j in 0..ny {
+        for i in (j % 2..nx).step_by(2) {
+            let min = r.min + egui::vec2(i as f32 * CELL, j as f32 * CELL);
+            let cell = egui::Rect::from_min_size(min, egui::vec2(CELL, CELL)).intersect(r);
+            painter.rect_filled(cell, 0.0, egui::Color32::from_gray(150));
+        }
+    }
+}
+
+/// The picture as the file will show it: without transparency — on the background.
+fn on_background(img: &gc_core::Image, bg: Option<[u8; 3]>) -> gc_core::Image {
+    let Some(bg) = bg else {
+        return img.clone();
+    };
+    let rgb = crate::image_export::flatten(img, bg);
+    image::DynamicImage::ImageRgb8(rgb).to_rgba8()
+}
+
+/// Format cards: the name and what the format is good for.
+fn format_cards(ui: &mut egui::Ui, s: &mut Shell) {
+    use crate::image_export::ImageFormat;
+    const GAP: f32 = 6.0;
+    let card = egui::vec2(
+        ((THUMB_BOX.x + FRAG_BOX + 8.0 - 2.0 * GAP) / 3.0).floor(),
+        40.0,
+    );
+    ui.spacing_mut().item_spacing = egui::vec2(GAP, GAP);
+    for row in ImageFormat::ALL.chunks(3) {
+        ui.horizontal(|ui| format_row(ui, s, row, card));
+    }
+}
+
+fn format_row(
+    ui: &mut egui::Ui,
+    s: &mut Shell,
+    row: &[crate::image_export::ImageFormat],
+    card: egui::Vec2,
+) {
+    {
+        for &f in row {
+            let on = s.export.image.format == f;
+            let (rect, resp) = ui.allocate_exact_size(card, egui::Sense::click());
+            let resp = resp.on_hover_text(s.i18n.tr(f.hint_key()));
+            resp.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, f.label())
+            });
+            let painter = ui.painter_at(rect);
+            let fill = if on {
+                theme::ACCENT.gamma_multiply(0.25)
+            } else {
+                theme::CANVAS
+            };
+            painter.rect_filled(rect, 6.0, fill);
+            if on || resp.hovered() {
+                painter.rect_stroke(
+                    rect,
+                    6.0,
+                    egui::Stroke::new(1.0, theme::ACCENT),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            painter.text(
+                rect.left_top() + egui::vec2(8.0, 6.0),
+                egui::Align2::LEFT_TOP,
+                f.label(),
+                egui::FontId::proportional(14.0),
+                theme::TEXT,
+            );
+            painter.text(
+                rect.left_bottom() + egui::vec2(8.0, -6.0),
+                egui::Align2::LEFT_BOTTOM,
+                s.i18n.tr(f.sub_key()),
+                egui::FontId::proportional(10.0),
+                theme::TEXT_DIM,
+            );
+            if resp.clicked() {
+                s.export.image.format = f;
+            }
+        }
+    }
+}
+
+fn settings_grid(ui: &mut egui::Ui, s: &mut Shell, frames: u64) {
+    use crate::image_export::{ImageFormat, MAX_SCALE, Upscale, scaled_size, short_side_scale};
+    let Some((w, h)) = s.tab().map(|t| (t.doc.width, t.doc.height)) else {
+        return;
+    };
+    let o = &mut s.export.image;
+    egui::Grid::new("export-image-grid")
+        .num_columns(2)
+        .spacing([12.0, 8.0])
+        .show(ui, |ui| {
+            // The size: width and height keep the document's proportions; or in percent.
+            ui.label(s.i18n.tr("exp-size"));
+            ui.horizontal(|ui| {
+                let (mut sw, mut sh) = scaled_size(w, h, o.scale);
+                let (lo, hi) = (
+                    |v: u32| (v / 20).max(1),
+                    |v: u32| (v as f32 * MAX_SCALE) as u32,
+                );
+                let rw = ui.add(egui::DragValue::new(&mut sw).range(lo(w)..=hi(w)));
+                ui.label("×");
+                let rh = ui.add(egui::DragValue::new(&mut sh).range(lo(h)..=hi(h)));
+                ui.label("px");
+                if rw.changed() {
+                    o.scale = sw as f32 / w as f32;
+                } else if rh.changed() {
+                    o.scale = sh as f32 / h as f32;
+                }
+                ui.add_space(8.0);
+                let mut pct = o.scale * 100.0;
+                let r = ui.add(
+                    egui::DragValue::new(&mut pct)
+                        .range(5.0..=MAX_SCALE * 100.0)
+                        .max_decimals(1)
+                        .suffix(" %"),
+                );
+                if r.changed() {
+                    o.scale = pct / 100.0;
+                }
+            });
+            ui.end_row();
+            ui.label("");
+            ui.horizontal(|ui| {
+                let presets = [
+                    ("×1".to_string(), 1.0, None),
+                    ("×2".to_string(), 2.0, None),
+                    ("×4".to_string(), 4.0, None),
+                    (
+                        "1080p".to_string(),
+                        short_side_scale(w, h, 1080),
+                        Some("exp-preset-hd"),
+                    ),
+                    (
+                        "4K".to_string(),
+                        short_side_scale(w, h, 2160),
+                        Some("exp-preset-4k"),
+                    ),
+                ];
+                for (label, k, tip) in presets {
+                    let on = (o.scale - k).abs() < 1e-4;
+                    let r = ui.selectable_label(on, label);
+                    let r = match tip {
+                        Some(t) => r.on_hover_text(s.i18n.tr(t)),
+                        None => r,
+                    };
+                    if r.clicked() {
+                        o.scale = k;
+                    }
+                }
+            });
+            ui.end_row();
+            if o.scale > 1.0 {
+                ui.label(s.i18n.tr("exp-upscale"));
+                ui.horizontal(|ui| {
+                    for u in Upscale::ALL {
+                        ui.selectable_value(&mut o.upscale, u, s.i18n.tr(u.label_key()))
+                            .on_hover_text(s.i18n.tr(u.hint_key()));
+                    }
+                });
+                ui.end_row();
+            }
+            if o.format == ImageFormat::Jpeg {
+                ui.label(s.i18n.tr("exp-quality"));
+                ui.add(egui::Slider::new(&mut o.quality, 1..=100));
+                ui.end_row();
+            }
+            if !o.format.alpha() {
+                ui.label(s.i18n.tr("exp-background"));
+                ui.horizontal(|ui| {
+                    for (c, k) in [([255; 3], "exp-bg-white"), ([0; 3], "exp-bg-black")] {
+                        if ui
+                            .selectable_label(o.background == c, s.i18n.tr(k))
+                            .clicked()
+                        {
+                            o.background = c;
+                        }
+                    }
+                    ui.color_edit_button_srgb(&mut o.background);
+                });
+                ui.end_row();
+            }
+            if frames > 1 {
+                ui.label(s.i18n.tr("exp-frame"));
+                ui.horizontal(|ui| {
+                    let mut k = s.export.frame.min(frames - 1) + 1;
+                    ui.add(egui::Slider::new(&mut k, 1..=frames));
+                    ui.label(
+                        RichText::new(s.i18n.tr_args("exp-frame-of", &[("n", frames.into())]))
+                            .color(theme::TEXT_DIM),
+                    );
+                    s.export.frame = k - 1;
+                });
+                ui.end_row();
+            }
+        });
+}
+
+/// "1920 × 1200 · 1.4 MB" (or "computing…").
+fn file_line(s: &Shell, key: crate::export_preview::Key) -> String {
+    use crate::export_preview::human_size;
+    let Some((w, h)) = s.tab().map(|t| (t.doc.width, t.doc.height)) else {
+        return String::new();
+    };
+    let (sw, sh) = crate::image_export::scaled_size(w, h, s.export.image.scale);
+    let size = match &s.export.preview.done {
+        Some(d) if d.key == key => match &d.bytes {
+            Some(Ok(b)) => s
+                .i18n
+                .tr_args("exp-file-size", &[("size", human_size(*b).into())]),
+            Some(Err(_)) | None => s.i18n.tr("exp-file-unknown"),
+        },
+        _ => s.i18n.tr("exp-file-calc"),
+    };
+    format!("{sw} × {sh} px · {size}")
 }
