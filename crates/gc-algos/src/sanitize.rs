@@ -35,6 +35,7 @@ fn sanitize_in(layers: &mut Vec<Layer>, warnings: &mut Vec<String>) {
                 };
                 e.pre.clamp();
                 e.post.clamp();
+                e.place.clamp();
             }
             LayerKind::Adjustment(a) => a.clamp(),
             LayerKind::Group { children, .. } => sanitize_in(children, warnings),

@@ -17,7 +17,9 @@ pub mod transform;
 
 pub use anim::{Animation, Ease, Key, Lfo, Motion, TIME_TARGET, Track, Wave};
 pub use curves::{Curve, CurvePreset, Curves};
-pub use doc::{DocError, Document, EffectInstance, ImageLayer, Layer, LayerId, LayerKind, Mask};
+pub use doc::{
+    DocError, Document, EffectInstance, ImageLayer, Layer, LayerId, LayerKind, Mask, Place,
+};
 pub use falloff::{ColorRamp, Falloff, Shape};
 pub use fx::{Adjustments, BlendMode, Chromatic, EpsilonGlow, JpegGlitch, PostFx, Tint};
 pub use image::RgbaImage as Image;

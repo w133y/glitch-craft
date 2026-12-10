@@ -256,9 +256,17 @@ pub fn canvas(
             guides = sn.lines;
         }
         drag_q = Some(q);
+        // A scaled effect layer draws its particles larger: the same move is smaller inside it.
+        let k = s
+            .tab()
+            .and_then(|t| match &t.doc.find(d.layer)?.kind {
+                LayerKind::Effect(e) => Some(e.place.scale.max(0.05)),
+                _ => None,
+            })
+            .unwrap_or(1.0);
         let (dx, dy) = (
-            d.start.0 + (q[0] - d.from[0]) / w,
-            d.start.1 + (q[1] - d.from[1]) / h,
+            d.start.0 + (q[0] - d.from[0]) / w / k,
+            d.start.1 + (q[1] - d.from[1]) / h / k,
         );
         s.with_tab(|t| edit(t, d.layer, d.i, "Move object", |e| (e.dx, e.dy) = (dx, dy)));
     }

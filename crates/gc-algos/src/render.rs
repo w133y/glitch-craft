@@ -54,7 +54,42 @@ pub fn apply_effect_instance_at(
         objects: e.objects.clone(),
     };
     let out = run_with(effect, &pre, &settings, &e.params, accel);
-    Ok(apply_post_at(&out, &e.post, e.seed, accel, k))
+    let out = apply_post_at(&out, &e.post, e.seed, accel, k);
+    Ok(if e.place.is_identity() {
+        out
+    } else {
+        place_result(&out, img, &e.place)
+    })
+}
+
+/// The effect result moved and scaled about the centre (`place`), nearest pixels; where it
+/// does not reach, the layer input `fill` shows (the layer is blended over its own input).
+pub fn place_result(out: &Image, fill: &Image, place: &gc_core::Place) -> Image {
+    use rayon::prelude::*;
+    let (w, h) = out.dimensions();
+    let (wf, hf) = (w as f32, h as f32);
+    let (cx, cy) = (wf / 2.0, hf / 2.0);
+    let s = place.scale.max(1e-3);
+    let (ox, oy) = (place.x * wf, place.y * hf);
+    let src = out.as_raw();
+    let wu = w as usize;
+    let mut res = fill.clone();
+    res.par_chunks_mut(wu * 4).enumerate().for_each(|(y, row)| {
+        let sy = ((y as f32 + 0.5 - cy - oy) / s + cy).floor();
+        if !(0.0..hf).contains(&sy) {
+            return;
+        }
+        let sy = sy as usize;
+        for x in 0..wu {
+            let sx = ((x as f32 + 0.5 - cx - ox) / s + cx).floor();
+            if !(0.0..wf).contains(&sx) {
+                continue;
+            }
+            let i = (sy * wu + sx as usize) * 4;
+            row[x * 4..x * 4 + 4].copy_from_slice(&src[i..i + 4]);
+        }
+    });
+    res
 }
 
 /// Particle effects whose particles can be taken apart into objects.
@@ -80,7 +115,15 @@ pub fn particle_objects(e: &EffectInstance, img: &Image) -> Vec<crate::ObjHit> {
         objects: e.objects.clone(),
     };
     crate::pipeline::run_probed(effect, img, &settings, &e.params, None, Some(&probe));
-    probe.into_inner().unwrap_or_default()
+    let mut hits = probe.into_inner().unwrap_or_default();
+    if !e.place.is_identity() {
+        let (w, h) = (img.width() as f32, img.height() as f32);
+        for o in &mut hits {
+            [o.x, o.y] = e.place.apply([o.x, o.y], w, h);
+            o.r *= e.place.scale;
+        }
+    }
+    hits
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1145,6 +1188,43 @@ mod tests {
     use super::*;
     use gc_core::{Adjustments, ImageLayer, Mask, ParamMap};
     use image::Rgba;
+
+    #[test]
+    fn placed_results_move_and_scale_and_the_input_shows_where_they_do_not_reach() {
+        let out = Image::from_fn(8, 4, |x, _| Rgba([x as u8 * 10, 0, 0, 255]));
+        let fill = Image::from_pixel(8, 4, Rgba([0, 0, 200, 255]));
+        // A quarter of the width to the right: 2 px.
+        let p = gc_core::Place {
+            x: 0.25,
+            ..Default::default()
+        };
+        let r = place_result(&out, &fill, &p);
+        assert_eq!(r.get_pixel(0, 1), &Rgba([0, 0, 200, 255]));
+        assert_eq!(r.get_pixel(1, 1), &Rgba([0, 0, 200, 255]));
+        assert_eq!(r.get_pixel(2, 1), &Rgba([0, 0, 0, 255]));
+        assert_eq!(r.get_pixel(7, 1), &Rgba([50, 0, 0, 255]));
+        // Twice as large about the centre: the middle columns spread out.
+        let p = gc_core::Place {
+            scale: 2.0,
+            ..Default::default()
+        };
+        let r = place_result(&out, &fill, &p);
+        assert_eq!(r.get_pixel(0, 0), &Rgba([20, 0, 0, 255]));
+        assert_eq!(r.get_pixel(7, 0), &Rgba([50, 0, 0, 255]));
+        // A placed effect layer renders through it; the default place changes nothing.
+        let src = Image::from_fn(16, 8, |x, y| Rgba([x as u8 * 16, y as u8 * 30, 128, 255]));
+        let mut d = Document::new(src);
+        let mut e = EffectInstance::new("bayer-matrix");
+        d.layers
+            .push(Layer::new(1, "fx", LayerKind::Effect(Box::new(e.clone()))));
+        let plain = Renderer::new(0).render(&d).image;
+        e.place.x = 0.5;
+        d.layers[0].kind = LayerKind::Effect(Box::new(e));
+        let moved = Renderer::new(0).render(&d).image;
+        assert_ne!(*plain, *moved);
+        assert_eq!(moved.get_pixel(0, 0), d.source.get_pixel(0, 0));
+        assert_eq!(moved.get_pixel(8, 3), plain.get_pixel(0, 3));
+    }
 
     fn src() -> Image {
         Image::from_fn(48, 32, |x, y| {

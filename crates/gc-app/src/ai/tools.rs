@@ -113,6 +113,7 @@ pub fn specs() -> Vec<ToolSpec> {
                     "palette": { "description": "Palette name (list_palettes) or an array of hex colors." },
                     "blend": { "type": "string", "description": "Blend mode, e.g. normal, multiply, screen, overlay." },
                     "opacity": { "type": "number", "minimum": 0, "maximum": 1 },
+                    "place": { "type": "object", "description": "Moves and scales what this effect draws: {\"x\": shift in canvas widths, \"y\": shift in canvas heights, \"scale\": about the centre, 1 = as is}. Animate with motion tracks on place.x, place.y, place.scale." },
                     "motion": { "type": "object", "description": "Animation of this effect: {\"boil\": N (new random seed every N frames, 0 = off), \"lfos\": [{\"target\": control id or field such as opacity, post.glow.intensity, \"from\": n, \"to\": n, \"cycles\": whole loops per animation, \"wave\": sine|triangle|saw|square, \"offset\": 0..1}], \"tracks\": [{\"target\": same as lfo targets, or time (remaps the effect's own motion; value = cycles run), \"keys\": [{\"t\": 0..1 position in the loop, \"v\": value, \"ease_in\"/\"ease_out\": \"linear\" or {\"curve\": {\"influence\": 0..1, \"slope\": value change per loop at the key, 0 = ease to a stop}}, \"hold\": true to jump at the next key}]}] (keyframes; they win over lfos of the same target)}. Effects in the motion category move on their own." },
                     "name": { "type": "string" }
                 }),
@@ -175,6 +176,7 @@ pub fn specs() -> Vec<ToolSpec> {
                     "isolated": { "type": "boolean", "description": "Groups only. Isolated: effects inside touch only the group's pictures, text and particles, and the group is composited as one picture. Pass-through (false): effects inside act on everything below." },
                     "params": { "type": "object" },
                     "palette": { "description": "Palette name or an array of hex colors." },
+                    "place": { "type": "object", "description": "Moves and scales what this effect draws: {\"x\": shift in canvas widths, \"y\": shift in canvas heights, \"scale\": about the centre, 1 = as is}. Animate with motion tracks on place.x, place.y, place.scale." },
                     "motion": { "type": "object", "description": "Animation of this effect: {\"boil\": N (new random seed every N frames, 0 = off), \"lfos\": [{\"target\": control id or field such as opacity, post.glow.intensity, \"from\": n, \"to\": n, \"cycles\": whole loops per animation, \"wave\": sine|triangle|saw|square, \"offset\": 0..1}], \"tracks\": [{\"target\": same as lfo targets, or time (remaps the effect's own motion; value = cycles run), \"keys\": [{\"t\": 0..1 position in the loop, \"v\": value, \"ease_in\"/\"ease_out\": \"linear\" or {\"curve\": {\"influence\": 0..1, \"slope\": value change per loop at the key, 0 = ease to a stop}}, \"hold\": true to jump at the next key}]}] (keyframes; they win over lfos of the same target)}. Effects in the motion category move on their own." },
                     "patch": { "type": "object" }
                 }),

@@ -3398,6 +3398,9 @@ fn particles_taken_apart_are_picked_dragged_and_hidden() {
     h.get_by_label("Take apart into objects").click();
     h.run_steps(3);
     assert!(effect(&h).objects.on);
+    // Paused: playing particles move on between the lookup here and the press.
+    h.state_mut().shell.tab_mut().unwrap().anim.pause();
+    h.run_steps(1);
     // Where a particle is in the frame shown: the same lookup the canvas makes.
     let hits = gc_app::ui::objects::layer_hits(h.state().shell.tab().unwrap(), id);
     let hit = *hits
@@ -3611,4 +3614,90 @@ fn keyframe_buttons_animate_a_parameter_along_a_curve() {
     scroll_to(&mut h, "Curve", egui::pos2(1240.0, 300.0), 600.0);
     settle(&mut h);
     snap(&mut h, "58-keyframes");
+}
+
+/// The Move tool drags an effect layer's result; the Position section shows and keys it.
+#[test]
+fn effect_layers_move_with_the_move_tool_and_their_position_animates() {
+    use egui::Modifiers;
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    let id = h
+        .state_mut()
+        .shell
+        .tab_mut()
+        .unwrap()
+        .add_effect("halftone");
+    show_panel(&mut h, gc_app::ui::Panel::Inspector);
+    h.state_mut().shell.tool = gc_app::Tool::Move;
+    settle(&mut h);
+    let place = |h: &Harness<'static, GlitchApp>| match &h
+        .state()
+        .shell
+        .tab()
+        .unwrap()
+        .doc
+        .find(id)
+        .unwrap()
+        .kind
+    {
+        gc_core::LayerKind::Effect(e) => e.place,
+        _ => panic!("not an effect"),
+    };
+    let rect = h
+        .ctx
+        .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("canvas-rect")))
+        .expect("canvas");
+    let zoom = h.state().shell.tab().unwrap().view.zoom;
+    let c = rect.center();
+    // A small drag sticks to the canvas (snapping); with Ctrl it moves freely.
+    drag(&mut h, c, c + egui::vec2(3.0, 3.0));
+    assert!(place(&h).is_identity());
+    let steps = h.state().shell.tab().unwrap().history.position();
+    drag_mod(
+        &mut h,
+        Modifiers::COMMAND,
+        c,
+        c + egui::vec2(96.0, 0.0) * zoom,
+    );
+    let p = place(&h);
+    assert!((p.x * 960.0 - 96.0).abs() <= 1.0 && p.y == 0.0, "{p:?}");
+    assert_eq!(h.state().shell.tab().unwrap().history.position(), steps + 1);
+    // Nudged by a pixel (the arrow keys stay with the timeline for effect layers).
+    h.state_mut().shell.with_tab(|t| {
+        t.nudge(0, 1);
+        t.commit_edit();
+    });
+    h.run_steps(2);
+    assert!((place(&h).y * 640.0 - 1.0).abs() < 1e-3);
+    // The Position section shows it in per cent, with key buttons.
+    scroll_to(&mut h, "Position", egui::pos2(1240.0, 300.0), 530.0);
+    h.get_by_label("Position").click();
+    h.run_steps(3);
+    assert_eq!(h.state().shell.tab().unwrap().selected, Some(id));
+    scroll_to(&mut h, "Scale", egui::pos2(1240.0, 300.0), 530.0);
+    // Keys on X: 0 at the start, 50 % in the middle — the frames in between move along.
+    {
+        let t = h.state_mut().shell.tab_mut().unwrap();
+        if let gc_core::LayerKind::Effect(e) = &mut t.doc.find_mut(id).unwrap().kind {
+            e.motion.tracks.push(gc_core::Track::new(
+                "place.x",
+                vec![gc_core::Key::new(0.0, 0.0), gc_core::Key::new(0.5, 0.5)],
+            ));
+        }
+    }
+    let doc = h.state().shell.tab().unwrap().doc.clone();
+    let frames = doc.anim.frames();
+    let x_at = |k: u32| match &gc_algos::anim::frame(&doc, k).find(id).unwrap().kind {
+        gc_core::LayerKind::Effect(e) => e.place.x,
+        _ => unreachable!(),
+    };
+    assert_eq!(x_at(0), 0.0);
+    assert!((x_at(frames / 2) - 0.5).abs() < 1e-6);
+    let q = x_at(frames / 4);
+    assert!(q > 0.0 && q < 0.5, "{q}");
+    settle(&mut h);
+    snap(&mut h, "59-effect-position");
 }

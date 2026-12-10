@@ -553,8 +553,10 @@ impl DocTab {
             Some(LayerKind::Image(_)) => "Move image",
             Some(LayerKind::Text(_)) => "Move text",
             Some(LayerKind::Path(_)) => "Move path",
+            Some(LayerKind::Effect(_)) => "Move effect",
             _ => return false,
         };
+        let (w, h) = (self.doc.width as f32, self.doc.height as f32);
         if self.check_locked(id) {
             return false;
         }
@@ -569,6 +571,11 @@ impl DocTab {
                 t.y += dy as f32;
             }
             Some(LayerKind::Path(p)) => p.translate(dx as f32, dy as f32),
+            // The result moves by whole document pixels; stored as fractions of the canvas.
+            Some(LayerKind::Effect(e)) => {
+                e.place.x = ((e.place.x * w).round() + dx as f32) / w;
+                e.place.y = ((e.place.y * h).round() + dy as f32) / h;
+            }
             _ => {}
         }
         true
@@ -986,8 +993,15 @@ mod tests {
         assert_eq!(t.history.labels().last().unwrap(), "Move image");
         t.undo();
         assert_eq!(pos(&t), (40, 25));
+        // An effect layer moves its result, in fractions of the canvas.
         t.select_only(fx);
-        assert!(!t.nudge(1, 1));
+        assert!(t.nudge(10, -6));
+        t.commit_edit();
+        assert_eq!(t.history.labels().last().unwrap(), "Move effect");
+        match &t.doc.find(fx).unwrap().kind {
+            LayerKind::Effect(e) => assert_eq!((e.place.x, e.place.y), (0.1, -0.1)),
+            _ => panic!(),
+        }
     }
 
     fn render(doc: &Document) -> Image {

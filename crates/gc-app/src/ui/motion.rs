@@ -7,7 +7,7 @@ use eframe::egui::{self, RichText};
 use gc_core::{Control, EffectInstance, Key, Lfo, TIME_TARGET, Track, Wave};
 
 /// Layer settings fields that can oscillate: (path, range, default "from" / "to").
-const FIELDS: [(&str, f64, f64, f64, f64); 11] = [
+const FIELDS: [(&str, f64, f64, f64, f64); 14] = [
     ("opacity", 0.0, 1.0, 1.0, 0.3),
     ("lum_threshold", -1.0, 1.0, -0.2, 0.2),
     ("pre.brightness", 0.0, 200.0, 100.0, 140.0),
@@ -19,6 +19,9 @@ const FIELDS: [(&str, f64, f64, f64, f64); 11] = [
     ("post.chromatic.max_displace", 0.0, 50.0, 0.0, 16.0),
     ("post.jpeg.block_shift", 0.0, 100.0, 0.0, 60.0),
     ("post.tint.opacity", 0.0, 100.0, 0.0, 80.0),
+    ("place.x", -1.0, 1.0, 0.0, 0.25),
+    ("place.y", -1.0, 1.0, 0.0, 0.25),
+    ("place.scale", 0.05, 4.0, 1.0, 1.5),
 ];
 
 /// The target's range and defaults: an effect control or a settings field.
@@ -222,8 +225,21 @@ fn current(e: &EffectInstance, target: &str) -> f64 {
     if e.params.0.contains_key(target) {
         return e.params.num(target);
     }
-    if target == "opacity" {
-        return 1.0;
+    match target {
+        "opacity" => return 1.0,
+        "place.x" => return e.place.x as f64,
+        "place.y" => return e.place.y as f64,
+        "place.scale" => return e.place.scale as f64,
+        _ => {}
+    }
+    // A slider not stored yet is at its default.
+    if let Some(c) =
+        gc_algos::get(&e.algo_id).and_then(|f| f.meta().controls.iter().find(|c| c.id == target))
+    {
+        match c.control {
+            Control::Slider { default, .. } | Control::Dial { default } => return default,
+            _ => {}
+        }
     }
     let j = serde_json::to_value(e).unwrap_or_default();
     j.pointer(&format!("/{}", target.replace('.', "/")))

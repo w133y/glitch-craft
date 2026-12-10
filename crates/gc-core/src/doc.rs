@@ -83,10 +83,57 @@ pub struct EffectInstance {
     /// Particles taken apart into objects (particle effects only).
     #[serde(skip_serializing_if = "crate::Objects::is_off")]
     pub objects: crate::Objects,
+    /// Where the effect's result is drawn: moved and scaled about the canvas centre.
+    #[serde(skip_serializing_if = "Place::is_identity")]
+    pub place: Place,
 }
 
 fn is_zero(v: &f32) -> bool {
     *v == 0.0
+}
+
+/// The position of an effect layer's result. `x`, `y` — the shift in fractions of the canvas
+/// width and height (so it stays right in previews and enlarged exports), `scale` — about
+/// the centre (1 — as is).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Place {
+    pub x: f32,
+    pub y: f32,
+    pub scale: f32,
+}
+
+impl Default for Place {
+    fn default() -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            scale: 1.0,
+        }
+    }
+}
+
+impl Place {
+    pub fn is_identity(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Finite values, the scale 0.05…20.
+    pub fn clamp(&mut self) {
+        let fin = |v: f32, d: f32| if v.is_finite() { v } else { d };
+        self.x = fin(self.x, 0.0).clamp(-10.0, 10.0);
+        self.y = fin(self.y, 0.0).clamp(-10.0, 10.0);
+        self.scale = fin(self.scale, 1.0).clamp(0.05, 20.0);
+    }
+
+    /// Where document point `p` of the unmoved result lands on a `w`×`h` canvas.
+    pub fn apply(&self, p: [f32; 2], w: f32, h: f32) -> [f32; 2] {
+        let (cx, cy) = (w / 2.0, h / 2.0);
+        [
+            cx + (p[0] - cx) * self.scale + self.x * w,
+            cy + (p[1] - cy) * self.scale + self.y * h,
+        ]
+    }
 }
 
 impl Default for EffectInstance {
@@ -113,6 +160,7 @@ impl EffectInstance {
             motion: Motion::default(),
             phase: 0.0,
             objects: crate::Objects::default(),
+            place: Place::default(),
         }
     }
 }

@@ -525,6 +525,35 @@ fn effect_sections(
     } else {
         t.tr("insp-motion")
     };
+    if section(
+        ui,
+        ("insp-place", id),
+        &t.tr("insp-place"),
+        !e.place.is_identity(),
+        Some(&t.tr("insp-place-tip")),
+        Some(&t.tr("props-reset")),
+        |ui| {
+            grid(ui, "props-place", |ui| {
+                // Shown in per cent of the canvas; stored (and keyed) as fractions.
+                for (target, label, range, limits, def) in [
+                    ("place.x", "place-x", -100.0..=100.0, (-1000.0, 1000.0), 0.0),
+                    ("place.y", "place-y", -100.0..=100.0, (-1000.0, 1000.0), 0.0),
+                    (
+                        "place.scale",
+                        "place-scale",
+                        10.0..=400.0,
+                        (5.0, 2000.0),
+                        100.0,
+                    ),
+                ] {
+                    let label = t.tr(label);
+                    keyed_value(ui, t, e, kc, target, &label, range, limits, def);
+                }
+            });
+        },
+    ) {
+        e.place = Default::default();
+    }
     // A new key or oscillation (e.g. from a ◆ next to a parameter) opens the section,
     // so its curve is in view.
     let count_id = egui::Id::unique("insp-motion-count").with(id);
@@ -845,6 +874,58 @@ fn keyed_number(
     }
     if key {
         super::keys::toggle_key(&mut e.motion.tracks, c.id, v, kc);
+    }
+}
+
+/// A settings field of the effect (`place.x`…) as a keyable slider in per cent.
+#[allow(clippy::too_many_arguments)]
+fn keyed_value(
+    ui: &mut egui::Ui,
+    t: &I18n,
+    e: &mut EffectInstance,
+    kc: &super::keys::KeyCtx,
+    target: &str,
+    label: &str,
+    range: std::ops::RangeInclusive<f64>,
+    limits: (f64, f64),
+    default: f64,
+) {
+    const K: f64 = 100.0;
+    let stored = match target {
+        "place.x" => e.place.x,
+        "place.y" => e.place.y,
+        _ => e.place.scale,
+    } as f64;
+    let ti = e
+        .motion
+        .tracks
+        .iter()
+        .position(|tr| tr.target == target && !tr.keys.is_empty());
+    let mut v = ti
+        .and_then(|i| e.motion.tracks[i].value(kc.phase))
+        .unwrap_or(stored)
+        * K;
+    let st = super::keys::state(ti.map(|i| &e.motion.tracks[i]), kc);
+    let tip = match st {
+        super::keys::KeyState::OnKey => t.tr("kf-remove-here"),
+        _ => t.tr("kf-add-here"),
+    };
+    let mut key = false;
+    let changed =
+        widgets::slider_wide(ui, label, &mut v, range, limits, 1.0, " %", default, |ui| {
+            key = super::keys::key_button(ui, st, &tip).clicked();
+        });
+    if changed {
+        match ti {
+            Some(i) => {
+                let at = kc.snap(kc.phase);
+                e.motion.tracks[i].set_key(at, v / K, kc.eps());
+            }
+            None => gc_algos::anim::set_target(e, target, v / K),
+        }
+    }
+    if key {
+        super::keys::toggle_key(&mut e.motion.tracks, target, v / K, kc);
     }
 }
 

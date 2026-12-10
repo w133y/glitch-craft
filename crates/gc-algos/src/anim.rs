@@ -103,6 +103,9 @@ pub fn set_target(e: &mut EffectInstance, target: &str, v: f64) {
         "post.chromatic.max_displace" => Some(&mut e.post.chromatic.max_displace),
         "post.jpeg.block_shift" => Some(&mut e.post.jpeg.block_shift),
         "post.tint.opacity" => Some(&mut e.post.tint.opacity),
+        "place.x" => Some(&mut e.place.x),
+        "place.y" => Some(&mut e.place.y),
+        "place.scale" => Some(&mut e.place.scale),
         _ => None,
     };
     if let Some(s) = slot {
@@ -143,6 +146,7 @@ fn clamp_settings(e: &mut EffectInstance) {
     e.color_depth = e.color_depth.clamp(2, 256);
     e.pre.clamp();
     e.post.clamp();
+    e.place.clamp();
 }
 
 /// Numeric oscillation targets for an effect: slider controls and the main settings fields.
@@ -175,6 +179,9 @@ pub fn targets(e: &EffectInstance) -> Vec<String> {
             "post.chromatic.max_displace",
             "post.jpeg.block_shift",
             "post.tint.opacity",
+            "place.x",
+            "place.y",
+            "place.scale",
         ]
         .map(String::from),
     );
@@ -280,6 +287,8 @@ mod tests {
             ("post.chromatic.max_displace", 4.0),
             ("post.jpeg.block_shift", 3.0),
             ("post.tint.opacity", 0.5),
+            ("place.x", 0.25),
+            ("place.scale", 1.5),
         ] {
             set_target(&mut e, t, v);
             let j = serde_json::to_value(&e).unwrap();

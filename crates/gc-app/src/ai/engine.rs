@@ -740,10 +740,19 @@ fn apply_props(host: &dyn Host, l: &mut Layer, a: &Args) -> R<()> {
     let params = a.obj("params")?;
     let pal = a.get("palette");
     let motion = a.get("motion");
-    if params.is_some() || pal.is_some() || motion.is_some() {
+    let place = a.get("place");
+    if params.is_some() || pal.is_some() || motion.is_some() || place.is_some() {
         let LayerKind::Effect(e) = &mut l.kind else {
-            return Err("'params', 'palette' and 'motion' apply only to effect layers.".into());
+            return Err(
+                "'params', 'palette', 'motion' and 'place' apply only to effect layers.".into(),
+            );
         };
+        if let Some(p) = place {
+            let mut p: gc_core::Place =
+                serde_json::from_value(p.clone()).map_err(|e| format!("Bad place: {e}"))?;
+            p.clamp();
+            e.place = p;
+        }
         if let Some(m) = motion {
             let mut m: gc_core::Motion =
                 serde_json::from_value(m.clone()).map_err(|e| format!("Bad motion: {e}"))?;
@@ -1654,6 +1663,17 @@ mod tests {
         let keys = &e.motion.tracks[0].keys;
         assert_eq!((keys[0].t, keys[1].t), (0.0, 0.5));
         assert!(matches!(keys[1].ease_in, gc_core::Ease::Curve { .. }));
+        // The result of an effect can be moved and scaled.
+        let v = ok(
+            &mut h,
+            "add_effect",
+            json!({ "effect": "mosaic", "place": { "x": 0.25, "scale": 99 } }),
+        );
+        let id = v["layer"].as_u64().unwrap();
+        let LayerKind::Effect(e) = &h.tabs[0].doc.find(id).unwrap().kind else {
+            panic!("effect")
+        };
+        assert_eq!((e.place.x, e.place.y, e.place.scale), (0.25, 0.0, 20.0));
     }
 
     #[test]
