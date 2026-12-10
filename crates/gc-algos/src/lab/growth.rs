@@ -88,25 +88,55 @@ fn gray_scott(
                 let ym = y.saturating_sub(1) * gw;
                 let yp = (y + 1).min(gh - 1) * gw;
                 let yc = y * gw;
-                // Whole rows as slices: no bounds checks on the neighbours in the loop.
                 let (am, ac, ap) = (&a[ym..ym + gw], &a[yc..yc + gw], &a[yp..yp + gw]);
                 let (bm, bc, bp) = (&b[ym..ym + gw], &b[yc..yc + gw], &b[yp..yp + gw]);
                 let fr = &feed[yc..yc + gw];
-                let (ra, rb) = (&mut ra[..gw], &mut rb[..gw]);
-                let lap = |(m, c, p): (&[f32], &[f32], &[f32]), x: usize, xm: usize, xp: usize| {
-                    wx * (c[xm] + c[xp]) + wy * (m[x] + p[x]) + WD * (m[xm] + m[xp] + p[xm] + p[xp])
-                        - wc * c[x]
-                };
-                for x in 0..gw {
-                    let xm = x.saturating_sub(1);
-                    let xp = (x + 1).min(gw - 1);
-                    let (av, bv) = (ac[x], bc[x]);
+                let cell = |x: usize, xm: usize, xp: usize| {
+                    let lap = |m: &[f32], c: &[f32], p: &[f32]| {
+                        wx * (c[xm] + c[xp])
+                            + wy * (m[x] + p[x])
+                            + WD * (m[xm] + m[xp] + p[xm] + p[xp])
+                            - wc * c[x]
+                    };
+                    let (av, bv, f) = (ac[x], bc[x], fr[x]);
                     let abb = av * bv * bv;
-                    let f = fr[x];
-                    ra[x] =
-                        (av + lap((am, ac, ap), x, xm, xp) - abb + f * (1.0 - av)).clamp(0.0, 1.0);
-                    rb[x] = (bv + 0.5 * lap((bm, bc, bp), x, xm, xp) + abb - (kill + f) * bv)
-                        .clamp(0.0, 1.0);
+                    (
+                        (av + lap(am, ac, ap) - abb + f * (1.0 - av)).clamp(0.0, 1.0),
+                        (bv + 0.5 * lap(bm, bc, bp) + abb - (kill + f) * bv).clamp(0.0, 1.0),
+                    )
+                };
+                // The edge columns clamp; the rest runs over shifted slices of equal length
+                // (no bounds checks, so it vectorises) — the same arithmetic in the same order.
+                (ra[0], rb[0]) = cell(0, 0, 1.min(gw - 1));
+                let e = gw - 1;
+                (ra[e], rb[e]) = cell(e, e.saturating_sub(1), e);
+                if gw > 2 {
+                    let n = gw - 2;
+                    fn sh(s: &[f32], o: usize) -> &[f32] {
+                        &s[o..o + s.len() - 2]
+                    }
+                    let (aml, amc, amr) = (sh(am, 0), sh(am, 1), sh(am, 2));
+                    let (acl, acc, acr) = (sh(ac, 0), sh(ac, 1), sh(ac, 2));
+                    let (apl, apc, apr) = (sh(ap, 0), sh(ap, 1), sh(ap, 2));
+                    let (bml, bmc, bmr) = (sh(bm, 0), sh(bm, 1), sh(bm, 2));
+                    let (bcl, bcc, bcr) = (sh(bc, 0), sh(bc, 1), sh(bc, 2));
+                    let (bpl, bpc, bpr) = (sh(bp, 0), sh(bp, 1), sh(bp, 2));
+                    let f = sh(fr, 1);
+                    let (oa, ob) = (&mut ra[1..1 + n], &mut rb[1..1 + n]);
+                    for i in 0..n {
+                        let la = wx * (acl[i] + acr[i])
+                            + wy * (amc[i] + apc[i])
+                            + WD * (aml[i] + amr[i] + apl[i] + apr[i])
+                            - wc * acc[i];
+                        let lb = wx * (bcl[i] + bcr[i])
+                            + wy * (bmc[i] + bpc[i])
+                            + WD * (bml[i] + bmr[i] + bpl[i] + bpr[i])
+                            - wc * bcc[i];
+                        let (av, bv, fv) = (acc[i], bcc[i], f[i]);
+                        let abb = av * bv * bv;
+                        oa[i] = (av + la - abb + fv * (1.0 - av)).clamp(0.0, 1.0);
+                        ob[i] = (bv + 0.5 * lb + abb - (kill + fv) * bv).clamp(0.0, 1.0);
+                    }
                 }
             });
         std::mem::swap(&mut a, &mut na);
@@ -501,6 +531,8 @@ static ANISO_META: EffectMeta = EffectMeta {
 };
 
 /// Perona–Malik on RGB: conductance by luminance difference, 4 neighbours, λ = 0.2.
+/// The luminance is found once per pixel and the conductance once per pair of neighbours
+/// (it is the same both ways: `g(-d) == g(d)` exactly) — the same numbers as per neighbour.
 fn perona_malik(buf: &mut Vec<[f32; 3]>, w: usize, h: usize, iters: usize, k: f32, rational: bool) {
     let g = |d: f32| {
         let q = (d / k).powi(2);
@@ -511,43 +543,71 @@ fn perona_malik(buf: &mut Vec<[f32; 3]>, w: usize, h: usize, iters: usize, k: f3
         }
     };
     let mut next = buf.clone();
+    let mut l: Vec<f32> = buf.iter().map(|&c| luma(c)).collect();
+    let mut l_next = vec![0.0f32; w * h];
+    // One pass per step over bands of rows: each band finds the conductances it needs
+    // (to the right `gx[x]` between x and x + 1, down `gy` between a row and the next) and
+    // writes the new colours and their luminance for the next step.
+    const BAND: usize = 8;
     for _ in 0..iters {
-        let cur = &*buf;
-        next.par_chunks_mut(w)
+        let (cur, lum) = (&*buf, &l);
+        next.par_chunks_mut(BAND * w)
+            .zip(l_next.par_chunks_mut(BAND * w))
             .enumerate()
-            .with_min_len(4)
-            .for_each(|(y, row)| {
-                for (x, o) in row.iter_mut().enumerate() {
-                    let i = y * w + x;
-                    let c = cur[i];
-                    let lc = luma(c);
-                    let mut acc = [0.0f32; 3];
-                    let mut nb = |j: usize| {
-                        let n = cur[j];
-                        let gg = g(luma(n) - lc);
-                        for k in 0..3 {
-                            acc[k] += gg * (n[k] - c[k]);
+            .for_each(|(bi, (rows, lrows))| {
+                let y0 = bi * BAND;
+                let y1 = y0 + rows.len() / w;
+                // gy for rows y0 - 1 … y1 - 1 (those with a row below).
+                let r0 = y0.saturating_sub(1);
+                let r1 = y1.min(h - 1);
+                let mut gy = vec![0.0f32; (r1.saturating_sub(r0)) * w];
+                for r in r0..r1 {
+                    let (a, b) = (&lum[r * w..(r + 1) * w], &lum[(r + 1) * w..(r + 2) * w]);
+                    for (x, o) in gy[(r - r0) * w..(r - r0 + 1) * w].iter_mut().enumerate() {
+                        *o = g(b[x] - a[x]);
+                    }
+                }
+                let gy_at = |r: usize, x: usize| gy[(r - r0) * w + x];
+                let mut gx = vec![0.0f32; w];
+                for y in y0..y1 {
+                    let lr = &lum[y * w..(y + 1) * w];
+                    for x in 0..w - 1 {
+                        gx[x] = g(lr[x + 1] - lr[x]);
+                    }
+                    let row = &mut rows[(y - y0) * w..(y - y0 + 1) * w];
+                    let lrow = &mut lrows[(y - y0) * w..(y - y0 + 1) * w];
+                    for (x, o) in row.iter_mut().enumerate() {
+                        let i = y * w + x;
+                        let c = cur[i];
+                        let mut acc = [0.0f32; 3];
+                        let mut nb = |j: usize, gg: f32| {
+                            let n = cur[j];
+                            for k in 0..3 {
+                                acc[k] += gg * (n[k] - c[k]);
+                            }
+                        };
+                        if x > 0 {
+                            nb(i - 1, gx[x - 1]);
                         }
-                    };
-                    if x > 0 {
-                        nb(i - 1);
+                        if x + 1 < w {
+                            nb(i + 1, gx[x]);
+                        }
+                        if y > 0 {
+                            nb(i - w, gy_at(y - 1, x));
+                        }
+                        if y + 1 < h {
+                            nb(i + w, gy_at(y, x));
+                        }
+                        *o = [
+                            c[0] + 0.2 * acc[0],
+                            c[1] + 0.2 * acc[1],
+                            c[2] + 0.2 * acc[2],
+                        ];
+                        lrow[x] = luma(*o);
                     }
-                    if x + 1 < w {
-                        nb(i + 1);
-                    }
-                    if y > 0 {
-                        nb(i - w);
-                    }
-                    if y + 1 < h {
-                        nb(i + w);
-                    }
-                    *o = [
-                        c[0] + 0.2 * acc[0],
-                        c[1] + 0.2 * acc[1],
-                        c[2] + 0.2 * acc[2],
-                    ];
                 }
             });
+        std::mem::swap(&mut l, &mut l_next);
         std::mem::swap(buf, &mut next);
     }
 }
@@ -1012,9 +1072,157 @@ impl Effect for PredatorPrey {
 
 #[cfg(test)]
 mod tests {
+    use super::super::luma;
     use crate::{Category, EffectCtx, registry};
     use gc_core::Image;
     use gc_core::params::defaults;
+    use rayon::prelude::*;
+
+    /// The plain form: one step over the whole field at a time.
+    fn gray_scott_plain(
+        gw: usize,
+        gh: usize,
+        feed: &[f32],
+        kill: f32,
+        steps: usize,
+        mut b: Vec<f32>,
+        (wx, wy): (f32, f32),
+    ) -> Vec<f32> {
+        let mut a: Vec<f32> = b.iter().map(|v| 1.0 - (v * 2.0).min(0.5)).collect();
+        const WD: f32 = 0.05;
+        let wc = 2.0 * wx + 2.0 * wy + 4.0 * WD;
+        for _ in 0..steps {
+            let (mut na, mut nb) = (a.clone(), b.clone());
+            for y in 0..gh {
+                for x in 0..gw {
+                    let at = |f: &[f32], dx: isize, dy: isize| {
+                        let xx = (x as isize + dx).clamp(0, gw as isize - 1) as usize;
+                        let yy = (y as isize + dy).clamp(0, gh as isize - 1) as usize;
+                        f[yy * gw + xx]
+                    };
+                    let lap = |f: &[f32]| {
+                        wx * (at(f, -1, 0) + at(f, 1, 0))
+                            + wy * (at(f, 0, -1) + at(f, 0, 1))
+                            + WD * (at(f, -1, -1) + at(f, 1, -1) + at(f, -1, 1) + at(f, 1, 1))
+                            - wc * at(f, 0, 0)
+                    };
+                    let i = y * gw + x;
+                    let (av, bv) = (a[i], b[i]);
+                    let abb = av * bv * bv;
+                    let f = feed[i];
+                    na[i] = (av + lap(&a) - abb + f * (1.0 - av)).clamp(0.0, 1.0);
+                    nb[i] = (bv + 0.5 * lap(&b) + abb - (kill + f) * bv).clamp(0.0, 1.0);
+                }
+            }
+            (a, b) = (na, nb);
+        }
+        b
+    }
+
+    /// The plain form: every neighbour on its own.
+    fn perona_malik_plain(
+        buf: &mut Vec<[f32; 3]>,
+        w: usize,
+        h: usize,
+        iters: usize,
+        k: f32,
+        rational: bool,
+    ) {
+        let g = |d: f32| {
+            let q = (d / k).powi(2);
+            if rational {
+                1.0 / (1.0 + q)
+            } else {
+                (-q).exp()
+            }
+        };
+        let mut next = buf.clone();
+        for _ in 0..iters {
+            let cur = &*buf;
+            next.par_chunks_mut(w)
+                .enumerate()
+                .with_min_len(4)
+                .for_each(|(y, row)| {
+                    for (x, o) in row.iter_mut().enumerate() {
+                        let i = y * w + x;
+                        let c = cur[i];
+                        let lc = luma(c);
+                        let mut acc = [0.0f32; 3];
+                        let mut nb = |j: usize| {
+                            let n = cur[j];
+                            let gg = g(luma(n) - lc);
+                            for k in 0..3 {
+                                acc[k] += gg * (n[k] - c[k]);
+                            }
+                        };
+                        if x > 0 {
+                            nb(i - 1);
+                        }
+                        if x + 1 < w {
+                            nb(i + 1);
+                        }
+                        if y > 0 {
+                            nb(i - w);
+                        }
+                        if y + 1 < h {
+                            nb(i + w);
+                        }
+                        *o = [
+                            c[0] + 0.2 * acc[0],
+                            c[1] + 0.2 * acc[1],
+                            c[2] + 0.2 * acc[2],
+                        ];
+                    }
+                });
+            std::mem::swap(buf, &mut next);
+        }
+    }
+
+    #[test]
+    fn shared_conductances_match_the_plain_diffusion_exactly() {
+        for (w, h, rational) in [(23, 17, false), (9, 31, true)] {
+            let mut r = 11u32;
+            let mut rnd = || {
+                r ^= r << 13;
+                r ^= r >> 17;
+                r ^= r << 5;
+                (r % 1000) as f32 / 1000.0
+            };
+            let buf: Vec<[f32; 3]> = (0..w * h).map(|_| [rnd(), rnd(), rnd()]).collect();
+            let (mut fast, mut plain) = (buf.clone(), buf);
+            super::perona_malik(&mut fast, w, h, 7, 0.1, rational);
+            perona_malik_plain(&mut plain, w, h, 7, 0.1, rational);
+            let bits = |v: &[[f32; 3]]| v.iter().flatten().map(|f| f.to_bits()).collect::<Vec<_>>();
+            assert_eq!(bits(&fast), bits(&plain), "{w}x{h}");
+        }
+    }
+
+    #[test]
+    fn fast_reaction_diffusion_matches_the_plain_one_exactly() {
+        // Narrow and odd sizes (the edge columns take the slow path).
+        for (gw, gh, steps) in [(37, 53, 29), (12, 9, 5), (64, 40, 17)] {
+            let n = gw * gh;
+            let mut r = 7u32;
+            let mut rnd = || {
+                r ^= r << 13;
+                r ^= r >> 17;
+                r ^= r << 5;
+                (r % 1000) as f32 / 1000.0
+            };
+            let b0: Vec<f32> = (0..n)
+                .map(|_| if rnd() < 0.1 { 0.5 } else { 0.0 })
+                .collect();
+            let feed: Vec<f32> = (0..n).map(|_| 0.03 + rnd() * 0.02).collect();
+            let fast = super::gray_scott(gw, gh, &feed, 0.06, steps, b0.clone(), (0.2, 0.15));
+            let plain = gray_scott_plain(gw, gh, &feed, 0.06, steps, b0, (0.2, 0.15));
+            assert!(
+                fast.iter()
+                    .zip(&plain)
+                    .all(|(a, b)| a.to_bits() == b.to_bits()),
+                "{gw}x{gh}, {steps} steps"
+            );
+        }
+    }
 
     #[test]
     fn growth_effects_change_the_picture() {

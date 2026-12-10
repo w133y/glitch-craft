@@ -716,27 +716,35 @@ static FLOW_META: EffectMeta = EffectMeta {
     ],
 };
 
-/// A segment of colour `paint` = [r, g, b, alpha] into the accumulation buffer (rgb·a, a).
-fn stamp_color(
-    acc: &mut [[f32; 4]],
-    w: usize,
-    h: usize,
+/// A segment of colour `paint` = [r, g, b, alpha].
+struct Seg {
     a: (f32, f32),
     b: (f32, f32),
-    r: f32,
     paint: [f32; 4],
-) {
-    let (col, alpha) = ([paint[0], paint[1], paint[2]], paint[3]);
+}
+
+/// The rows a segment of radius `r` touches.
+fn seg_rows(sg: &Seg, h: usize, r: f32) -> (usize, usize) {
+    let y0 = (sg.a.1.min(sg.b.1) - r - 1.0).max(0.0) as usize;
+    let y1 = ((sg.a.1.max(sg.b.1) + r + 1.0).max(0.0) as usize).min(h - 1);
+    (y0, y1)
+}
+
+/// The part of a segment in rows `row0…` of the accumulation buffer (rgb·a, a); `acc` holds
+/// those rows only.
+fn stamp_rows(acc: &mut [[f32; 4]], w: usize, h: usize, row0: usize, sg: &Seg, r: f32) {
+    let (a, b) = (sg.a, sg.b);
+    let (col, alpha) = ([sg.paint[0], sg.paint[1], sg.paint[2]], sg.paint[3]);
     let x0 = (a.0.min(b.0) - r - 1.0).max(0.0) as usize;
     let x1 = ((a.0.max(b.0) + r + 1.0).max(0.0) as usize).min(w - 1);
-    let y0 = (a.1.min(b.1) - r - 1.0).max(0.0) as usize;
-    let y1 = ((a.1.max(b.1) + r + 1.0).max(0.0) as usize).min(h - 1);
-    for y in y0..=y1 {
+    let (y0, y1) = seg_rows(sg, h, r);
+    let row1 = row0 + acc.len() / w;
+    for y in y0.max(row0)..=y1.min(row1.saturating_sub(1)) {
         for x in x0..=x1 {
             let d = seg_dist((x as f32 + 0.5, y as f32 + 0.5), a, b);
             let v = (1.0 - smoothstep(r * 0.3, r, d)) * alpha;
             if v > 0.0 {
-                let o = &mut acc[y * w + x];
+                let o = &mut acc[(y - row0) * w + x];
                 o[0] += col[0] * v;
                 o[1] += col[1] * v;
                 o[2] += col[2] * v;
@@ -744,6 +752,28 @@ fn stamp_color(
             }
         }
     }
+}
+
+/// All segments, in order, into the accumulation buffer. Bands of rows run in parallel, each
+/// taking the segments that reach it in their order: every pixel adds up the same numbers in
+/// the same order as one segment after another would.
+fn stamp_all(acc: &mut [[f32; 4]], w: usize, h: usize, segs: &[Seg], r: f32) {
+    const BAND: usize = 16;
+    let mut buckets: Vec<Vec<u32>> = vec![Vec::new(); h.div_ceil(BAND)];
+    for (k, sg) in segs.iter().enumerate() {
+        let (y0, y1) = seg_rows(sg, h, r);
+        for b in &mut buckets[y0 / BAND..=y1 / BAND] {
+            b.push(k as u32);
+        }
+    }
+    acc.par_chunks_mut(BAND * w)
+        .zip(buckets.par_iter())
+        .enumerate()
+        .for_each(|(bi, (rows, idx))| {
+            for &k in idx {
+                stamp_rows(rows, w, h, bi * BAND, &segs[k as usize], r);
+            }
+        });
 }
 
 impl Effect for ParticleFlow {
@@ -796,7 +826,7 @@ impl Effect for ParticleFlow {
         let mode = p.text("color");
         let pal = ramp_colors(ctx.palette);
         let mut rng = Rng::new(seed ^ 0xF10);
-        let mut acc = vec![[0.0f32; 4]; w * h];
+        let mut segs = Vec::with_capacity(n * steps);
         for i in 0..n {
             let (mut x, mut y) = (rng.f() * wf, rng.f() * hf);
             let ph = rgb3(src.sample(x, y));
@@ -815,18 +845,16 @@ impl Effect for ParticleFlow {
                 let dash = 0.5 + 0.5 * (TAU * (s as f32 / 14.0 + off - t)).cos();
                 let fade = (1.0 - s as f32 / steps as f32).sqrt();
                 let alpha = (0.2 + 0.8 * dash) * fade * 0.6;
-                stamp_color(
-                    &mut acc,
-                    w,
-                    h,
-                    (x, y),
-                    (nx, ny),
-                    r,
-                    [col[0], col[1], col[2], alpha],
-                );
+                segs.push(Seg {
+                    a: (x, y),
+                    b: (nx, ny),
+                    paint: [col[0], col[1], col[2], alpha],
+                });
                 (x, y) = (nx, ny);
             }
         }
+        let mut acc = vec![[0.0f32; 4]; w * h];
+        stamp_all(&mut acc, w, h, &segs, r);
         let bg = p.text("background");
         render(img, |x, y| {
             let i = y as usize * w + x as usize;
@@ -1453,6 +1481,36 @@ mod tests {
     use crate::{Category, EffectCtx, registry};
     use gc_core::Image;
     use gc_core::params::defaults;
+
+    #[test]
+    fn banded_stamping_adds_up_exactly_like_one_segment_after_another() {
+        let (w, h, r) = (61, 50, 2.7);
+        let mut s = 5u32;
+        let mut rnd = || {
+            s ^= s << 13;
+            s ^= s >> 17;
+            s ^= s << 5;
+            (s % 10_000) as f32 / 10_000.0
+        };
+        let segs: Vec<super::Seg> = (0..900)
+            .map(|_| {
+                let a = (rnd() * w as f32, rnd() * h as f32);
+                super::Seg {
+                    a,
+                    b: (a.0 + rnd() * 8.0 - 4.0, a.1 + rnd() * 8.0 - 4.0),
+                    paint: [rnd(), rnd(), rnd(), rnd()],
+                }
+            })
+            .collect();
+        let mut plain = vec![[0.0f32; 4]; w * h];
+        for sg in &segs {
+            super::stamp_rows(&mut plain, w, h, 0, sg, r);
+        }
+        let mut banded = vec![[0.0f32; 4]; w * h];
+        super::stamp_all(&mut banded, w, h, &segs, r);
+        let bits = |v: &[[f32; 4]]| v.iter().flatten().map(|f| f.to_bits()).collect::<Vec<_>>();
+        assert_eq!(bits(&banded), bits(&plain));
+    }
 
     #[test]
     fn generators_draw_and_moving_ones_loop() {
