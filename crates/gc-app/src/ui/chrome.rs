@@ -271,9 +271,21 @@ pub fn options(ui: &mut egui::Ui, s: &mut Shell) {
             tool_options(ui, s);
             layer_options(ui, s);
         }
+        // When the tool options leave too little room, the right side shows icons only
+        // (the full width is remembered, so the words come back once there is room).
+        let full_id = egui::Id::unique("options-right-full");
+        let full = ui.ctx().data(|d| d.get_temp::<f32>(full_id)).unwrap_or(0.0);
+        let compact = ui.available_width() < full;
+        let word = |icon: &str, text: String| {
+            if compact {
+                icon.to_owned()
+            } else {
+                format!("{icon} {text}")
+            }
+        };
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
-                .button(format!("🔍 {}", s.tr("cmd-open")))
+                .button(word("🔍", s.tr("cmd-open")))
                 .on_hover_text(s.tr("cmd-open-tip"))
                 .clicked()
             {
@@ -283,7 +295,7 @@ pub fn options(ui: &mut egui::Ui, s: &mut Shell) {
             let lib = ui
                 .add_enabled(
                     s.tab().is_some(),
-                    egui::Button::new(format!("⊞ {}", s.tr("lib-open"))).selected(open),
+                    egui::Button::new(word("⊞", s.tr("lib-open"))).selected(open),
                 )
                 .on_hover_text(s.tr("lib-open-tip"));
             super::tour::mark(s, super::tour::LIBRARY, lib.rect.expand(3.0));
@@ -296,15 +308,19 @@ pub fn options(ui: &mut egui::Ui, s: &mut Shell) {
                 }
             }
             ui.separator();
-            zoom(ui, s);
+            zoom(ui, s, compact);
             ui.separator();
-            compare_and_random(ui, s);
+            compare_and_random(ui, s, &word);
+            if !compact {
+                let w = ui.min_rect().width();
+                ui.ctx().data_mut(|d| d.insert_temp(full_id, w));
+            }
         });
     });
 }
 
 /// Zoom (in a right-to-left layout — hence the reverse order).
-fn zoom(ui: &mut egui::Ui, s: &mut Shell) {
+fn zoom(ui: &mut egui::Ui, s: &mut Shell, compact: bool) {
     let rect = ui
         .ctx()
         .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("canvas-rect")));
@@ -325,7 +341,9 @@ fn zoom(ui: &mut egui::Ui, s: &mut Shell) {
         {
             step = Some(false);
         }
-        ui.label(s.tr("opt-zoom"));
+        if !compact {
+            ui.label(s.tr("opt-zoom"));
+        }
         if let Some(t) = s.tab_mut() {
             if let (Some(up), Some(r)) = (step, rect) {
                 t.view.zoom_at(t.view.step(up), r.center(), r);
@@ -340,12 +358,12 @@ fn zoom(ui: &mut egui::Ui, s: &mut Shell) {
     });
 }
 
-fn compare_and_random(ui: &mut egui::Ui, s: &mut Shell) {
+fn compare_and_random(ui: &mut egui::Ui, s: &mut Shell, word: &dyn Fn(&str, String) -> String) {
     let on = s.compare.is_some();
     if ui
         .add_enabled(
             s.tab().is_some(),
-            egui::Button::new(format!("🔲 {}", s.tr("opt-compare"))).selected(on),
+            egui::Button::new(word("🔲", s.tr("opt-compare"))).selected(on),
         )
         .on_hover_text(s.tr("opt-compare-tip"))
         .clicked()
@@ -363,7 +381,7 @@ fn compare_and_random(ui: &mut egui::Ui, s: &mut Shell) {
     if ui
         .add_enabled(
             can_random,
-            egui::Button::new(format!("🎲 {}", s.tr("opt-random"))),
+            egui::Button::new(word("🎲", s.tr("opt-random"))),
         )
         .on_hover_text(s.tr("opt-random-tip"))
         .on_disabled_hover_text(s.tr("opt-random-tip"))

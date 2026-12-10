@@ -226,39 +226,116 @@ impl Align {
         }
     }
 
+    /// The tip when several layers are aligned to each other.
+    pub fn key_selection(self) -> &'static str {
+        match self {
+            Align::Left => "align-sel-left",
+            Align::CenterX => "align-sel-center-x",
+            Align::Right => "align-sel-right",
+            Align::Top => "align-sel-top",
+            Align::CenterY => "align-sel-center-y",
+            Align::Bottom => "align-sel-bottom",
+        }
+    }
+
     /// The whole-pixel shift that puts `lo…hi` in place on a `w`×`h` canvas.
     pub fn shift(self, lo: [f32; 2], hi: [f32; 2], w: f32, h: f32) -> (i32, i32) {
+        self.shift_in(lo, hi, [0.0, 0.0], [w, h])
+    }
+
+    /// The whole-pixel shift that puts `lo…hi` in place inside the area `a0…a1`.
+    pub fn shift_in(self, lo: [f32; 2], hi: [f32; 2], a0: [f32; 2], a1: [f32; 2]) -> (i32, i32) {
         let d = match self {
-            Align::Left => (-lo[0], 0.0),
-            Align::CenterX => ((w - lo[0] - hi[0]) * 0.5, 0.0),
-            Align::Right => (w - hi[0], 0.0),
-            Align::Top => (0.0, -lo[1]),
-            Align::CenterY => (0.0, (h - lo[1] - hi[1]) * 0.5),
-            Align::Bottom => (0.0, h - hi[1]),
+            Align::Left => (a0[0] - lo[0], 0.0),
+            Align::CenterX => ((a0[0] + a1[0] - lo[0] - hi[0]) * 0.5, 0.0),
+            Align::Right => (a1[0] - hi[0], 0.0),
+            Align::Top => (0.0, a0[1] - lo[1]),
+            Align::CenterY => (0.0, (a0[1] + a1[1] - lo[1] - hi[1]) * 0.5),
+            Align::Bottom => (0.0, a1[1] - hi[1]),
         };
         (d.0.round() as i32, d.1.round() as i32)
     }
 }
 
-/// Align the selected layer to the canvas (one history step).
+/// A layer's box: id, top-left, bottom-right (document px).
+type Boxed = (LayerId, [f32; 2], [f32; 2]);
+
+/// The selected unlocked layers that have a box (pictures, text, shapes, effect results).
+fn selected_boxes(t: &DocTab) -> Vec<Boxed> {
+    let (w, h) = (t.doc.width, t.doc.height);
+    t.targets()
+        .into_iter()
+        .filter(|&id| !t.is_locked(id))
+        .filter_map(|id| {
+            let c = super::tools::frame_of(t.doc.find(id)?, w, h)?;
+            let (lo, hi) = bounds(&c);
+            Some((id, lo, hi))
+        })
+        .collect()
+}
+
+/// The shifts that align one box to the canvas, or several to their common bounds.
+pub fn align_moves(boxes: &[Boxed], a: Align, w: f32, h: f32) -> Vec<(LayerId, i32, i32)> {
+    let (a0, a1) = if boxes.len() >= 2 {
+        let c: Vec<[f32; 2]> = boxes.iter().flat_map(|b| [b.1, b.2]).collect();
+        bounds(&c)
+    } else {
+        ([0.0, 0.0], [w, h])
+    };
+    boxes
+        .iter()
+        .map(|&(id, lo, hi)| {
+            let (dx, dy) = a.shift_in(lo, hi, a0, a1);
+            (id, dx, dy)
+        })
+        .collect()
+}
+
+/// The shifts that space three or more boxes evenly between the outer two, keeping
+/// equal gaps along x (`horizontal`) or y.
+pub fn distribute_moves(boxes: &[Boxed], horizontal: bool) -> Vec<(LayerId, i32, i32)> {
+    if boxes.len() < 3 {
+        return Vec::new();
+    }
+    let k = usize::from(!horizontal);
+    let mut order: Vec<&Boxed> = boxes.iter().collect();
+    order.sort_by(|a, b| (a.1[k] + a.2[k]).total_cmp(&(b.1[k] + b.2[k])));
+    let start = order.iter().map(|b| b.1[k]).fold(f32::MAX, f32::min);
+    let end = order.iter().map(|b| b.2[k]).fold(f32::MIN, f32::max);
+    let sizes: f32 = order.iter().map(|b| b.2[k] - b.1[k]).sum();
+    let gap = (end - start - sizes) / (order.len() - 1) as f32;
+    let mut at = order[0].1[k];
+    let last = order.len() - 1;
+    order
+        .iter()
+        .enumerate()
+        .map(|(i, &&(id, lo, hi))| {
+            // The outer two stay; the rest follow at equal gaps.
+            let d = if i == 0 || i == last {
+                0
+            } else {
+                (at - lo[k]).round() as i32
+            };
+            at += hi[k] - lo[k] + gap;
+            if horizontal { (id, d, 0) } else { (id, 0, d) }
+        })
+        .collect()
+}
+
+/// Align the selected layer to the canvas, or several selected layers to each other
+/// (one history step).
 pub fn align_selected(s: &mut Shell, a: Align) -> bool {
     let Some(t) = s.tab_mut() else { return false };
-    let Some(l) = t.selected.and_then(|id| t.doc.find(id)) else {
-        return false;
-    };
-    let Some(c) = super::tools::layer_frame(l) else {
-        return false;
-    };
-    let (lo, hi) = bounds(&c);
-    let (dx, dy) = a.shift(lo, hi, t.doc.width as f32, t.doc.height as f32);
-    if (dx, dy) == (0, 0) {
-        return false;
-    }
-    let ok = t.nudge(dx, dy);
-    if ok {
-        t.commit_edit();
-    }
-    ok
+    let boxes = selected_boxes(t);
+    let moves = align_moves(&boxes, a, t.doc.width as f32, t.doc.height as f32);
+    t.shift_layers(&moves, "Align")
+}
+
+/// Space three or more selected layers evenly (one history step).
+pub fn distribute_selected(s: &mut Shell, horizontal: bool) -> bool {
+    let Some(t) = s.tab_mut() else { return false };
+    let moves = distribute_moves(&selected_boxes(t), horizontal);
+    t.shift_layers(&moves, "Distribute")
 }
 
 /// A small button with a drawn icon: a line (the canvas edge or centre) and a box against it.
@@ -321,23 +398,62 @@ fn align_button(ui: &mut egui::Ui, a: Align, tip: String) -> egui::Response {
     resp
 }
 
-/// "Move" options: align the selected picture, text or shape to the canvas.
+/// A small button with three boxes at equal gaps, in a row or a column.
+fn distribute_button(ui: &mut egui::Ui, horizontal: bool, tip: String) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(22.0, 20.0), egui::Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &tip));
+    let resp = resp.on_hover_text(tip);
+    let vis = ui.style().interact(&resp);
+    ui.painter()
+        .rect_filled(rect, 3.0, vis.weak_bg_fill.gamma_multiply(0.8));
+    let c = rect.shrink(4.0);
+    let col = vis.fg_stroke.color;
+    let line = Stroke::new(1.2, theme::SNAP);
+    for i in 0..3 {
+        let f = i as f32 / 2.0;
+        let r = if horizontal {
+            let x = c.left() + 2.0 + f * (c.width() - 4.0);
+            ui.painter()
+                .line_segment([pos2(x, c.top()), pos2(x, c.bottom())], line);
+            Rect::from_center_size(pos2(x, c.center().y), egui::vec2(3.0, c.height() * 0.6))
+        } else {
+            let y = c.top() + 2.0 + f * (c.height() - 4.0);
+            ui.painter()
+                .line_segment([pos2(c.left(), y), pos2(c.right(), y)], line);
+            Rect::from_center_size(pos2(c.center().x, y), egui::vec2(c.width() * 0.6, 3.0))
+        };
+        ui.painter().rect_filled(r, 0.5, col);
+    }
+    resp
+}
+
+/// "Move" options: align the selected layer to the canvas, or several selected layers to
+/// each other and space them evenly.
 pub fn align_bar(ui: &mut egui::Ui, s: &mut Shell) {
-    let movable = s.tab().is_some_and(|t| {
-        t.selected
-            .and_then(|id| t.doc.find(id))
-            .is_some_and(|l| super::tools::layer_frame(l).is_some())
-            && !t.selected.is_some_and(|id| t.is_locked(id))
-    });
-    if !movable {
+    let n = s.tab().map_or(0, |t| selected_boxes(t).len());
+    if n == 0 {
         return;
     }
-    ui.label(s.tr("align-to-canvas"));
+    let many = n >= 2;
+    ui.label(s.tr(if many {
+        "align-to-selection"
+    } else {
+        "align-to-canvas"
+    }));
     ui.spacing_mut().item_spacing.x = 2.0;
     for a in Align::ALL {
-        let tip = s.tr(a.key());
+        let tip = s.tr(if many { a.key_selection() } else { a.key() });
         if align_button(ui, a, tip).clicked() {
             align_selected(s, a);
+        }
+    }
+    if n >= 3 {
+        ui.add_space(6.0);
+        for horizontal in [true, false] {
+            let tip = s.tr(if horizontal { "dist-h" } else { "dist-v" });
+            if distribute_button(ui, horizontal, tip).clicked() {
+                distribute_selected(s, horizontal);
+            }
         }
     }
     ui.spacing_mut().item_spacing.x = 8.0;
@@ -394,5 +510,29 @@ mod tests {
         assert_eq!(Align::Right.shift(lo, hi, 100.0, 80.0), (50, 0));
         assert_eq!(Align::Bottom.shift(lo, hi, 100.0, 80.0), (0, 40));
         assert_eq!(Align::CenterY.shift(lo, hi, 100.0, 80.0), (0, 10));
+    }
+
+    #[test]
+    fn several_boxes_align_to_their_common_bounds_and_spread_evenly() {
+        let ids: Vec<LayerId> = vec![1, 2, 3];
+        let boxes = vec![
+            (ids[0], [10.0, 10.0], [30.0, 20.0]),
+            (ids[1], [50.0, 40.0], [60.0, 90.0]),
+            (ids[2], [100.0, 0.0], [140.0, 10.0]),
+        ];
+        // To each other: the common box is 10…140 × 0…90, not the canvas.
+        let m = align_moves(&boxes, Align::Left, 1000.0, 1000.0);
+        assert_eq!(m, vec![(ids[0], 0, 0), (ids[1], -40, 0), (ids[2], -90, 0)]);
+        let m = align_moves(&boxes, Align::Bottom, 1000.0, 1000.0);
+        assert_eq!(m, vec![(ids[0], 0, 70), (ids[1], 0, 0), (ids[2], 0, 80)]);
+        // One box goes to the canvas.
+        let m = align_moves(&boxes[..1], Align::Right, 100.0, 100.0);
+        assert_eq!(m, vec![(ids[0], 70, 0)]);
+        // Widths 20 + 10 + 40 in 10…140 leave 60 for two gaps of 30: the middle box
+        // goes to 60…70.
+        let m = distribute_moves(&boxes, true);
+        assert_eq!(m, vec![(ids[0], 0, 0), (ids[1], 10, 0), (ids[2], 0, 0)]);
+        // Two boxes have nothing to spread.
+        assert!(distribute_moves(&boxes[..2], false).is_empty());
     }
 }

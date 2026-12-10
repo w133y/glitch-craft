@@ -556,29 +556,37 @@ impl DocTab {
             Some(LayerKind::Effect(_)) => "Move effect",
             _ => return false,
         };
-        let (w, h) = (self.doc.width as f32, self.doc.height as f32);
+        let (w, h) = (self.doc.width, self.doc.height);
         if self.check_locked(id) {
             return false;
         }
         self.begin_edit_as(id, label);
-        match self.doc.find_mut(id).map(|l| &mut l.kind) {
-            Some(LayerKind::Image(im)) => {
-                im.x += dx;
-                im.y += dy;
-            }
-            Some(LayerKind::Text(t)) => {
-                t.x += dx as f32;
-                t.y += dy as f32;
-            }
-            Some(LayerKind::Path(p)) => p.translate(dx as f32, dy as f32),
-            // The result moves by whole document pixels; stored as fractions of the canvas.
-            Some(LayerKind::Effect(e)) => {
-                e.place.x = ((e.place.x * w).round() + dx as f32) / w;
-                e.place.y = ((e.place.y * h).round() + dy as f32) / h;
-            }
-            _ => {}
+        if let Some(l) = self.doc.find_mut(id) {
+            move_layer(l, dx, dy, w, h);
         }
         true
+    }
+
+    /// Move several layers at once, each by its own shift (one history step).
+    pub fn shift_layers(&mut self, moves: &[(LayerId, i32, i32)], label: &str) -> bool {
+        self.commit_edit();
+        let (w, h) = (self.doc.width, self.doc.height);
+        let cmds: Vec<Box<dyn Command>> = moves
+            .iter()
+            .filter(|m| (m.1, m.2) != (0, 0) && !self.is_locked(m.0))
+            .filter_map(|&(id, dx, dy)| {
+                let mut l = self.doc.find(id)?.clone();
+                move_layer(&mut l, dx, dy, w, h);
+                Some(Box::new(ReplaceLayer::new(l, label)) as Box<dyn Command>)
+            })
+            .collect();
+        if cmds.is_empty() {
+            return false;
+        }
+        self.push(Box::new(Batch {
+            label: label.into(),
+            cmds,
+        }))
     }
 
     /// "🎲": an effect — new random parameters and palette; a group — a variation of all effects in it.
@@ -759,6 +767,28 @@ impl DocTab {
             self.select_only(id);
         }
         ok
+    }
+}
+
+/// Move a picture, text, path or effect result by whole document pixels on a `w`×`h` canvas.
+pub(crate) fn move_layer(l: &mut Layer, dx: i32, dy: i32, w: u32, h: u32) {
+    let (w, h) = (w as f32, h as f32);
+    match &mut l.kind {
+        LayerKind::Image(im) => {
+            im.x += dx;
+            im.y += dy;
+        }
+        LayerKind::Text(t) => {
+            t.x += dx as f32;
+            t.y += dy as f32;
+        }
+        LayerKind::Path(p) => p.translate(dx as f32, dy as f32),
+        // The result moves by whole document pixels; stored as fractions of the canvas.
+        LayerKind::Effect(e) => {
+            e.place.x = ((e.place.x * w).round() + dx as f32) / w;
+            e.place.y = ((e.place.y * h).round() + dy as f32) / h;
+        }
+        _ => {}
     }
 }
 
@@ -1002,6 +1032,27 @@ mod tests {
             LayerKind::Effect(e) => assert_eq!((e.place.x, e.place.y), (0.1, -0.1)),
             _ => panic!(),
         }
+    }
+
+    #[test]
+    fn several_layers_shift_in_one_step_and_undo_together() {
+        let mut t = DocTab::new(Document::new(Image::new(100, 60)), "t");
+        let a = t.place_image(Image::new(20, 10), "a");
+        let b = t.place_image(Image::new(10, 10), "b");
+        let pos = |t: &DocTab, id| match &t.doc.find(id).unwrap().kind {
+            LayerKind::Image(im) => (im.x, im.y),
+            _ => panic!(),
+        };
+        let steps = t.history.position();
+        assert!(t.shift_layers(&[(a, -5, 0), (b, 0, 7)], "Align"));
+        assert_eq!((pos(&t, a), pos(&t, b)), ((35, 25), (45, 32)));
+        assert_eq!(t.history.position(), steps + 1);
+        assert_eq!(t.history.labels().last().unwrap(), "Align");
+        t.undo();
+        assert_eq!((pos(&t, a), pos(&t, b)), ((40, 25), (45, 25)));
+        // Nothing to move — no step.
+        assert!(!t.shift_layers(&[(a, 0, 0)], "Align"));
+        assert_eq!(t.history.position(), steps);
     }
 
     fn render(doc: &Document) -> Image {

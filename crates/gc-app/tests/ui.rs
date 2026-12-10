@@ -3531,6 +3531,62 @@ fn moved_layers_snap_to_the_canvas_unless_ctrl_is_held_and_align_buttons_work() 
     assert_eq!(pos(&h).0, 380);
     settle(&mut h);
     snap(&mut h, "57-align-bar");
+    // Three selected layers align to each other and spread evenly.
+    let first = h.state().shell.tab().unwrap().selected.unwrap();
+    h.state_mut().shell.tab_mut().unwrap().nudge(-300, 40);
+    h.state_mut().shell.tab_mut().unwrap().commit_edit();
+    let mut ids = vec![first];
+    for (w, hh) in [(60, 60), (100, 30)] {
+        let png = out_dir().join(format!("test-snap-{w}.png"));
+        Image::from_pixel(w, hh, image::Rgba([60, 200, 120, 255]))
+            .save(&png)
+            .unwrap();
+        h.state_mut().shell.place_image_path(&png);
+        std::fs::remove_file(&png).ok();
+        ids.push(h.state().shell.tab().unwrap().selected.unwrap());
+    }
+    {
+        let t = h.state_mut().shell.tab_mut().unwrap();
+        t.select_only(ids[0]);
+        t.toggle_selected(ids[1]);
+        t.toggle_selected(ids[2]);
+    }
+    h.run_steps(2);
+    let at = |h: &Harness<'static, GlitchApp>, id| match &h
+        .state()
+        .shell
+        .tab()
+        .unwrap()
+        .doc
+        .find(id)
+        .unwrap()
+        .kind
+    {
+        gc_core::LayerKind::Image(im) => (im.x, im.y),
+        _ => panic!("not an image layer"),
+    };
+    // 200×120 at (80, 40), 60×60 at (450, 290), 100×30 at (430, 305).
+    assert_eq!(at(&h, ids[0]), (80, 40));
+    h.get_by_label("Align top edges").click();
+    h.run_steps(2);
+    assert!(ids.iter().all(|&id| at(&h, id).1 == 40));
+    // The canvas buttons are gone while several layers are selected.
+    assert!(
+        h.query_by_label("Align to the top edge of the canvas")
+            .is_none()
+    );
+    h.get_by_label("Space evenly across").click();
+    h.run_steps(2);
+    // 80…530 holds 200 + 60 + 100: two gaps of 45. The 100-wide one is the rightmost.
+    assert_eq!(at(&h, ids[0]).0, 80);
+    assert_eq!(at(&h, ids[1]).0, 325);
+    assert_eq!(at(&h, ids[2]).0, 430);
+    // One undo puts the spacing back.
+    h.state_mut().shell.tab_mut().unwrap().undo();
+    assert_eq!(at(&h, ids[1]).0, 450);
+    h.state_mut().shell.tab_mut().unwrap().redo();
+    settle(&mut h);
+    snap(&mut h, "60-align-selection");
 }
 
 /// The ◆ next to a slider adds a key on the current frame; two keys animate the value

@@ -173,7 +173,7 @@ fn movable_pos(l: &gc_core::Layer, w: u32, h: u32) -> Option<(i32, i32)> {
 }
 
 /// [`layer_frame`], and for an effect layer the canvas where its result is drawn.
-fn frame_of(l: &gc_core::Layer, w: u32, h: u32) -> Option<[[f32; 2]; 4]> {
+pub(super) fn frame_of(l: &gc_core::Layer, w: u32, h: u32) -> Option<[[f32; 2]; 4]> {
     if let LayerKind::Effect(e) = &l.kind {
         let (wf, hf) = (w as f32, h as f32);
         let c = [[0.0, 0.0], [wf, 0.0], [wf, hf], [0.0, hf]];
