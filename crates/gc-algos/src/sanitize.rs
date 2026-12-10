@@ -36,6 +36,10 @@ fn sanitize_in(layers: &mut Vec<Layer>, warnings: &mut Vec<String>) {
                 e.pre.clamp();
                 e.post.clamp();
                 e.place.clamp();
+                let valid = crate::anim::targets(e);
+                crate::anim::sanitize_tracks(&mut e.motion.tracks, |t| {
+                    t == gc_core::TIME_TARGET || valid.iter().any(|v| v == t)
+                });
             }
             LayerKind::Adjustment(a) => a.clamp(),
             LayerKind::Group { children, .. } => sanitize_in(children, warnings),
@@ -49,6 +53,8 @@ fn sanitize_in(layers: &mut Vec<Layer>, warnings: &mut Vec<String>) {
         if let Some(s) = &mut l.style {
             s.sanitize();
         }
+        let valid = crate::anim::layer_targets(&l.kind);
+        crate::anim::sanitize_tracks(&mut l.tracks, |t| valid.contains(&t));
         true
     });
 }

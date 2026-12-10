@@ -3672,6 +3672,106 @@ fn keyframe_buttons_animate_a_parameter_along_a_curve() {
     snap(&mut h, "58-keyframes");
 }
 
+/// A picture layer gets keys on X from the Inspector; the frames between follow the curve,
+/// and dragging the layer moves its whole path.
+#[test]
+fn picture_layers_animate_with_keys_and_move_with_their_path() {
+    use egui::Modifiers;
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    let png = out_dir().join("test-keys-pic.png");
+    Image::from_pixel(200, 120, image::Rgba([250, 120, 60, 255]))
+        .save(&png)
+        .unwrap();
+    h.state_mut().shell.place_image_path(&png);
+    std::fs::remove_file(&png).ok();
+    let id = h.state().shell.tab().unwrap().selected.unwrap();
+    show_panel(&mut h, gc_app::ui::Panel::Inspector);
+    h.state_mut().shell.tool = gc_app::Tool::Move;
+    settle(&mut h);
+    let layer = |h: &Harness<'static, GlitchApp>| {
+        h.state().shell.tab().unwrap().doc.find(id).unwrap().clone()
+    };
+    const ADD: &str = "Add a key on this frame (the parameter starts to animate)";
+    scroll_to(&mut h, "Keyframes", egui::pos2(1240.0, 300.0), 530.0);
+    h.get_by_label("Keyframes").click();
+    h.run_steps(3);
+    // The rows under the heading in view.
+    scroll_to(&mut h, "Keyframes", egui::pos2(1240.0, 300.0), 330.0);
+    // Frame 0: the first key button belongs to X (380, the placed position).
+    h.get_all_by_label(ADD).next().expect("key button").click();
+    h.run_steps(3);
+    let l = layer(&h);
+    assert_eq!(l.tracks.len(), 1);
+    assert_eq!(l.tracks[0].target, "x");
+    assert_eq!((l.tracks[0].keys[0].t, l.tracks[0].keys[0].v), (0.0, 380.0));
+    assert!(h.state().shell.tab().unwrap().is_animated());
+    assert!(!h.state().shell.tab().unwrap().anim.playing());
+    // The middle frame: a second key, then raised to 680.
+    let frames = h.state().shell.tab().unwrap().doc.anim.frames();
+    h.state_mut().shell.tab_mut().unwrap().seek_anim(frames / 2);
+    h.run_steps(3);
+    h.get_all_by_label(ADD).next().unwrap().click();
+    h.run_steps(3);
+    assert_eq!(layer(&h).tracks[0].keys.len(), 2);
+    h.state_mut()
+        .shell
+        .tab_mut()
+        .unwrap()
+        .doc
+        .find_mut(id)
+        .unwrap()
+        .tracks[0]
+        .keys[1]
+        .v = 680.0;
+    let x_at = |h: &Harness<'static, GlitchApp>, k: u32| {
+        let doc = h.state().shell.tab().unwrap().doc.clone();
+        match &gc_algos::anim::frame(&doc, k).find(id).unwrap().kind {
+            gc_core::LayerKind::Image(im) => im.x,
+            _ => unreachable!(),
+        }
+    };
+    assert_eq!(x_at(&h, 0), 380);
+    assert_eq!(x_at(&h, frames / 2), 680);
+    let q = x_at(&h, frames / 4);
+    assert!(q > 380 && q < 680, "{q}");
+    // Dragging (on the middle frame, where it is now drawn) moves the whole path.
+    h.run_steps(3);
+    let rect = h
+        .ctx
+        .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("canvas-rect")))
+        .expect("canvas");
+    let zoom = h.state().shell.tab().unwrap().view.zoom;
+    let c = rect.center();
+    drag_mod(
+        &mut h,
+        Modifiers::COMMAND,
+        c,
+        c + egui::vec2(0.0, 50.0) * zoom,
+    );
+    let l = layer(&h);
+    let dx = (l.tracks[0].keys[0].v - 380.0, l.tracks[0].keys[1].v - 680.0);
+    assert_eq!(dx, (0.0, 0.0), "X keys stay: the drag was straight down");
+    match &l.kind {
+        gc_core::LayerKind::Image(im) => assert!((im.y - 310).abs() <= 1, "{}", im.y),
+        _ => unreachable!(),
+    }
+    drag_mod(
+        &mut h,
+        Modifiers::COMMAND,
+        c,
+        c + egui::vec2(-40.0, 0.0) * zoom,
+    );
+    let l = layer(&h);
+    let k0 = l.tracks[0].keys[0].v;
+    assert!((k0 - 340.0).abs() <= 1.0, "{k0}");
+    assert!((l.tracks[0].keys[1].v - k0 - 300.0).abs() < 1e-9);
+    settle(&mut h);
+    snap(&mut h, "61-picture-keys");
+}
+
 /// The Move tool drags an effect layer's result; the Position section shows and keys it.
 #[test]
 fn effect_layers_move_with_the_move_tool_and_their_position_animates() {

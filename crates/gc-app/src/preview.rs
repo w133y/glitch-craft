@@ -77,6 +77,7 @@ pub fn scale_layers(layers: &mut [Layer], s: f64) {
         if let Some(st) = &mut l.style {
             **st = st.scaled(s as f32);
         }
+        gc_algos::anim::scale_layer_tracks(l, s);
         match &mut l.kind {
             LayerKind::Image(il) => {
                 il.image = scale_image(&il.image, s).into();

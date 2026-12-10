@@ -164,7 +164,7 @@ pub fn layer_targets(t: &DocTab, moving: LayerId) -> Targets {
             if matches!(
                 x.kind,
                 LayerKind::Image(_) | LayerKind::Text(_) | LayerKind::Path(_)
-            ) && let Some(c) = super::tools::layer_frame(x)
+            ) && let Some(c) = super::tools::frame_of(t, x)
             {
                 let (lo, hi) = bounds(&c);
                 out.add_box(lo, hi);
@@ -262,12 +262,11 @@ type Boxed = (LayerId, [f32; 2], [f32; 2]);
 
 /// The selected unlocked layers that have a box (pictures, text, shapes, effect results).
 fn selected_boxes(t: &DocTab) -> Vec<Boxed> {
-    let (w, h) = (t.doc.width, t.doc.height);
     t.targets()
         .into_iter()
         .filter(|&id| !t.is_locked(id))
         .filter_map(|id| {
-            let c = super::tools::frame_of(t.doc.find(id)?, w, h)?;
+            let c = super::tools::frame_of(t, t.doc.find(id)?)?;
             let (lo, hi) = bounds(&c);
             Some((id, lo, hi))
         })

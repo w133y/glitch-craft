@@ -2038,6 +2038,7 @@ impl Shell {
             // Keyframes are placed frame by frame: playback would move the playhead away.
             let mut keyed = false;
             t.doc.walk(&mut |l| {
+                keyed |= !l.tracks.is_empty();
                 if let gc_core::LayerKind::Effect(e) = &l.kind {
                     keyed |= !e.motion.tracks.is_empty();
                 }

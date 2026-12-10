@@ -154,6 +154,24 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         }
         _ => {}
     }
+    // Keys of a picture, text or shape: on a working copy, written back below.
+    let mut tracks = None;
+    let mut img_pos = None;
+    if !gc_algos::anim::layer_targets(&layer.kind).is_empty() {
+        let mut work = gc_core::Layer::new(id, "", kind.clone().unwrap_or(layer.kind.clone()));
+        work.opacity = opacity;
+        work.tracks = layer.tracks.clone();
+        super::layer_keys::show(ui, t18, id, &mut work, &mut kc, doc_size);
+        opacity = work.opacity;
+        tracks = Some(work.tracks);
+        match work.kind {
+            LayerKind::Image(im) => img_pos = Some((im.x, im.y)),
+            k => kind = Some(k),
+        }
+    }
+    let tracks = tracks.filter(|tr| *tr != layer.tracks);
+    let img_pos =
+        img_pos.filter(|p| !matches!(&layer.kind, LayerKind::Image(im) if (im.x, im.y) == *p));
     super::falloff::section(ui, t18, id, &mut falloff);
 
     let changed = name != layer.name
@@ -161,6 +179,8 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         || opacity != layer.opacity
         || falloff != layer.falloff
         || kind.as_ref().is_some_and(|k| *k != layer.kind)
+        || tracks.is_some()
+        || img_pos.is_some()
         || matches!((isolated, &layer.kind), (Some(v), LayerKind::Group { isolated, .. }) if v != *isolated);
     if changed && !locked {
         s.with_tab(|t| {
@@ -172,6 +192,13 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
             l.falloff = falloff;
             if let Some(k) = kind {
                 l.kind = k;
+            }
+            if let Some(tr) = tracks {
+                l.tracks = tr;
+            }
+            if let (Some((x, y)), LayerKind::Image(im)) = (img_pos, &mut l.kind) {
+                im.x = x;
+                im.y = y;
             }
             if let (Some(v), LayerKind::Group { isolated, .. }) = (isolated, &mut l.kind) {
                 *isolated = v;

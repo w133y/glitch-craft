@@ -220,6 +220,10 @@ pub struct Layer {
     /// Layer style (shadows, glows, stroke…).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<Box<crate::style::LayerStyle>>,
+    /// Keyframed position, size, opacity… of a picture, text or shape layer (effect layers
+    /// keep theirs in `Motion::tracks`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tracks: Vec<crate::anim::Track>,
 }
 
 fn one() -> f32 {
@@ -243,6 +247,7 @@ impl Layer {
             falloff: None,
             clip: false,
             style: None,
+            tracks: Vec::new(),
         }
     }
 

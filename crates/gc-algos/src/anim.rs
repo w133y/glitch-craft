@@ -12,9 +12,9 @@ pub fn is_animated(doc: &Document) -> bool {
     let mut any = false;
     for l in &doc.layers {
         l.walk(&mut |x| {
-            if let LayerKind::Effect(e) = &x.kind {
-                any |= x.visible && effect_animated(e);
-            }
+            let keyed = x.tracks.iter().any(|t| !t.keys.is_empty());
+            let fx = matches!(&x.kind, LayerKind::Effect(e) if effect_animated(e));
+            any |= x.visible && (keyed || fx);
         });
     }
     any
@@ -34,10 +34,9 @@ pub fn apply_frame(layers: &mut [Layer], anim: Animation, k: u32) {
     for l in layers {
         l.walk_mut(&mut |l| {
             let mut opacity = None;
-            if let LayerKind::Effect(e) = &mut l.kind {
-                if !effect_animated(e) {
-                    return;
-                }
+            if let LayerKind::Effect(e) = &mut l.kind
+                && effect_animated(e)
+            {
                 e.phase = phase;
                 e.seed = e.motion.seed_at(e.seed, k);
                 for lfo in e.motion.lfos.clone() {
@@ -61,8 +60,132 @@ pub fn apply_frame(layers: &mut [Layer], anim: Animation, k: u32) {
             if let Some(o) = opacity {
                 l.opacity = o;
             }
+            if !l.tracks.is_empty() {
+                apply_layer_tracks(l, phase);
+            }
         });
     }
+}
+
+/// What can be keyed on a picture, text or shape layer: the box position (`x`, `y`, document
+/// px), opacity (0–1), and for text its size and rotation, for a shape its line width.
+pub fn layer_targets(k: &LayerKind) -> &'static [&'static str] {
+    match k {
+        LayerKind::Image(_) => &["x", "y", "opacity"],
+        LayerKind::Text(_) => &["x", "y", "size", "rotation", "opacity"],
+        LayerKind::Path(_) => &["x", "y", "width", "opacity"],
+        _ => &[],
+    }
+}
+
+/// Targets measured in document px (scaled with the document).
+const PX_TARGETS: [&str; 4] = ["x", "y", "size", "width"];
+
+/// The stored value of a layer target (for a shape, `x`/`y` are its top-left corner).
+pub fn layer_value(l: &Layer, target: &str) -> Option<f64> {
+    if target == "opacity" {
+        return Some(l.opacity as f64);
+    }
+    let v = match (&l.kind, target) {
+        (LayerKind::Image(im), "x") => im.x as f32,
+        (LayerKind::Image(im), "y") => im.y as f32,
+        (LayerKind::Text(t), "x") => t.x,
+        (LayerKind::Text(t), "y") => t.y,
+        (LayerKind::Text(t), "size") => t.size,
+        (LayerKind::Text(t), "rotation") => t.rotation,
+        (LayerKind::Path(p), "x" | "y") => {
+            let k = usize::from(target == "y");
+            p.polyline().iter().map(|q| q[k]).reduce(f32::min)?
+        }
+        (LayerKind::Path(p), "width") => p.width,
+        _ => return None,
+    };
+    Some(v as f64)
+}
+
+/// Write a layer target (clamped as loading a file does). Unknown targets are ignored.
+pub fn set_layer_target(l: &mut Layer, target: &str, v: f64) {
+    if !v.is_finite() {
+        return;
+    }
+    if target == "opacity" {
+        l.opacity = v.clamp(0.0, 1.0) as f32;
+        return;
+    }
+    let f = v as f32;
+    match (&mut l.kind, target) {
+        (LayerKind::Image(im), "x") => im.x = v.round().clamp(-1e6, 1e6) as i32,
+        (LayerKind::Image(im), "y") => im.y = v.round().clamp(-1e6, 1e6) as i32,
+        (LayerKind::Text(t), "x") => t.x = f,
+        (LayerKind::Text(t), "y") => t.y = f,
+        (LayerKind::Text(t), "size") => t.size = f,
+        (LayerKind::Text(t), "rotation") => t.rotation = f,
+        (LayerKind::Path(p), "x" | "y") => {
+            let k = usize::from(target == "y");
+            if let Some(now) = p.polyline().iter().map(|q| q[k]).reduce(f32::min) {
+                let d = (f - now).clamp(-1e6, 1e6);
+                if k == 0 {
+                    p.translate(d, 0.0);
+                } else {
+                    p.translate(0.0, d);
+                }
+            }
+        }
+        (LayerKind::Path(p), "width") => p.width = f,
+        _ => return,
+    }
+    match &mut l.kind {
+        LayerKind::Text(t) => t.sanitize(),
+        LayerKind::Path(p) => p.width = p.width.clamp(0.5, 1000.0),
+        _ => {}
+    }
+}
+
+/// Apply the layer's own keyframes at `phase`.
+pub fn apply_layer_tracks(l: &mut Layer, phase: f32) {
+    let tracks = std::mem::take(&mut l.tracks);
+    for tr in &tracks {
+        if let Some(v) = tr.value(phase) {
+            set_layer_target(l, &tr.target, v);
+        }
+    }
+    l.tracks = tracks;
+}
+
+/// Scale the px-valued keys of a layer with the document (a reduced preview, an enlarged export).
+pub fn scale_layer_tracks(l: &mut Layer, s: f64) {
+    for tr in &mut l.tracks {
+        if PX_TARGETS.contains(&tr.target.as_str()) {
+            for k in &mut tr.keys {
+                k.v *= s;
+                // The handle slopes are in value per phase: they scale with the values.
+                for e in [&mut k.ease_in, &mut k.ease_out] {
+                    if let gc_core::Ease::Curve { slope, .. } = e {
+                        *slope *= s;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Keep loaded keyframes usable: known targets only, finite values, time order, no empty
+/// tracks.
+pub fn sanitize_tracks(tracks: &mut Vec<gc_core::Track>, valid: impl Fn(&str) -> bool) {
+    tracks.retain_mut(|tr| {
+        tr.keys.retain(|k| k.v.is_finite());
+        for k in &mut tr.keys {
+            for e in [&mut k.ease_in, &mut k.ease_out] {
+                if let gc_core::Ease::Curve { influence, slope } = e
+                    && !(influence.is_finite() && slope.is_finite())
+                {
+                    *e = gc_core::Ease::Linear;
+                }
+            }
+        }
+        tr.sort();
+        valid(&tr.target) && !tr.keys.is_empty()
+    });
 }
 
 /// Write a number into an effect parameter (`cellSize`) or a settings field
@@ -209,6 +332,84 @@ mod tests {
             LayerKind::Effect(e) => (e, d.layers[0].opacity),
             _ => unreachable!(),
         }
+    }
+
+    #[test]
+    fn picture_text_and_shape_layers_follow_their_own_keys() {
+        use gc_core::{ImageLayer, Key, PathLayer, PenNode, Track};
+        let mut d = Document::new(Image::new(8, 8));
+        d.anim = Animation {
+            duration: 1.0,
+            fps: 10,
+        };
+        let mut im = Layer::new(
+            1,
+            "pic",
+            LayerKind::Image(ImageLayer {
+                image: Image::new(2, 2).into(),
+                x: 0,
+                y: 0,
+            }),
+        );
+        im.tracks = vec![
+            Track::new("x", vec![Key::new(0.0, 0.0), Key::new(0.5, 40.0)]),
+            Track::new("opacity", vec![Key::new(0.0, 1.0), Key::new(1.0, 0.0)]),
+        ];
+        let mut tx = Layer::new(2, "t", LayerKind::Text(Box::default()));
+        tx.tracks = vec![Track::new(
+            "size",
+            vec![Key::new(0.0, 10.0), Key::new(1.0, 30.0)],
+        )];
+        let mut sh = Layer::new(
+            3,
+            "s",
+            LayerKind::Path(Box::new(PathLayer {
+                nodes: vec![PenNode::corner([5.0, 5.0]), PenNode::corner([9.0, 7.0])],
+                ..Default::default()
+            })),
+        );
+        sh.tracks = vec![Track::new("y", vec![Key::new(0.0, 100.0)])];
+        d.layers = vec![im, tx, sh];
+        assert!(is_animated(&d));
+        let f = frame(&d, 5);
+        let LayerKind::Image(i) = &f.layers[0].kind else {
+            panic!()
+        };
+        assert_eq!(i.x, 40);
+        assert!((f.layers[0].opacity - 0.5).abs() < 1e-4);
+        let LayerKind::Text(t) = &f.layers[1].kind else {
+            panic!()
+        };
+        assert!((t.size - 20.0).abs() < 1e-3, "{}", t.size);
+        // The shape moves as a whole: its top goes to 100, the other node keeps its offset.
+        let LayerKind::Path(p) = &f.layers[2].kind else {
+            panic!()
+        };
+        assert_eq!((p.nodes[0].p, p.nodes[1].p), ([5.0, 100.0], [9.0, 102.0]));
+        assert_eq!(layer_value(&f.layers[2], "y"), Some(100.0));
+        // A hidden keyed layer does not animate the document.
+        let mut quiet = d.clone();
+        quiet.layers.iter_mut().for_each(|l| l.visible = false);
+        assert!(!is_animated(&quiet));
+        // Scaling halves px keys and leaves opacity alone.
+        let mut l = d.layers[0].clone();
+        scale_layer_tracks(&mut l, 0.5);
+        assert_eq!(l.tracks[0].keys[1].v, 20.0);
+        assert_eq!(l.tracks[1].keys[0].v, 1.0);
+    }
+
+    #[test]
+    fn loaded_tracks_keep_known_targets_and_finite_keys() {
+        use gc_core::{Key, Track};
+        let mut tracks = vec![
+            Track::new("x", vec![Key::new(0.9, 1.0), Key::new(0.1, f64::NAN)]),
+            Track::new("bogus", vec![Key::new(0.0, 1.0)]),
+            Track::new("y", vec![Key::new(0.0, f64::INFINITY)]),
+        ];
+        sanitize_tracks(&mut tracks, |t| t == "x" || t == "y");
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].keys.len(), 1);
+        assert_eq!(tracks[0].keys[0].v, 1.0);
     }
 
     #[test]

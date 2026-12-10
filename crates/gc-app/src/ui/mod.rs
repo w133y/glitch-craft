@@ -12,6 +12,7 @@ pub mod history;
 pub mod image_menu;
 mod inspector;
 pub mod keys;
+mod layer_keys;
 pub mod layers;
 pub mod library;
 mod motion;

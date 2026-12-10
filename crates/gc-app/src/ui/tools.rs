@@ -172,8 +172,21 @@ fn movable_pos(l: &gc_core::Layer, w: u32, h: u32) -> Option<(i32, i32)> {
     }
 }
 
-/// [`layer_frame`], and for an effect layer the canvas where its result is drawn.
-pub(super) fn frame_of(l: &gc_core::Layer, w: u32, h: u32) -> Option<[[f32; 2]; 4]> {
+/// [`layer_frame`], and for an effect layer the canvas where its result is drawn — as shown
+/// at the current animation frame (a keyed position is where the layer is now).
+pub(super) fn frame_of(t: &crate::state::DocTab, l: &gc_core::Layer) -> Option<[[f32; 2]; 4]> {
+    let (w, h) = (t.doc.width, t.doc.height);
+    let keyed = !l.tracks.is_empty()
+        || matches!(&l.kind, LayerKind::Effect(e) if !e.motion.tracks.is_empty());
+    if keyed && t.is_animated() {
+        let mut now = l.clone();
+        gc_algos::anim::apply_frame(std::slice::from_mut(&mut now), t.doc.anim, t.anim.frame);
+        return frame_at(&now, w, h);
+    }
+    frame_at(l, w, h)
+}
+
+fn frame_at(l: &gc_core::Layer, w: u32, h: u32) -> Option<[[f32; 2]; 4]> {
     if let LayerKind::Effect(e) = &l.kind {
         let (wf, hf) = (w as f32, h as f32);
         let c = [[0.0, 0.0], [wf, 0.0], [wf, hf], [0.0, hf]];
@@ -249,7 +262,7 @@ fn move_image(
         let snapped = if super::snap::active(ui, s) {
             s.tab().and_then(|t| {
                 let l = t.doc.find(id)?;
-                let (lo, hi) = super::snap::bounds(&frame_of(l, t.doc.width, t.doc.height)?);
+                let (lo, hi) = super::snap::bounds(&frame_of(t, l)?);
                 let (ox, oy) = ((want[0] - x) as f32, (want[1] - y) as f32);
                 let tg = super::snap::layer_targets(t, id);
                 Some(super::snap::snap_box(
@@ -277,9 +290,7 @@ fn move_image(
         s.with_tab(|t| t.commit_edit());
     }
     // The layer box (the position is already after this frame's move).
-    let frame = s
-        .tab()
-        .and_then(|t| frame_of(t.doc.find(t.selected?)?, t.doc.width, t.doc.height));
+    let frame = s.tab().and_then(|t| frame_of(t, t.doc.find(t.selected?)?));
     if let Some(c) = frame {
         let pts: Vec<Pos2> = c.iter().map(|&p| to_screen(p, r, zoom)).collect();
         ui.painter_at(resp.rect).add(egui::Shape::closed_line(

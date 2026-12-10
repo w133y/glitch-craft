@@ -771,8 +771,28 @@ impl DocTab {
 }
 
 /// Move a picture, text, path or effect result by whole document pixels on a `w`×`h` canvas.
+/// Position keys move along: the whole animated path shifts.
 pub(crate) fn move_layer(l: &mut Layer, dx: i32, dy: i32, w: u32, h: u32) {
     let (w, h) = (w as f32, h as f32);
+    let shift = |tracks: &mut Vec<gc_core::Track>, tx: &str, ty: &str, sx: f64, sy: f64| {
+        for tr in tracks {
+            let d = if tr.target == tx {
+                sx
+            } else if tr.target == ty {
+                sy
+            } else {
+                continue;
+            };
+            for k in &mut tr.keys {
+                k.v += d;
+            }
+        }
+    };
+    shift(&mut l.tracks, "x", "y", dx as f64, dy as f64);
+    if let LayerKind::Effect(e) = &mut l.kind {
+        let (sx, sy) = (dx as f64 / w as f64, dy as f64 / h as f64);
+        shift(&mut e.motion.tracks, "place.x", "place.y", sx, sy);
+    }
     match &mut l.kind {
         LayerKind::Image(im) => {
             im.x += dx;

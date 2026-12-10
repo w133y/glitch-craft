@@ -87,26 +87,23 @@ pub fn state(tr: Option<&Track>, kc: &KeyCtx) -> KeyState {
 
 /// The key button pressed: no track — one starts with a key holding `v`; a key on this
 /// frame — it is removed (with the last key the track goes); otherwise — a key is added.
-/// The keyframes of the selected effect layer, as frames (0…`frames`; a key at the very end
-/// is frame `frames`), sorted, without repeats.
+/// The keyframes of the selected layer (an effect's motion keys and a layer's own), as
+/// frames (0…`frames`; a key at the very end is frame `frames`), sorted, without repeats.
 pub fn key_frames(t: &crate::state::DocTab) -> Vec<u32> {
     let frames = t.doc.anim.frames();
-    let mut keys: Vec<u32> = t
-        .selected
-        .and_then(|id| t.doc.find(id))
-        .and_then(|l| match &l.kind {
-            gc_core::LayerKind::Effect(e) => Some(e),
-            _ => None,
-        })
-        .map(|e| {
-            e.motion
-                .tracks
-                .iter()
-                .flat_map(|tr| tr.keys.iter())
-                .map(|k| ((k.t * frames as f32).round() as u32).min(frames))
-                .collect()
-        })
-        .unwrap_or_default();
+    let Some(l) = t.selected.and_then(|id| t.doc.find(id)) else {
+        return Vec::new();
+    };
+    let fx: &[Track] = match &l.kind {
+        gc_core::LayerKind::Effect(e) => &e.motion.tracks,
+        _ => &[],
+    };
+    let mut keys: Vec<u32> = fx
+        .iter()
+        .chain(&l.tracks)
+        .flat_map(|tr| tr.keys.iter())
+        .map(|k| ((k.t * frames as f32).round() as u32).min(frames))
+        .collect();
     keys.sort_unstable();
     keys.dedup();
     keys
