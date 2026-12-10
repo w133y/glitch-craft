@@ -31,6 +31,17 @@ pub struct Meta {
     pub width: u32,
     pub height: u32,
     pub layers: usize,
+    /// A video document: the file and the place in it (the saved source is just the frame).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<VideoMeta>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VideoMeta {
+    pub path: PathBuf,
+    pub frame: u64,
+    pub in_point: u64,
+    pub out_point: u64,
 }
 
 /// An autosaved document: `<stem>.gcraft`, `<stem>.json` and `<stem>.png` (thumbnail).
@@ -233,9 +244,6 @@ impl Autosave {
                 continue;
             }
             let due = entry.is_none_or(|s| s.edits != t.edits() && s.at.elapsed() >= self.interval);
-            if t.video.is_some() {
-                continue;
-            }
             if due {
                 self.write(t, thumbs(t.uid), false);
             } else if entry.is_some_and(|s| !s.thumb) {
@@ -246,7 +254,7 @@ impl Autosave {
 
     /// Write a document now and wait (its tab or the app is closing).
     pub fn flush(&mut self, t: &DocTab, thumb: Option<std::sync::Arc<Image>>) {
-        if !self.enabled() || !t.dirty || t.video.is_some() {
+        if !self.enabled() || !t.dirty {
             return;
         }
         if self.saved.get(&t.uid).is_some_and(|s| s.edits == t.edits()) {
@@ -283,6 +291,12 @@ impl Autosave {
             width: t.doc.width,
             height: t.doc.height,
             layers: t.doc.layers.len(),
+            video: t.video.as_ref().map(|v| VideoMeta {
+                path: v.path.clone(),
+                frame: v.frame,
+                in_point: v.in_point,
+                out_point: v.out_point,
+            }),
         };
         let doc = t.doc.clone();
         self.saved.insert(
@@ -354,6 +368,30 @@ fn write_entry(
 mod tests {
     use super::*;
     use gc_core::Document;
+
+    #[test]
+    fn video_documents_keep_their_file_and_old_entries_still_load() {
+        let meta = Meta {
+            title: "clip.mp4".into(),
+            path: None,
+            saved: 1,
+            session: "s".into(),
+            width: 4,
+            height: 4,
+            layers: 1,
+            video: Some(VideoMeta {
+                path: PathBuf::from("C:/v/clip.mp4"),
+                frame: 12,
+                in_point: 3,
+                out_point: 40,
+            }),
+        };
+        let j = serde_json::to_string(&meta).unwrap();
+        assert_eq!(serde_json::from_str::<Meta>(&j).unwrap(), meta);
+        let old =
+            r#"{"title":"a","path":null,"saved":1,"session":"s","width":4,"height":4,"layers":0}"#;
+        assert_eq!(serde_json::from_str::<Meta>(old).unwrap().video, None);
+    }
 
     fn temp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("gc-autosave-{name}-{}", std::process::id()));

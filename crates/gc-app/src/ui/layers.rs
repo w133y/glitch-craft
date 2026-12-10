@@ -664,11 +664,31 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                 });
             }
             ui.add_space(4.0);
-            ui.add_enabled(
-                false,
-                egui::Button::new(format!("🖼  {}", s.tr("layer-source")))
-                    .min_size(vec2(ui.available_width(), 22.0)),
-            );
+            // The photo under all layers: double-click (or the menu) makes it an ordinary layer.
+            let photo = s.tab().is_some_and(|t| t.video.is_none());
+            let bg = ui
+                .add_enabled(
+                    photo,
+                    egui::Button::new(format!("🖼  {}", s.tr("layer-source")))
+                        .min_size(vec2(ui.available_width(), 22.0)),
+                )
+                .on_hover_text(s.tr("layer-source-tip"));
+            let mut to_layer = bg.double_clicked();
+            bg.context_menu(|ui| {
+                if ui.button(s.tr("layer-from-bg")).clicked() {
+                    to_layer = true;
+                    ui.close();
+                }
+            });
+            if to_layer {
+                let name = s.tr("layer-photo");
+                let mut done = false;
+                s.with_tab(|t| done = t.background_to_layer(&name).is_some());
+                if !done {
+                    let m = s.tr("msg-bg-empty");
+                    s.notify(m, false);
+                }
+            }
             // Dragging: the insertion line and the drop on release.
             if let Some(ids) = &dragging {
                 let pos = ui.input(|i| i.pointer.latest_pos());

@@ -93,6 +93,7 @@ const RIGHT: &[Group] = &[
             (Lit("Ctrl+R"), "view-rulers"),
             (Lit("Ctrl+Shift+;"), "view-snap"),
             (Lit("Ctrl (drag)"), "keys-snap-off"),
+            (Lit("J / K"), "keys-kf-jump"),
             (Lit("Ctrl+'"), "keys-guides"),
             (Lit("O"), "keys-spiral"),
             (Lit("Ctrl+ + / -"), "keys-zoom-step"),

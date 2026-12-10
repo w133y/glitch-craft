@@ -15,7 +15,7 @@ pub mod style;
 pub mod text;
 pub mod transform;
 
-pub use anim::{Animation, Lfo, Motion, Wave};
+pub use anim::{Animation, Ease, Key, Lfo, Motion, TIME_TARGET, Track, Wave};
 pub use curves::{Curve, CurvePreset, Curves};
 pub use doc::{DocError, Document, EffectInstance, ImageLayer, Layer, LayerId, LayerKind, Mask};
 pub use falloff::{ColorRamp, Falloff, Shape};

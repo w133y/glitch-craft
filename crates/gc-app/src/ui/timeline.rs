@@ -118,6 +118,8 @@ fn anim_bar(ui: &mut egui::Ui, s: &mut Shell, l: &Labels) {
         s.tr("tl-anim-hint"),
         s.tr("tl-anim-title"),
     );
+    // The keyframes of the selected effect layer, as frames (shown as diamonds on the bar).
+    let keys = super::keys::key_frames(t);
     let mut seek: Option<u32> = None;
     let mut toggle = false;
     let mut new_anim = a;
@@ -201,6 +203,19 @@ fn anim_bar(ui: &mut egui::Ui, s: &mut Shell, l: &Labels) {
         let track =
             Rect::from_x_y_ranges(bar.x_range(), rect.center().y - 5.0..=rect.center().y + 5.0);
         painter.rect_filled(track, 3.0, theme::ACCENT.gamma_multiply(0.35));
+        let at = |k: u32| bar.left() + bar.width() * ((k as f32 + 0.5) / frames as f32);
+        for &k in &keys {
+            // A key on the last frame (phase 1) sits at the very end.
+            let x = if k >= frames { bar.right() } else { at(k) };
+            let on = k % frames == frame;
+            super::keys::diamond(
+                &painter,
+                Pos2::new(x, rect.center().y),
+                5.0,
+                Some(if on { theme::WARN } else { theme::ACCENT }),
+                Stroke::new(1.0, Color32::BLACK),
+            );
+        }
         let x = bar.left() + bar.width() * ((frame as f32 + 0.5) / frames as f32);
         painter.line_segment(
             [

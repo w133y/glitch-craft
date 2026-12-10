@@ -141,6 +141,187 @@ impl Lfo {
     }
 }
 
+/// The target of a track that remaps the effect's own motion: its value is the phase
+/// (in cycles) the effect is drawn at, so the motion can speed up, slow down or stop.
+pub const TIME_TARGET: &str = "time";
+
+/// How a key's value is approached or left: a straight line, or a curve handle with
+/// `influence` (0…1 of the segment's duration) and `slope` (value per animation cycle;
+/// 0 — the motion eases to a stop at the key).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Ease {
+    #[default]
+    Linear,
+    Curve {
+        influence: f32,
+        slope: f64,
+    },
+}
+
+impl Ease {
+    /// The classic "ease": a third of the segment, flat at the key.
+    pub const SMOOTH: Ease = Ease::Curve {
+        influence: 1.0 / 3.0,
+        slope: 0.0,
+    };
+
+    fn is_linear(&self) -> bool {
+        *self == Ease::Linear
+    }
+}
+
+/// A keyframe: at animation phase `t` (0…1) the target has value `v`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Key {
+    pub t: f32,
+    pub v: f64,
+    /// How the curve arrives at this key.
+    #[serde(skip_serializing_if = "Ease::is_linear")]
+    pub ease_in: Ease,
+    /// How the curve leaves this key.
+    #[serde(skip_serializing_if = "Ease::is_linear")]
+    pub ease_out: Ease,
+    /// The value holds until the next key, then jumps.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hold: bool,
+}
+
+impl Default for Key {
+    fn default() -> Self {
+        Self {
+            t: 0.0,
+            v: 0.0,
+            ease_in: Ease::Linear,
+            ease_out: Ease::Linear,
+            hold: false,
+        }
+    }
+}
+
+impl Key {
+    pub fn new(t: f32, v: f64) -> Self {
+        Self {
+            t,
+            v,
+            ..Default::default()
+        }
+    }
+}
+
+/// Keyframes of one numeric target (the same targets as [`Lfo`], plus [`TIME_TARGET`]),
+/// kept sorted by time. Before the first key and after the last one the value holds.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Track {
+    pub target: String,
+    pub keys: Vec<Key>,
+}
+
+impl Track {
+    pub fn new(target: impl Into<String>, keys: Vec<Key>) -> Self {
+        let mut t = Self {
+            target: target.into(),
+            keys,
+        };
+        t.sort();
+        t
+    }
+
+    /// Keep the keys in time order (after moving one).
+    pub fn sort(&mut self) {
+        for k in &mut self.keys {
+            k.t = if k.t.is_finite() {
+                k.t.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+        }
+        self.keys.sort_by(|a, b| a.t.total_cmp(&b.t));
+    }
+
+    /// The Bézier control points of the segment from key `i` to key `i + 1`:
+    /// (time, value) of the outgoing and the incoming handle.
+    pub fn handles(&self, i: usize) -> ([f64; 2], [f64; 2]) {
+        let (a, b) = (&self.keys[i], &self.keys[i + 1]);
+        let (t0, t1) = (a.t as f64, b.t as f64);
+        let dt = (t1 - t0).max(1e-9);
+        let lin = (b.v - a.v) / 3.0;
+        let p1 = match a.ease_out {
+            Ease::Linear => [t0 + dt / 3.0, a.v + lin],
+            Ease::Curve { influence, slope } => {
+                let x = dt * influence.clamp(0.01, 1.0) as f64;
+                [t0 + x, a.v + slope * x]
+            }
+        };
+        let p2 = match b.ease_in {
+            Ease::Linear => [t1 - dt / 3.0, b.v - lin],
+            Ease::Curve { influence, slope } => {
+                let x = dt * influence.clamp(0.01, 1.0) as f64;
+                [t1 - x, b.v - slope * x]
+            }
+        };
+        (p1, p2)
+    }
+
+    /// The value at phase `t`; `None` without keys.
+    pub fn value(&self, t: f32) -> Option<f64> {
+        let first = self.keys.first()?;
+        let last = self.keys.last()?;
+        if t <= first.t {
+            return Some(first.v);
+        }
+        if t >= last.t {
+            return Some(last.v);
+        }
+        let i = self.keys.partition_point(|k| k.t <= t).saturating_sub(1);
+        let (a, b) = (&self.keys[i], &self.keys[i + 1]);
+        if a.hold || b.t <= a.t {
+            return Some(a.v);
+        }
+        let (p1, p2) = self.handles(i);
+        let bez = |p0: f64, p1: f64, p2: f64, p3: f64, s: f64| {
+            let u = 1.0 - s;
+            u * u * u * p0 + 3.0 * u * u * s * p1 + 3.0 * u * s * s * p2 + s * s * s * p3
+        };
+        // Time along the curve never goes back (handles stay within the segment), so the
+        // curve parameter for `t` is found by bisection.
+        let (t0, t1, x) = (a.t as f64, b.t as f64, t as f64);
+        let (mut lo, mut hi) = (0.0f64, 1.0f64);
+        for _ in 0..40 {
+            let mid = (lo + hi) * 0.5;
+            if bez(t0, p1[0], p2[0], t1, mid) < x {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        Some(bez(a.v, p1[1], p2[1], b.v, (lo + hi) * 0.5))
+    }
+
+    /// The key within `eps` of phase `t`.
+    pub fn key_at(&self, t: f32, eps: f32) -> Option<usize> {
+        self.keys.iter().position(|k| (k.t - t).abs() <= eps)
+    }
+
+    /// Set the value at phase `t`: the key there changes, or a new one is added.
+    /// Returns its index.
+    pub fn set_key(&mut self, t: f32, v: f64, eps: f32) -> usize {
+        match self.key_at(t, eps) {
+            Some(i) => {
+                self.keys[i].v = v;
+                i
+            }
+            None => {
+                self.keys.push(Key::new(t, v));
+                self.sort();
+                self.key_at(t, eps).unwrap_or(0)
+            }
+        }
+    }
+}
+
 /// The motion of an effect layer.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -148,11 +329,19 @@ pub struct Motion {
     /// "Boiling": a new pattern (seed) every N frames; 0 — off.
     pub boil: u32,
     pub lfos: Vec<Lfo>,
+    /// Keyframed parameters (applied after the oscillations).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tracks: Vec<Track>,
 }
 
 impl Motion {
     pub fn is_off(&self) -> bool {
-        self.boil == 0 && self.lfos.is_empty()
+        self.boil == 0 && self.lfos.is_empty() && self.tracks.iter().all(|t| t.keys.is_empty())
+    }
+
+    /// The track of `target`.
+    pub fn track(&self, target: &str) -> Option<&Track> {
+        self.tracks.iter().find(|t| t.target == target)
     }
 
     /// The seed for frame `k`: unchanged without boiling, the base one at frame 0.
@@ -212,10 +401,54 @@ mod tests {
     }
 
     #[test]
+    fn keys_interpolate_linearly_ease_hold_and_clamp_at_the_ends() {
+        let mut tr = Track::new("x", vec![Key::new(0.5, 20.0), Key::new(0.0, 10.0)]);
+        assert_eq!(tr.keys[0].t, 0.0, "sorted");
+        assert_eq!(tr.value(0.0), Some(10.0));
+        assert!((tr.value(0.25).unwrap() - 15.0).abs() < 1e-6, "linear");
+        assert_eq!(tr.value(0.9), Some(20.0), "holds after the last key");
+        // An ease on both sides: slow near the keys, the midpoint unchanged.
+        tr.keys[0].ease_out = Ease::SMOOTH;
+        tr.keys[1].ease_in = Ease::SMOOTH;
+        let early = tr.value(0.05).unwrap();
+        assert!(early < 10.5, "starts slowly: {early}");
+        assert!((tr.value(0.25).unwrap() - 15.0).abs() < 1e-3);
+        // A steep outgoing slope overshoots past the next value.
+        tr.keys[0].ease_out = Ease::Curve {
+            influence: 0.6,
+            slope: 200.0,
+        };
+        let peak = (1..50)
+            .map(|i| tr.value(i as f32 / 100.0).unwrap())
+            .fold(f64::MIN, f64::max);
+        assert!(peak > 20.0, "{peak}");
+        tr.keys[0].hold = true;
+        assert_eq!(tr.value(0.4), Some(10.0));
+        assert_eq!(Track::default().value(0.3), None);
+    }
+
+    #[test]
+    fn set_key_updates_or_inserts_in_order() {
+        let mut tr = Track::new("x", vec![Key::new(0.0, 1.0), Key::new(1.0, 3.0)]);
+        assert_eq!(tr.set_key(0.5, 9.0, 0.01), 1);
+        assert_eq!(tr.keys.len(), 3);
+        assert_eq!(tr.set_key(0.505, 7.0, 0.01), 1);
+        assert_eq!(tr.keys[1].v, 7.0);
+        assert_eq!(tr.key_at(1.0, 0.01), Some(2));
+        let m = Motion {
+            tracks: vec![tr],
+            ..Default::default()
+        };
+        assert!(!m.is_off());
+        let back: Motion = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+        assert_eq!(back, m);
+    }
+
+    #[test]
     fn boil_changes_seed_every_n_frames() {
         let m = Motion {
             boil: 2,
-            lfos: vec![],
+            ..Default::default()
         };
         assert_eq!(m.seed_at(7, 0), 7);
         assert_eq!(m.seed_at(7, 1), 7);

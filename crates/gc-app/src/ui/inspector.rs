@@ -54,6 +54,11 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     let mut replace = None;
     let picked = s.obj_pick.filter(|p| p.0 == id).map(|p| p.1);
     let mut obj_req = super::objects::Requests::default();
+    let mut kc = super::keys::KeyCtx {
+        phase: t.doc.anim.phase(t.anim.frame),
+        frames: t.doc.anim.frames(),
+        seek: None,
+    };
     let custom: Vec<gc_palette::Palette> = s
         .palettes
         .custom
@@ -94,7 +99,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     );
     match (&mut kind, &layer.kind) {
         (Some(LayerKind::Effect(e)), _) => {
-            replace = effect_sections(ui, t18, id, e, &custom, &mut req);
+            replace = effect_sections(ui, t18, id, e, &custom, &mut req, &mut kc);
             if gc_algos::has_objects(&e.algo_id) {
                 super::objects::section(ui, t18, id, e, picked, &mut obj_req);
             }
@@ -175,6 +180,15 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     }
     if obj_req.unpick {
         s.obj_pick = None;
+    }
+    if let Some(i) = obj_req.pick {
+        s.obj_pick = Some((id, i));
+    }
+    if let Some(p) = kc.seek {
+        s.with_tab(|t| {
+            let a = t.doc.anim;
+            t.anim.seek(&a, (p * a.frames() as f32).round() as u32);
+        });
     }
     apply(s, id, replace, req);
 }
@@ -466,6 +480,7 @@ fn effect_sections(
     e: &mut EffectInstance,
     custom: &[gc_palette::Palette],
     req: &mut Requests,
+    kc: &mut super::keys::KeyCtx,
 ) -> Option<&'static str> {
     let meta = gc_algos::get(&e.algo_id).map(|x| x.meta());
     let mut replace = None;
@@ -496,7 +511,7 @@ fn effect_sections(
                         .clicked();
                 }
             },
-            |ui| params(ui, t, meta, e, req),
+            |ui| params(ui, t, meta, e, req, kc),
         );
         req.vary |= vary;
         if reset {
@@ -510,6 +525,18 @@ fn effect_sections(
     } else {
         t.tr("insp-motion")
     };
+    // A new key or oscillation (e.g. from a ◆ next to a parameter) opens the section,
+    // so its curve is in view.
+    let count_id = egui::Id::unique("insp-motion-count").with(id);
+    let before: usize = ui.data(|d| d.get_temp(count_id)).unwrap_or(n);
+    ui.data_mut(|d| d.insert_temp(count_id, n));
+    if n > before {
+        let pid = ui.make_persistent_id(("insp-motion", id));
+        let mut st =
+            egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), pid, true);
+        st.set_open(true);
+        st.store(ui.ctx());
+    }
     if section(
         ui,
         ("insp-motion", id),
@@ -517,7 +544,7 @@ fn effect_sections(
         n > 0 || natural,
         Some(&t.tr("insp-motion-tip")),
         Some(&t.tr("props-reset")),
-        |ui| super::motion::editor(ui, t, e),
+        |ui| super::motion::editor(ui, t, e, kc),
     ) {
         e.motion = Default::default();
     }
@@ -695,6 +722,7 @@ fn params(
     meta: &gc_algos::EffectMeta,
     e: &mut EffectInstance,
     req: &mut Requests,
+    kc: &mut super::keys::KeyCtx,
 ) {
     if meta.controls.is_empty() {
         ui.label(RichText::new(t.tr("props-no-params")).color(theme::TEXT_DIM));
@@ -704,7 +732,7 @@ fn params(
             if !gc_algos::text::control_shown(meta.id, c.id, &e.params) {
                 continue;
             }
-            control(ui, t, c, e);
+            control(ui, t, c, e, kc);
         }
     });
     if meta.id == "ascii"
@@ -761,7 +789,72 @@ fn shape_texture(ctx: &egui::Context, name: &str, px: u32) -> egui::TextureHandl
     tex
 }
 
-fn control(ui: &mut egui::Ui, t: &I18n, c: &gc_core::ControlDef, e: &mut EffectInstance) {
+/// A numeric control with its key button. With keys the slider shows and sets the value on
+/// the current frame (a key there); without — the parameter itself.
+#[allow(clippy::too_many_arguments)]
+fn keyed_number(
+    ui: &mut egui::Ui,
+    t: &I18n,
+    c: &gc_core::ControlDef,
+    e: &mut EffectInstance,
+    kc: &super::keys::KeyCtx,
+    label: &str,
+    range: std::ops::RangeInclusive<f64>,
+    limits: (f64, f64),
+    step: f64,
+    suffix: &str,
+    default: f64,
+) {
+    let ti = e
+        .motion
+        .tracks
+        .iter()
+        .position(|tr| tr.target == c.id && !tr.keys.is_empty());
+    let mut v = ti
+        .and_then(|i| e.motion.tracks[i].value(kc.phase))
+        .unwrap_or_else(|| e.params.num(c.id));
+    let st = super::keys::state(ti.map(|i| &e.motion.tracks[i]), kc);
+    let tip = match st {
+        super::keys::KeyState::OnKey => t.tr("kf-remove-here"),
+        _ => t.tr("kf-add-here"),
+    };
+    let mut key = false;
+    let changed = widgets::slider_wide(
+        ui,
+        label,
+        &mut v,
+        range,
+        limits,
+        step,
+        suffix,
+        default,
+        |ui| {
+            key = super::keys::key_button(ui, st, &tip).clicked();
+        },
+    );
+    if changed {
+        match ti {
+            Some(i) => {
+                let at = kc.snap(kc.phase);
+                e.motion.tracks[i].set_key(at, v, kc.eps());
+            }
+            None => {
+                e.params.set(c.id, v);
+            }
+        }
+    }
+    if key {
+        super::keys::toggle_key(&mut e.motion.tracks, c.id, v, kc);
+    }
+}
+
+fn control(
+    ui: &mut egui::Ui,
+    t: &I18n,
+    c: &gc_core::ControlDef,
+    e: &mut EffectInstance,
+    kc: &super::keys::KeyCtx,
+) {
     let label = widgets::ctl_label(t, c.label);
     match c.control {
         Control::Slider {
@@ -770,15 +863,35 @@ fn control(ui: &mut egui::Ui, t: &I18n, c: &gc_core::ControlDef, e: &mut EffectI
             step,
             default,
         } => {
-            let mut v = e.params.num(c.id);
             let limits = c.limits().unwrap_or((min, max));
-            widgets::slider_wide(ui, &label, &mut v, min..=max, limits, step, "", default);
-            e.params.set(c.id, v);
+            keyed_number(
+                ui,
+                t,
+                c,
+                e,
+                kc,
+                &label,
+                min..=max,
+                limits,
+                step,
+                "",
+                default,
+            );
         }
         Control::Dial { default } => {
-            let mut v = e.params.num(c.id);
-            widgets::slider_f64_d(ui, &label, &mut v, 0.0..=360.0, 1.0, "°", default);
-            e.params.set(c.id, v);
+            keyed_number(
+                ui,
+                t,
+                c,
+                e,
+                kc,
+                &label,
+                0.0..=360.0,
+                (0.0, 360.0),
+                1.0,
+                "°",
+                default,
+            );
         }
         Control::Toggle { .. } => {
             let mut v = e.params.flag(c.id);

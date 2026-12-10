@@ -192,6 +192,7 @@ pub fn slider_f64_d(
 
 /// A slider row whose typed or scrubbed value may leave the slider range, up to `limits`
 /// (as in motion graphics apps: the slider covers the usual values, the number goes further).
+/// The grid row is left open for one more cell (the key button).
 #[allow(clippy::too_many_arguments)]
 pub fn slider_wide(
     ui: &mut egui::Ui,
@@ -202,8 +203,19 @@ pub fn slider_wide(
     step: f64,
     suffix: &str,
     default: f64,
+    trailing: impl FnOnce(&mut egui::Ui),
 ) -> bool {
-    slider_limits(ui, label, v, range, limits, step, suffix, Some(default))
+    slider_limits(
+        ui,
+        label,
+        v,
+        range,
+        limits,
+        step,
+        suffix,
+        Some(default),
+        Some(Box::new(trailing)),
+    )
 }
 
 /// A "label — slider" grid row. Returns whether the value changed.
@@ -217,8 +229,11 @@ fn slider_core(
     default: Option<f64>,
 ) -> bool {
     let limits = (*range.start(), *range.end());
-    slider_limits(ui, label, v, range, limits, step, suffix, default)
+    slider_limits(ui, label, v, range, limits, step, suffix, default, None)
 }
+
+/// Widgets drawn after a slider, in its grid cell.
+type Trailing<'a> = Box<dyn FnOnce(&mut egui::Ui) + 'a>;
 
 #[allow(clippy::too_many_arguments)]
 fn slider_limits(
@@ -230,6 +245,7 @@ fn slider_limits(
     step: f64,
     suffix: &str,
     default: Option<f64>,
+    trailing: Option<Trailing<'_>>,
 ) -> bool {
     let (lo, hi) = (*range.start(), *range.end());
     let wide = limits.0 < lo || limits.1 > hi;
@@ -281,7 +297,21 @@ fn slider_limits(
         // The number box accepts values past the slider ends; they are kept within `limits`.
         s = s.clamping(egui::SliderClamping::Never);
     }
-    let resp = ui.add(s);
+    let resp = match trailing {
+        // In the same grid cell: a third column would start past the widest row.
+        Some(f) => {
+            ui.horizontal(|ui| {
+                let w = &mut ui.spacing_mut().slider_width;
+                *w = (*w - 24.0).max(60.0);
+                let r = ui.add(s);
+                // Flush right, so the buttons line up whatever the width of the number.
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), f);
+                r
+            })
+            .inner
+        }
+        None => ui.add(s),
+    };
     if wide {
         x = snap(x);
         if resp.hovered() {
@@ -670,6 +700,7 @@ mod tests {
                         1.0,
                         "",
                         1.0,
+                        |_| {},
                     );
                 });
                 vv.set(x);

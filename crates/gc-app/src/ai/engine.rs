@@ -745,7 +745,7 @@ fn apply_props(host: &dyn Host, l: &mut Layer, a: &Args) -> R<()> {
             return Err("'params', 'palette' and 'motion' apply only to effect layers.".into());
         };
         if let Some(m) = motion {
-            let m: gc_core::Motion =
+            let mut m: gc_core::Motion =
                 serde_json::from_value(m.clone()).map_err(|e| format!("Bad motion: {e}"))?;
             let valid = gc_algos::anim::targets(e);
             if let Some(bad) = m.lfos.iter().find(|l| !valid.contains(&l.target)) {
@@ -755,6 +755,28 @@ fn apply_props(host: &dyn Host, l: &mut Layer, a: &Args) -> R<()> {
                     valid.join(", ")
                 ));
             }
+            if let Some(bad) = m
+                .tracks
+                .iter()
+                .find(|tr| tr.target != gc_core::TIME_TARGET && !valid.contains(&tr.target))
+            {
+                return Err(format!(
+                    "Unknown track target '{}'. Valid: time, {}.",
+                    bad.target,
+                    valid.join(", ")
+                ));
+            }
+            for tr in &mut m.tracks {
+                for k in &mut tr.keys {
+                    k.t = if k.t.is_finite() {
+                        k.t.clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                }
+                tr.sort();
+            }
+            m.tracks.retain(|tr| !tr.keys.is_empty());
             e.motion = m;
         }
         if let Some(p) = params {
@@ -1608,6 +1630,30 @@ mod tests {
         assert_eq!(f(&mut h, 0), f(&mut h, 12), "frames wrap around the loop");
         let v = ok(&mut h, "get_document", json!({}));
         assert!(v.to_string().contains("lfos"), "{v}");
+        // Keyframe tracks: the target is checked, keys come back sorted by time.
+        let e = err(
+            &mut h,
+            "add_effect",
+            json!({ "effect": "mosaic", "motion": { "tracks": [{ "target": "nope", "keys": [{ "t": 0, "v": 1 }] }] } }),
+        );
+        assert!(e.contains("Unknown track target"), "{e}");
+        let v = ok(
+            &mut h,
+            "add_effect",
+            json!({ "effect": "mosaic", "motion": { "tracks": [{ "target": "opacity", "keys": [
+                { "t": 0.5, "v": 1, "ease_in": { "curve": { "influence": 0.5, "slope": 0 } } },
+                { "t": 0, "v": 0.1 }
+            ] }] } }),
+        );
+        let id = v["layer"].as_u64().unwrap();
+        let t = &h.tabs[0];
+        let l = t.doc.find(id).unwrap();
+        let LayerKind::Effect(e) = &l.kind else {
+            panic!("effect")
+        };
+        let keys = &e.motion.tracks[0].keys;
+        assert_eq!((keys[0].t, keys[1].t), (0.0, 0.5));
+        assert!(matches!(keys[1].ease_in, gc_core::Ease::Curve { .. }));
     }
 
     #[test]

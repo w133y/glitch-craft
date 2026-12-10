@@ -280,6 +280,42 @@ impl DocTab {
         ok
     }
 
+    /// "Layer from background": the photo becomes an ordinary image layer at the bottom
+    /// (it can be moved, hidden, transformed, aligned), the canvas under it is transparent.
+    /// One history step. Not for video (the source is the playing frame) and not when the
+    /// background is already transparent.
+    pub fn background_to_layer(&mut self, name: &str) -> Option<LayerId> {
+        if self.video.is_some() || self.doc.source.pixels().all(|p| p[3] == 0) {
+            return None;
+        }
+        self.commit_edit();
+        let src = self.doc.source.clone();
+        let mut doc = self.doc.clone();
+        let id = doc.alloc_id();
+        let layer = Layer::new(
+            id,
+            name,
+            LayerKind::Image(gc_core::ImageLayer {
+                image: src.clone(),
+                x: 0,
+                y: 0,
+            }),
+        );
+        doc.layers.insert(0, layer);
+        doc.source = gc_core::Image::new(doc.width, doc.height).into();
+        let ok = self.push(Box::new(gc_core::transform::ReplaceDocument {
+            doc,
+            label: "Layer from background".into(),
+        }));
+        if !ok {
+            return None;
+        }
+        self.source_swapped(&src);
+        self.selected = Some(id);
+        self.extra.clear();
+        Some(id)
+    }
+
     /// A new selection: replace the existing one, add to it or subtract from it.
     pub fn set_selection(&mut self, sel: Selection, op: crate::selection::SelOp) {
         let (w, h) = (self.doc.width, self.doc.height);
@@ -706,6 +742,31 @@ mod tests {
 
     fn tab() -> DocTab {
         DocTab::new(Document::new(Image::new(8, 8)), "t")
+    }
+
+    #[test]
+    fn background_becomes_a_layer_with_the_same_picture_and_undoes() {
+        let photo = Image::from_fn(16, 10, |x, y| {
+            image::Rgba([x as u8 * 15, y as u8 * 20, 90, 255])
+        });
+        let mut t = DocTab::new(Document::new(photo.clone()), "t");
+        t.add_effect("atkinson");
+        let render = |t: &DocTab| gc_algos::Renderer::new(0).render(&t.doc).image;
+        let before = render(&t);
+        let id = t.background_to_layer("Photo").expect("converted");
+        assert_eq!(t.selected, Some(id));
+        assert_eq!(t.doc.layers.len(), 2);
+        match &t.doc.layers[0].kind {
+            LayerKind::Image(im) => assert_eq!((im.x, im.y, &*im.image), (0, 0, &photo)),
+            _ => panic!("the bottom layer is the photo"),
+        }
+        assert!(t.doc.source.pixels().all(|p| p[3] == 0));
+        assert_eq!(render(&t), before, "the picture does not change");
+        // Already transparent: nothing to convert.
+        assert!(t.background_to_layer("Photo").is_none());
+        t.undo();
+        assert_eq!(t.doc.layers.len(), 1);
+        assert_eq!(*t.doc.source, photo);
     }
 
     #[test]

@@ -1,9 +1,10 @@
 //! The "Motion" section of an effect layer: pattern boiling and parameter oscillation in the animation.
+use super::keys::KeyCtx;
 use super::widgets;
 use crate::i18n::I18n;
 use crate::theme;
 use eframe::egui::{self, RichText};
-use gc_core::{Control, EffectInstance, Lfo, Wave};
+use gc_core::{Control, EffectInstance, Key, Lfo, TIME_TARGET, Track, Wave};
 
 /// Layer settings fields that can oscillate: (path, range, default "from" / "to").
 const FIELDS: [(&str, f64, f64, f64, f64); 11] = [
@@ -48,6 +49,9 @@ fn target_info(e: &EffectInstance, target: &str) -> (f64, f64, f64, f64) {
 
 /// The target label: the control name or the translated field.
 fn target_label(t: &I18n, e: &EffectInstance, target: &str) -> String {
+    if target == TIME_TARGET {
+        return t.tr("kf-time");
+    }
     if let Some(c) =
         gc_algos::get(&e.algo_id).and_then(|f| f.meta().controls.iter().find(|c| c.id == target))
     {
@@ -74,10 +78,10 @@ fn enable_post(e: &mut EffectInstance, target: &str) {
 
 /// The number of active motion parts (for the section heading).
 pub fn active_count(e: &EffectInstance) -> usize {
-    (e.motion.boil > 0) as usize + e.motion.lfos.len()
+    (e.motion.boil > 0) as usize + e.motion.lfos.len() + e.motion.tracks.len()
 }
 
-pub fn editor(ui: &mut egui::Ui, t: &I18n, e: &mut EffectInstance) {
+pub fn editor(ui: &mut egui::Ui, t: &I18n, e: &mut EffectInstance, kc: &mut KeyCtx) {
     let natural = gc_algos::get(&e.algo_id).is_some_and(|f| f.meta().animated());
     if natural {
         ui.label(
@@ -200,8 +204,124 @@ pub fn editor(ui: &mut egui::Ui, t: &I18n, e: &mut EffectInstance) {
             ..Default::default()
         });
     }
-    let used: Vec<String> = e.motion.lfos.iter().map(|l| l.target.clone()).collect();
+    keyframes(ui, t, e, &targets, natural, kc);
+    let used: Vec<String> = e
+        .motion
+        .lfos
+        .iter()
+        .map(|l| l.target.clone())
+        .chain(e.motion.tracks.iter().map(|tr| tr.target.clone()))
+        .collect();
     for tg in used {
         enable_post(e, &tg);
     }
+}
+
+/// The current (unanimated) value of a target.
+fn current(e: &EffectInstance, target: &str) -> f64 {
+    if e.params.0.contains_key(target) {
+        return e.params.num(target);
+    }
+    if target == "opacity" {
+        return 1.0;
+    }
+    let j = serde_json::to_value(e).unwrap_or_default();
+    j.pointer(&format!("/{}", target.replace('.', "/")))
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0)
+}
+
+/// Keyframe tracks: a curve editor each, and buttons to add a track or a time curve.
+fn keyframes(
+    ui: &mut egui::Ui,
+    t: &I18n,
+    e: &mut EffectInstance,
+    targets: &[String],
+    natural: bool,
+    kc: &mut KeyCtx,
+) {
+    ui.add_space(4.0);
+    ui.label(egui::RichText::new(t.tr("kf-title")).strong());
+    let e_view = e.clone();
+    let mut remove = None;
+    let taken: Vec<String> = e.motion.tracks.iter().map(|tr| tr.target.clone()).collect();
+    for (i, tr) in e.motion.tracks.iter_mut().enumerate() {
+        egui::Frame::group(ui.style())
+            .inner_margin(6.0)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if tr.target == TIME_TARGET {
+                        ui.label(target_label(t, &e_view, TIME_TARGET))
+                            .on_hover_text(t.tr("kf-time-tip"));
+                    } else {
+                        egui::ComboBox::from_id_salt(("track-target", i))
+                            .width(150.0)
+                            .selected_text(target_label(t, &e_view, &tr.target))
+                            .show_ui(ui, |ui| {
+                                for tg in targets {
+                                    if taken.contains(tg) && *tg != tr.target {
+                                        continue;
+                                    }
+                                    ui.selectable_value(
+                                        &mut tr.target,
+                                        tg.clone(),
+                                        target_label(t, &e_view, tg),
+                                    );
+                                }
+                            });
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .small_button("✖")
+                            .on_hover_text(t.tr("kf-remove-track"))
+                            .clicked()
+                        {
+                            remove = Some(i);
+                        }
+                    });
+                });
+                super::keys::graph(
+                    ui,
+                    t,
+                    egui::Id::unique("track-graph").with((i, e_view.algo_id.as_str())),
+                    tr,
+                    kc,
+                );
+            });
+    }
+    if let Some(i) = remove {
+        e.motion.tracks.remove(i);
+    }
+    ui.horizontal_wrapped(|ui| {
+        let free = targets
+            .iter()
+            .find(|tg| !e.motion.tracks.iter().any(|tr| &tr.target == *tg));
+        if let Some(tg) = free.cloned()
+            && ui
+                .button(format!("+ {}", t.tr("kf-add-track")))
+                .on_hover_text(t.tr("kf-add-track-tip"))
+                .clicked()
+        {
+            let (_, _, from, to) = target_info(e, &tg);
+            let now = current(e, &tg);
+            let from = if from == now { from } else { now };
+            e.motion
+                .tracks
+                .push(Track::new(tg, vec![Key::new(0.0, from), Key::new(1.0, to)]));
+        }
+        let has_time = e.motion.tracks.iter().any(|tr| tr.target == TIME_TARGET);
+        if natural
+            && !has_time
+            && ui
+                .button(format!("+ {}", t.tr("kf-time")))
+                .on_hover_text(t.tr("kf-time-tip"))
+                .clicked()
+        {
+            // The usual run: one cycle per loop, then the user bends it.
+            e.motion.tracks.push(Track::new(
+                TIME_TARGET,
+                vec![Key::new(0.0, 0.0), Key::new(1.0, 1.0)],
+            ));
+        }
+    });
 }

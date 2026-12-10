@@ -11,6 +11,7 @@ mod help;
 pub mod history;
 pub mod image_menu;
 mod inspector;
+pub mod keys;
 pub mod layers;
 pub mod library;
 mod motion;

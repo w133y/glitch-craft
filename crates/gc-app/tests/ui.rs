@@ -3444,7 +3444,18 @@ fn particles_taken_apart_are_picked_dragged_and_hidden() {
     assert!(s.tab().unwrap().doc.find(id).is_some(), "the layer stays");
     assert!(effect(&h).objects.edits[&hit.i].hidden);
     assert_eq!(h.state().shell.obj_pick, None);
-    // Undo brings it back; "Assemble back" keeps the edits but stops using them.
+    // The hidden one is listed and comes back on its own, picked again.
+    h.run_steps(2);
+    let back = format!("👁 {}", hit.i);
+    scroll_to(&mut h, &back, egui::pos2(1240.0, 300.0), 530.0);
+    h.get_by_label(&back).click();
+    h.run_steps(3);
+    assert!(!effect(&h).objects.edits[&hit.i].hidden);
+    assert_eq!(h.state().shell.obj_pick, Some((id, hit.i)));
+    // Hide again; undo brings it back; "Assemble back" keeps the edits but stops using them.
+    h.key_press(egui::Key::Delete);
+    h.run_steps(3);
+    assert!(effect(&h).objects.edits[&hit.i].hidden);
     h.state_mut().shell.with_tab(gc_app::state::DocTab::undo);
     h.run_steps(2);
     assert!(!effect(&h).objects.edits[&hit.i].hidden);
@@ -3517,4 +3528,87 @@ fn moved_layers_snap_to_the_canvas_unless_ctrl_is_held_and_align_buttons_work() 
     assert_eq!(pos(&h).0, 380);
     settle(&mut h);
     snap(&mut h, "57-align-bar");
+}
+
+/// The ◆ next to a slider adds a key on the current frame; two keys animate the value
+/// along the curve, and ◆ on a key removes it.
+#[test]
+fn keyframe_buttons_animate_a_parameter_along_a_curve() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    let id = h
+        .state_mut()
+        .shell
+        .tab_mut()
+        .unwrap()
+        .add_effect("halftone");
+    show_panel(&mut h, gc_app::ui::Panel::Inspector);
+    settle(&mut h);
+    let effect = |h: &Harness<'static, GlitchApp>| match &h
+        .state()
+        .shell
+        .tab()
+        .unwrap()
+        .doc
+        .find(id)
+        .unwrap()
+        .kind
+    {
+        gc_core::LayerKind::Effect(e) => (**e).clone(),
+        _ => panic!("not an effect"),
+    };
+    const ADD: &str = "Add a key on this frame (the parameter starts to animate)";
+    const REMOVE: &str = "Remove the key on this frame";
+    // Frame 0: the first ◆ belongs to Cell Size (8 px).
+    h.get_all_by_label(ADD).next().expect("key button").click();
+    h.run_steps(3);
+    let e = effect(&h);
+    assert_eq!(e.motion.tracks.len(), 1);
+    let tr = &e.motion.tracks[0];
+    assert_eq!(tr.target, "cellSize");
+    assert_eq!(tr.keys.len(), 1);
+    assert_eq!((tr.keys[0].t, tr.keys[0].v), (0.0, 8.0));
+    // The first key makes the document animated, but playback does not start by itself.
+    assert!(!h.state().shell.tab().unwrap().anim.playing());
+    // The middle frame: a second key.
+    let frames = h.state().shell.tab().unwrap().doc.anim.frames();
+    h.state_mut().shell.tab_mut().unwrap().seek_anim(frames / 2);
+    h.run_steps(3);
+    h.get_all_by_label(ADD).next().unwrap().click();
+    h.run_steps(3);
+    let e = effect(&h);
+    assert_eq!(e.motion.tracks[0].keys.len(), 2);
+    assert!((e.motion.tracks[0].keys[1].t - 0.5).abs() < 1e-6);
+    // On a key the ◆ removes it; again — adds it back.
+    h.get_all_by_label(REMOVE).next().expect("on a key").click();
+    h.run_steps(3);
+    assert_eq!(effect(&h).motion.tracks[0].keys.len(), 1);
+    h.get_all_by_label(ADD).next().unwrap().click();
+    h.run_steps(3);
+    assert_eq!(effect(&h).motion.tracks[0].keys.len(), 2);
+    // Raise the second key and check the frames in between follow the curve.
+    {
+        let t = h.state_mut().shell.tab_mut().unwrap();
+        if let gc_core::LayerKind::Effect(e) = &mut t.doc.find_mut(id).unwrap().kind {
+            e.motion.tracks[0].keys[1].v = 24.0;
+        }
+    }
+    let doc = h.state().shell.tab().unwrap().doc.clone();
+    let cell = |k: u32| match &gc_algos::anim::frame(&doc, k).find(id).unwrap().kind {
+        gc_core::LayerKind::Effect(e) => e.params.num("cellSize"),
+        _ => unreachable!(),
+    };
+    assert_eq!(cell(0), 8.0);
+    assert_eq!(cell(frames / 2), 24.0);
+    let quarter = cell(frames / 4);
+    assert!(quarter > 8.0 && quarter < 24.0, "{quarter}");
+    // Holds after the last key.
+    assert_eq!(cell(frames * 3 / 4), 24.0);
+    h.run_steps(3);
+    // The curve editor shows up in Motion.
+    scroll_to(&mut h, "Curve", egui::pos2(1240.0, 300.0), 600.0);
+    settle(&mut h);
+    snap(&mut h, "58-keyframes");
 }

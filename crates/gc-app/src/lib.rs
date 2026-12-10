@@ -1746,6 +1746,22 @@ impl Shell {
                 self.nudge_keys(ctx);
             }
             self.video_keys(ctx);
+            // J / K — the previous / next keyframe of the selected layer (as in video editors).
+            let (j, k) = ctx.input(|i| {
+                let plain = i.modifiers.is_none();
+                (
+                    plain && i.key_pressed(Key::J),
+                    plain && i.key_pressed(Key::K),
+                )
+            });
+            if (j || k)
+                && let Some(t) = self.tab_mut()
+            {
+                let keys = ui::keys::key_frames(t);
+                if let Some(f) = ui::keys::jump(&keys, t.anim.frame, t.doc.anim.frames(), k) {
+                    t.seek_anim(f);
+                }
+            }
         }
         // Returning to crop starts with a new frame.
         if self.tool != Tool::Crop {
@@ -2019,7 +2035,16 @@ impl Shell {
             && t.is_animated()
         {
             t.anim.introduced = true;
-            t.anim.play();
+            // Keyframes are placed frame by frame: playback would move the playhead away.
+            let mut keyed = false;
+            t.doc.walk(&mut |l| {
+                if let gc_core::LayerKind::Effect(e) = &l.kind {
+                    keyed |= !e.motion.tracks.is_empty();
+                }
+            });
+            if !keyed {
+                t.anim.play();
+            }
             self.focus_panel = Some(ui::Panel::Timeline);
         }
         for (i, t) in self.tabs.iter_mut().enumerate() {
@@ -2352,6 +2377,24 @@ impl Shell {
         };
         match state::open_path(&file) {
             Ok((mut tab, _)) => {
+                // A video document opens on its video again when the file is still there;
+                // otherwise the saved frame stays as a still picture with the layers.
+                if let Some(vm) = &e.meta.video
+                    && vm.path.exists()
+                    && let Some(tools) = self.video_tools()
+                    && let Ok(mut vt) = video::open_video(tools, &vm.path, self.repaint.clone())
+                {
+                    vt.doc.layers = std::mem::take(&mut tab.doc.layers);
+                    vt.doc.next_id = tab.doc.next_id;
+                    vt.doc.anim = tab.doc.anim;
+                    if let Some(v) = vt.video.as_mut() {
+                        let last = v.info.frames.saturating_sub(1);
+                        v.in_point = vm.in_point.min(last);
+                        v.out_point = vm.out_point.clamp(v.in_point, last);
+                        v.seek(vm.frame.min(last));
+                    }
+                    tab = vt;
+                }
                 tab.title = e.meta.title.clone();
                 tab.path = e.meta.path.clone();
                 tab.dirty = true;

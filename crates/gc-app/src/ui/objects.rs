@@ -58,7 +58,7 @@ pub fn layer_hits(t: &DocTab, id: LayerId) -> Vec<ObjHit> {
     let src = &t.doc.source;
     let f = (PICK_SIDE as f32 / src.width().max(src.height()) as f32).min(1.0);
     let small;
-    let img = if f < 1.0 {
+    let photo = if f < 1.0 {
         let (w, h) = (
             ((src.width() as f32 * f).round() as u32).max(1),
             ((src.height() as f32 * f).round() as u32).max(1),
@@ -67,6 +67,29 @@ pub fn layer_hits(t: &DocTab, id: LayerId) -> Vec<ObjHit> {
         &small
     } else {
         &**src
+    };
+    // The particles are placed over the layer's input — what the layers below make of the
+    // photo (glints sit on its highlights), not over the photo itself.
+    let below: Vec<gc_core::Layer> = t
+        .doc
+        .upto_layers(id)
+        .map(|mut ls| {
+            ls.pop();
+            ls
+        })
+        .unwrap_or_default();
+    let input;
+    let img = if below.iter().any(|l| l.visible) {
+        let mut doc = t.doc.clone();
+        doc.layers = below;
+        if t.is_animated() {
+            gc_algos::anim::apply_frame(&mut doc.layers, doc.anim, t.anim.frame);
+        }
+        let doc = crate::preview::scale_document_by(&doc, f as f64, Some(photo));
+        input = gc_algos::Renderer::new(0).render(&doc).image;
+        &*input
+    } else {
+        photo
     };
     let k = src.width() as f32 / img.width() as f32;
     gc_algos::particle_objects(&e, img)
@@ -286,6 +309,8 @@ pub fn canvas(
 #[derive(Default)]
 pub struct Requests {
     pub unpick: bool,
+    /// Pick this particle (it was just shown again).
+    pub pick: Option<u32>,
 }
 
 /// The Inspector's "Objects" section for a particle layer: take apart, the picked particle's
@@ -407,6 +432,35 @@ pub fn section(
                 )
                 .color(theme::TEXT_DIM),
             );
+            if hidden > 0 {
+                // Each hidden particle can come back on its own.
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new(t.tr("obj-hidden-list")).color(theme::TEXT_DIM));
+                    let ids: Vec<u32> = e
+                        .objects
+                        .edits
+                        .iter()
+                        .filter(|(_, ed)| ed.hidden)
+                        .map(|(&i, _)| i)
+                        .take(60)
+                        .collect();
+                    for i in ids {
+                        let title = t.tr_args("obj-title", &[("n", i.into())]);
+                        if ui
+                            .small_button(format!("👁 {i}"))
+                            .on_hover_text(t.tr_args("obj-unhide", &[("name", title.into())]))
+                            .clicked()
+                            && let Some(ed) = e.objects.edits.get_mut(&i)
+                        {
+                            ed.hidden = false;
+                            if ed.is_default() {
+                                e.objects.edits.remove(&i);
+                            }
+                            req.pick = Some(i);
+                        }
+                    }
+                });
+            }
             ui.horizontal_wrapped(|ui| {
                 if ui
                     .add_enabled(hidden > 0, egui::Button::new(t.tr("obj-show-hidden")))
