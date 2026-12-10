@@ -215,17 +215,6 @@ impl Align {
         Align::Bottom,
     ];
 
-    pub fn icon(self) -> &'static str {
-        match self {
-            Align::Left => "⇤",
-            Align::CenterX => "⇹",
-            Align::Right => "⇥",
-            Align::Top => "⤒",
-            Align::CenterY => "⇕",
-            Align::Bottom => "⤓",
-        }
-    }
-
     pub fn key(self) -> &'static str {
         match self {
             Align::Left => "align-left",
