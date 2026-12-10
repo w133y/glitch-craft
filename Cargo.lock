@@ -1519,7 +1519,7 @@ dependencies = [
 
 [[package]]
 name = "gc-algos"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "ab_glyph",
  "blake3",
@@ -1534,7 +1534,7 @@ dependencies = [
 
 [[package]]
 name = "gc-app"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "arboard",
  "base64",
@@ -1561,7 +1561,7 @@ dependencies = [
 
 [[package]]
 name = "gc-core"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "gc-palette",
  "image",
@@ -1574,7 +1574,7 @@ dependencies = [
 
 [[package]]
 name = "gc-gpu"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "bytemuck",
  "gc-algos",
@@ -1587,7 +1587,7 @@ dependencies = [
 
 [[package]]
 name = "gc-mcp"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "base64",
  "gc-app",
@@ -1600,7 +1600,7 @@ dependencies = [
 
 [[package]]
 name = "gc-palette"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1609,7 +1609,7 @@ dependencies = [
 
 [[package]]
 name = "gc-video"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "blake3",
  "gc-algos",
