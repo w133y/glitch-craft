@@ -118,6 +118,7 @@ pub fn canvas(ui: &mut egui::Ui, s: &mut Shell, resp: &egui::Response, pan_mode:
                 // Blend handles and text box handles take precedence over moving the layer.
                 if !super::falloff::canvas_handles(ui, s, resp, r, zoom)
                     && !super::text_tool::frame_handles(ui, s, resp, r, zoom, false)
+                    && !super::objects::canvas(ui, s, resp, r, zoom, pointer)
                 {
                     move_image(ui, s, resp, r, zoom, pointer);
                 }

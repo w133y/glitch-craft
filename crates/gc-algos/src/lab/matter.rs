@@ -2046,6 +2046,8 @@ mod tests {
             phase,
             accel: None,
             scale: 1.0,
+            objects: None,
+            probe: None,
         };
         let all: Vec<_> = registry::all()
             .iter()
@@ -2085,6 +2087,8 @@ mod tests {
             phase: 0.0,
             accel: None,
             scale: 1.0,
+            objects: None,
+            probe: None,
         };
         let e = registry::get("pixel-sort").unwrap();
         let out = e.apply(&img, &ctx, &defaults(e.meta().controls));

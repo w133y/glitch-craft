@@ -340,6 +340,10 @@ impl Effect for Embers {
         let (height, wind) = (pct(p, "height"), pct(p, "wind"));
         let (trail, glow, bright) = (pct(p, "trail"), pct(p, "glow"), pct(p, "brightness"));
         for i in 0..p.num("amount").round().max(0.0) as u32 {
+            let Some(om) = ctx.object(i, w, h) else {
+                continue;
+            };
+            let phase = ctx.object_phase(i, phase);
             let kk = k * (1.0 + (rnd(i, 1, seed) < 0.4) as u32 as f32);
             let (t, g) = life(i, phase, kk, seed);
             let r = |c| rg(i, g, c, seed);
@@ -351,14 +355,15 @@ impl Effect for Embers {
                 let sway = (TAU * (t * wf + ph)).sin() * side * 0.012 * (0.3 + t);
                 (x0 + wind * side * 0.35 * t * t + sway, y0 - rise * e)
             };
-            let head = pos(t);
-            let tail = pos((t - 0.005 - 0.035 * trail).max(0.0));
+            let head = om.at(pos(t));
+            let tail = om.at(pos((t - 0.005 - 0.035 * trail).max(0.0)));
             let flick = 0.75 + 0.25 * (TAU * (t * (5.0 + 4.0 * r(6)) + r(7))).sin();
             let inten = bright * smoothstep(0.0, 0.06, t) * (1.0 - t).powf(1.2) * flick;
             if inten <= 0.002 {
                 continue;
             }
-            let rad = r0 * (0.6 + 0.8 * r(8));
+            let rad = r0 * (0.6 + 0.8 * r(8)) * om.scale;
+            ctx.mark(i, head.0, head.1, rad * 2.0);
             let col = tint.get(
                 r(9),
                 0.1 + 0.45 * (1.0 - t) + 0.15 * r(10),
@@ -418,18 +423,24 @@ impl Effect for Fireflies {
         let amp = side * 0.12 * pct(p, "wander");
         let (blink, glow, bright) = (pct(p, "blink"), pct(p, "glow"), pct(p, "brightness"));
         for i in 0..p.num("amount").round().max(0.0) as u32 {
+            let Some(om) = ctx.object(i, w, h) else {
+                continue;
+            };
+            let phase = ctx.object_phase(i, phase);
             let r = |c| rnd(i, c, seed);
             let f = |c: u32| k * (1.0 + (r(c) * 2.0).floor());
             let wave = |c: u32| (TAU * (phase * f(c) + r(c + 1))).sin();
             let x = r(1) * w + amp * (wave(10) + 0.5 * wave(12));
             let y = r(2) * h + amp * (wave(14) + 0.5 * wave(16));
+            let (x, y) = om.at((x, y));
             let pulse = (0.5 + 0.5 * wave(18)).powi(4);
             let b = bright * (1.0 - blink + blink * pulse);
             if b <= 0.002 {
                 continue;
             }
-            let rad = r0 * (0.6 + 0.8 * r(3));
+            let rad = r0 * (0.6 + 0.8 * r(3)) * om.scale;
             let halo = rad * (2.0 + 8.0 * glow);
+            ctx.mark(i, x, y, rad * 2.0);
             let col = tint.get(r(4), 0.85, &src, x, y);
             cv.disc(x, y, halo * 1.6, |px, py| {
                 let d = ((px - x).powi(2) + (py - y).powi(2)).sqrt();
@@ -481,13 +492,19 @@ impl Effect for Snowfall {
         let (depth, sway) = (pct(p, "depth"), pct(p, "sway"));
         let (soft, opacity) = (pct(p, "softness"), pct(p, "opacity"));
         for i in 0..flow.count(p.num("amount"), w, h) {
+            let Some(om) = ctx.object(i, w, h) else {
+                continue;
+            };
+            let phase = ctx.object_phase(i, phase);
             let r = |c| rnd(i, c, seed);
             let near = 1.0 - depth * r(1) * 0.85;
             let rad = (r0 * (0.3 + 0.7 * near) * (0.7 + 0.6 * r(2))).max(0.8);
             let layers = 1.0 + (near > 0.6) as u32 as f32 + (near > 0.85) as u32 as f32;
             let sq = k * (1.0 + (r(3) * 2.0).floor());
             let sw = (TAU * (phase * sq + r(4))).sin() * side * 0.015 * sway * near;
-            let (x, y) = flow.pos(r(5), r(6), phase * k * layers, sw);
+            let (x, y) = om.at(flow.pos(r(5), r(6), phase * k * layers, sw));
+            let rad = rad * om.scale;
+            ctx.mark(i, x, y, rad);
             let sf = 0.1 + 0.8 * soft * (0.5 + 0.5 * near);
             let a = opacity * (0.35 + 0.65 * near);
             let col = tint.get(r(7), near, &src, x, y);
@@ -538,6 +555,10 @@ impl Effect for Glints {
         let (spin, bright) = (pct(p, "spin"), pct(p, "brightness"));
         let s0 = side * (0.01 + pct(p, "size") * 0.06);
         for i in 0..p.num("amount").round().max(0.0) as u32 {
+            let Some(om) = ctx.object(i, w, h) else {
+                continue;
+            };
+            let phase = ctx.object_phase(i, phase);
             let (t, g) = life(i, phase, k, seed);
             let r = |c| rg(i, g, c, seed);
             // Look for a bright spot: a few tries, otherwise no glint in this generation.
@@ -548,10 +569,12 @@ impl Effect for Glints {
                 continue;
             };
             let scale = (PI * t).sin().powi(2);
-            let big = s0 * (0.5 + 0.7 * r(1)) * scale;
+            let big = s0 * (0.5 + 0.7 * r(1)) * scale * om.scale;
             if big < 0.6 {
                 continue;
             }
+            let (x, y) = om.at((x, y));
+            ctx.mark(i, x, y, big * 0.5);
             let ang = r(2) * TAU + spin * t * PI * 0.5;
             let col = tint.get(r(3), 1.0, &src, x, y);
             cv.disc(x, y, big, |px, py| {
@@ -620,12 +643,18 @@ impl Effect for Confetti {
             _ => None,
         };
         for i in 0..flow.count(p.num("amount"), w, h) {
+            let Some(om) = ctx.object(i, w, h) else {
+                continue;
+            };
+            let phase = ctx.object_phase(i, phase);
             let r = |c| rnd(i, c, seed);
             let kind = fixed.unwrap_or((r(1) * 3.0) as u32 % 3);
             let s = s0 * (0.7 + 0.6 * r(2));
             let kk = k * (1.0 + (r(3) * 2.0).floor());
             let sw = (TAU * (phase * k + r(4))).sin() * side * 0.03 * sway;
-            let (x, y) = flow.pos(r(5), r(6), phase * kk, sw);
+            let (x, y) = om.at(flow.pos(r(5), r(6), phase * kk, sw));
+            let s = s * om.scale;
+            ctx.mark(i, x, y, s * 1.5);
             let fq = k * (1.0 + (r(7) * 3.0).floor());
             let fc = (TAU * (phase * fq + r(8))).cos();
             let flip = (1.0 - spin + spin * fc).abs().max(0.06);
@@ -688,11 +717,16 @@ impl Effect for Bubbles {
         let s0 = side * (0.01 + pct(p, "size") * 0.06);
         let (sway, refr, glow) = (pct(p, "sway"), pct(p, "refraction"), pct(p, "glow"));
         for i in 0..flow.count(p.num("amount"), w, h) {
+            let Some(om) = ctx.object(i, w, h) else {
+                continue;
+            };
+            let phase = ctx.object_phase(i, phase);
             let r = |c| rnd(i, c, seed);
-            let rad = s0 * (0.4 + 0.6 * r(1));
+            let rad = s0 * (0.4 + 0.6 * r(1)) * om.scale;
             let kk = k * (1.0 + (r(2) * 2.0).floor());
             let sw = (TAU * (phase * k + r(3))).sin() * side * 0.03 * sway;
-            let (x, y) = flow.pos(r(4), r(5), phase * kk, sw);
+            let (x, y) = om.at(flow.pos(r(4), r(5), phase * kk, sw));
+            ctx.mark(i, x, y, rad);
             let rim_col = tint.get(r(6), 0.9, &src, x, y);
             let hue = r(7) + phase * k;
             let edge_aa = 1.2 / rad;
@@ -764,8 +798,10 @@ impl Effect for Plexus {
         let link = side * pct(p, "distance");
         let lw = (side * 0.0012 * (0.3 + pct(p, "width") * 2.7)).max(0.35);
         let dot = side * 0.0015 * (0.3 + pct(p, "dot") * 3.0);
-        let pts: Vec<((f32, f32), [f32; 3])> = (0..p.num("amount").round().max(0.0) as u32)
-            .map(|i| {
+        let pts: Vec<((f32, f32), [f32; 3], f32)> = (0..p.num("amount").round().max(0.0) as u32)
+            .filter_map(|i| {
+                let om = ctx.object(i, w, h)?;
+                let phase = ctx.object_phase(i, phase);
                 let r = |c| rnd(i, c, seed);
                 let wave = |c: u32| {
                     let f = k * (1.0 + (r(c) * 2.0).floor());
@@ -773,11 +809,13 @@ impl Effect for Plexus {
                 };
                 let x = (r(1) * 1.1 - 0.05) * w + amp * wave(10);
                 let y = (r(2) * 1.1 - 0.05) * h + amp * wave(12);
-                ((x, y), tint.get(r(3), 0.8, &src, x, y))
+                let (x, y) = om.at((x, y));
+                ctx.mark(i, x, y, (dot * om.scale * 3.0).max(4.0));
+                Some(((x, y), tint.get(r(3), 0.8, &src, x, y), om.scale))
             })
             .collect();
-        for (i, &(a, ca)) in pts.iter().enumerate() {
-            for &(b, cb) in &pts[i + 1..] {
+        for (i, &(a, ca, _)) in pts.iter().enumerate() {
+            for &(b, cb, _) in &pts[i + 1..] {
                 let d = ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt();
                 if d >= link {
                     continue;
@@ -789,8 +827,9 @@ impl Effect for Plexus {
                 });
             }
         }
-        let halo = dot * (1.5 + 6.0 * glow);
-        for &((x, y), c) in &pts {
+        for &((x, y), c, sc) in &pts {
+            let dot = dot * sc;
+            let halo = dot * (1.5 + 6.0 * glow);
             cv.disc(x, y, halo * 1.6, |px, py| {
                 let d = ((px - x).powi(2) + (py - y).powi(2)).sqrt();
                 let core = smoothstep(dot + 0.8, (dot - 0.8).max(0.0), d);
@@ -859,6 +898,11 @@ impl Effect for Meteors {
         let th = side * 0.001 * (0.4 + pct(p, "thickness") * 3.0);
         let halo = th * (2.0 + 8.0 * glow);
         for i in 0..p.num("amount").round().max(0.0) as u32 {
+            let Some(om) = ctx.object(i, w, h) else {
+                continue;
+            };
+            let phase = ctx.object_phase(i, phase);
+            let (th, halo) = (th * om.scale, halo * om.scale);
             let s = rnd(i, 0, seed);
             let dur = 0.1 + 0.15 * rnd(i, 1, seed);
             let u = phase * k - s;
@@ -872,10 +916,11 @@ impl Effect for Meteors {
             let pg = pr / dur;
             let (mx, my) = (r(1) * w, r(2) * h * 0.8);
             let travel = side * (0.5 + 0.5 * r(3));
-            let head = (
+            let head = om.at((
                 mx + dir.0 * travel * (pg - 0.5),
                 my + dir.1 * travel * (pg - 0.5),
-            );
+            ));
+            ctx.mark(i, head.0, head.1, th * 3.0 + halo);
             let tl = tail_len * (0.6 + 0.4 * r(4)) * smoothstep(0.0, 0.35, pg);
             let tail = (head.0 - dir.0 * tl, head.1 - dir.1 * tl);
             let inten = (PI * pg).sin().sqrt();
@@ -969,6 +1014,10 @@ impl Effect for FloatingShapes {
         let (spin, sway, glow) = (pct(p, "spin"), pct(p, "sway"), pct(p, "glow"));
         let (outline, opacity) = (p.flag("outline"), pct(p, "opacity"));
         for i in 0..n {
+            let Some(om) = ctx.object(i, w, h) else {
+                continue;
+            };
+            let phase = ctx.object_phase(i, phase);
             let r = |c| rnd(i, c, seed);
             let name = list[((r(1) * list.len() as f32) as usize).min(list.len() - 1)];
             let s = s0 * (0.6 + 0.7 * r(2));
@@ -981,6 +1030,9 @@ impl Effect for FloatingShapes {
                 let kk = k * (1.0 + (r(7) * 2.0).floor());
                 flow.pos(r(5), r(6), phase * kk, wob * side * 0.03 * sway)
             };
+            let (x, y) = om.at((x, y));
+            let s = s * om.scale;
+            ctx.mark(i, x, y, s);
             let rot = (r(8) - 0.5) * spin * PI + wob * spin * 0.6;
             let (sn, cs) = rot.sin_cos();
             let col = tint.get(r(9), 0.8, &src, x, y);

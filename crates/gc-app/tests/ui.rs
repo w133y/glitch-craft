@@ -3359,3 +3359,98 @@ fn closed_unsaved_document_is_recovered_from_autosave() {
     h.state_mut().shell.finish_autosave();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn particles_taken_apart_are_picked_dragged_and_hidden() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    let id = h
+        .state_mut()
+        .shell
+        .tab_mut()
+        .unwrap()
+        .add_effect("confetti");
+    show_panel(&mut h, gc_app::ui::Panel::Inspector);
+    settle(&mut h);
+    let effect = |h: &Harness<'static, GlitchApp>| match &h
+        .state()
+        .shell
+        .tab()
+        .unwrap()
+        .doc
+        .find(id)
+        .unwrap()
+        .kind
+    {
+        gc_core::LayerKind::Effect(e) => (**e).clone(),
+        _ => panic!("not an effect"),
+    };
+    // Take apart: one history step.
+    let steps = h.state().shell.tab().unwrap().history.position();
+    scroll_to(
+        &mut h,
+        "Take apart into objects",
+        egui::pos2(1240.0, 300.0),
+        530.0,
+    );
+    h.get_by_label("Take apart into objects").click();
+    h.run_steps(3);
+    assert!(effect(&h).objects.on);
+    // Where a particle is in the frame shown: the same lookup the canvas makes.
+    let hits = gc_app::ui::objects::layer_hits(h.state().shell.tab().unwrap(), id);
+    let hit = *hits
+        .iter()
+        .filter(|p| p.r > 3.0 && p.x > 100.0 && p.x < 800.0 && p.y > 100.0 && p.y < 540.0)
+        .max_by(|a, b| a.r.total_cmp(&b.r))
+        .expect("a particle inside the frame");
+    h.state_mut().shell.tool = gc_app::Tool::Move;
+    h.run_steps(1);
+    let canvas = h
+        .ctx
+        .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("canvas-rect")))
+        .expect("canvas");
+    let t = h.state().shell.tab().unwrap();
+    let zoom = t.view.zoom;
+    let r = t.view.image_rect(canvas, egui::vec2(960.0, 640.0));
+    let at = egui::pos2(r.min.x + hit.x * zoom, r.min.y + hit.y * zoom);
+    // Drag it 48 document px right and 32 down: one step, the rest stay.
+    drag(&mut h, at, at + egui::vec2(48.0, 32.0) * zoom);
+    assert_eq!(h.state().shell.obj_pick, Some((id, hit.i)));
+    let e = effect(&h);
+    let ed = e.objects.edits[&hit.i];
+    assert!(
+        (ed.dx * 960.0 - 48.0).abs() < 1.5 && (ed.dy * 640.0 - 32.0).abs() < 1.5,
+        "{ed:?}"
+    );
+    assert_eq!(e.objects.edits.len(), 1);
+    assert_eq!(h.state().shell.tab().unwrap().history.position(), steps + 2);
+    let moved = gc_app::ui::objects::layer_hits(h.state().shell.tab().unwrap(), id);
+    let m = moved.iter().find(|p| p.i == hit.i).unwrap();
+    assert!((m.x - hit.x - 48.0).abs() < 1.5, "{m:?} vs {hit:?}");
+    // The picked object in the Inspector: speed "Stand still" (paused: the ring shows).
+    h.state_mut().shell.tab_mut().unwrap().anim.pause();
+    scroll_to(&mut h, "Stand still", egui::pos2(1240.0, 300.0), 530.0);
+    h.get_by_label("Stand still").click();
+    h.run_steps(3);
+    assert_eq!(effect(&h).objects.edits[&hit.i].speed, 0);
+    settle(&mut h);
+    snap(&mut h, "56-particle-objects");
+    // Delete hides the particle, not the layer.
+    h.key_press(egui::Key::Delete);
+    h.run_steps(3);
+    let s = &h.state().shell;
+    assert!(s.tab().unwrap().doc.find(id).is_some(), "the layer stays");
+    assert!(effect(&h).objects.edits[&hit.i].hidden);
+    assert_eq!(h.state().shell.obj_pick, None);
+    // Undo brings it back; "Assemble back" keeps the edits but stops using them.
+    h.state_mut().shell.with_tab(gc_app::state::DocTab::undo);
+    h.run_steps(2);
+    assert!(!effect(&h).objects.edits[&hit.i].hidden);
+    scroll_to(&mut h, "Assemble back", egui::pos2(1240.0, 300.0), 530.0);
+    h.get_by_label("Assemble back").click();
+    h.run_steps(3);
+    let e = effect(&h);
+    assert!(!e.objects.on && !e.objects.edits.is_empty());
+}

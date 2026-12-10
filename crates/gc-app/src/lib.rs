@@ -157,6 +157,10 @@ pub struct Shell {
     pub show_memory: bool,
     /// Writes unsaved documents for recovery.
     pub autosave: autosave::Autosave,
+    /// The picked particle of a layer taken apart into objects: (layer, particle).
+    pub obj_pick: Option<(LayerId, u32)>,
+    pub obj_drag: Option<ui::objects::ObjDrag>,
+    pub obj_hits: Option<(ui::objects::HitsKey, Arc<Vec<gc_algos::ObjHit>>)>,
     /// The "Recover unsaved projects" window.
     pub show_recovery: bool,
     pub recovery_thumbs: HashMap<String, Option<TextureHandle>>,
@@ -311,6 +315,9 @@ impl Shell {
             show_about: false,
             show_memory: false,
             autosave: autosave::Autosave::disabled(),
+            obj_pick: None,
+            obj_drag: None,
+            obj_hits: None,
             show_recovery: false,
             recovery_thumbs: HashMap::new(),
             show_settings: false,
@@ -1596,6 +1603,14 @@ impl Shell {
                 {
                     ui::pen::undo_node(self);
                 }
+            }
+            // A picked particle hides instead of the layer being deleted.
+            let del = Modifiers::NONE;
+            if self.obj_pick.is_some()
+                && ui::objects::active_pick(self)
+                && (pressed(sc(del, Key::Delete)) || pressed(sc(del, Key::Backspace)))
+            {
+                ui::objects::hide_picked(self);
             }
             use ui::layers::{Act, run};
             // Longer combinations first: consume_shortcut does not check for extra Shift / Alt.

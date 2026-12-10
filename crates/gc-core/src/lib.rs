@@ -5,6 +5,7 @@ pub mod falloff;
 pub mod free;
 pub mod fx;
 pub mod history;
+pub mod objects;
 pub mod params;
 pub mod path;
 pub mod preset;
@@ -20,6 +21,7 @@ pub use doc::{DocError, Document, EffectInstance, ImageLayer, Layer, LayerId, La
 pub use falloff::{ColorRamp, Falloff, Shape};
 pub use fx::{Adjustments, BlendMode, Chromatic, EpsilonGlow, JpegGlitch, PostFx, Tint};
 pub use image::RgbaImage as Image;
+pub use objects::{ObjEdit, Objects};
 pub use params::{Control, ControlDef, FileKind, ParamMap, ParamValue, Unit};
 pub use path::{PathLayer, PenNode};
 pub use shared::Shared;

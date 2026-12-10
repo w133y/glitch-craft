@@ -14,6 +14,7 @@ mod inspector;
 pub mod layers;
 pub mod library;
 mod motion;
+pub mod objects;
 mod palettes;
 pub mod pen;
 mod postfx;

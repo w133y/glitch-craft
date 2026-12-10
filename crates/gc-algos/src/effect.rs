@@ -114,12 +114,72 @@ pub struct EffectCtx<'a> {
     /// (high-quality export). Sliders marked `px`/`per_px` are already adapted; an effect
     /// multiplies its own fixed pixel sizes by it through `px`.
     pub scale: f32,
+    /// Edits of single particles (particle effects taken apart into objects).
+    pub objects: Option<&'a gc_core::Objects>,
+    /// Collects where each particle was drawn, for picking it on the canvas.
+    pub probe: Option<&'a std::sync::Mutex<Vec<ObjHit>>>,
+}
+
+/// Where a particle was drawn: its number, centre and radius in pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ObjHit {
+    pub i: u32,
+    pub x: f32,
+    pub y: f32,
+    pub r: f32,
+}
+
+/// How a single particle is moved and resized.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ObjMove {
+    pub dx: f32,
+    pub dy: f32,
+    pub scale: f32,
+}
+
+impl ObjMove {
+    pub fn at(&self, p: (f32, f32)) -> (f32, f32) {
+        (p.0 + self.dx, p.1 + self.dy)
+    }
 }
 
 impl EffectCtx<'_> {
     /// A fixed length in pixels, adapted to the resolution.
     pub fn px(&self, v: f32) -> f32 {
         v * self.scale
+    }
+
+    /// The edit of particle `i` in a `w`×`h` picture; `None` — it is hidden.
+    pub fn object(&self, i: u32, w: f32, h: f32) -> Option<ObjMove> {
+        match self.objects.and_then(|o| o.get(i)) {
+            Some(e) if e.hidden => None,
+            Some(e) => Some(ObjMove {
+                dx: e.dx * w,
+                dy: e.dy * h,
+                scale: e.scale.clamp(0.0, 20.0),
+            }),
+            None => Some(ObjMove {
+                dx: 0.0,
+                dy: 0.0,
+                scale: 1.0,
+            }),
+        }
+    }
+
+    /// Particle `i`'s own animation phase (sped up or stopped).
+    pub fn object_phase(&self, i: u32, phase: f32) -> f32 {
+        self.objects
+            .and_then(|o| o.get(i))
+            .map_or(phase, |e| e.phase(phase))
+    }
+
+    /// Note where particle `i` was drawn (only while picking).
+    pub fn mark(&self, i: u32, x: f32, y: f32, r: f32) {
+        if let Some(p) = self.probe
+            && let Ok(mut v) = p.lock()
+        {
+            v.push(ObjHit { i, x, y, r });
+        }
     }
 }
 

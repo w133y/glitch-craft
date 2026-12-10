@@ -17,6 +17,8 @@ pub struct EffectSettings {
     /// How many times larger the source is than the image the settings were made for
     /// (high-quality export re-renders at the export size); 1 — as is.
     pub res_scale: f32,
+    /// Edits of single particles (see [`gc_core::Objects`]).
+    pub objects: gc_core::Objects,
 }
 
 impl Default for EffectSettings {
@@ -29,6 +31,7 @@ impl Default for EffectSettings {
             seed: 0,
             phase: 0.0,
             res_scale: 1.0,
+            objects: gc_core::Objects::default(),
         }
     }
 }
@@ -44,6 +47,18 @@ pub fn run_with(
     s: &EffectSettings,
     params: &ParamMap,
     accel: Option<&dyn crate::Accel>,
+) -> Image {
+    run_probed(effect, src, s, params, accel, None)
+}
+
+/// Like `run_with`, noting where each particle was drawn into `probe`.
+pub fn run_probed(
+    effect: &dyn Effect,
+    src: &Image,
+    s: &EffectSettings,
+    params: &ParamMap,
+    accel: Option<&dyn crate::Accel>,
+    probe: Option<&std::sync::Mutex<Vec<crate::ObjHit>>>,
 ) -> Image {
     let m = effect.meta();
     let mut p = sanitize(m.controls, params);
@@ -87,6 +102,8 @@ pub fn run_with(
             phase: s.phase,
             accel,
             scale: k,
+            objects: (!s.objects.is_off()).then_some(&s.objects),
+            probe,
         },
         &p,
     );

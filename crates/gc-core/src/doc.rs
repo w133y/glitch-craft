@@ -80,6 +80,9 @@ pub struct EffectInstance {
     /// document — 0).
     #[serde(skip_serializing_if = "is_zero")]
     pub phase: f32,
+    /// Particles taken apart into objects (particle effects only).
+    #[serde(skip_serializing_if = "crate::Objects::is_off")]
+    pub objects: crate::Objects,
 }
 
 fn is_zero(v: &f32) -> bool {
@@ -109,6 +112,7 @@ impl EffectInstance {
             post: PostFx::default(),
             motion: Motion::default(),
             phase: 0.0,
+            objects: crate::Objects::default(),
         }
     }
 }

@@ -1604,6 +1604,8 @@ mod tests {
             phase: 0.0,
             accel: None,
             scale: 1.0,
+            objects: None,
+            probe: None,
         };
         let sg = defaults(SHAPE_META.controls)
             .with("background", "black")
@@ -1641,6 +1643,8 @@ mod tests {
             phase: 0.0,
             accel: None,
             scale: 1.0,
+            objects: None,
+            probe: None,
         };
         let out = Ascii.apply(&grad(64, 32), &ctx, &p);
         assert_eq!(out.dimensions(), (64, 32));
@@ -1655,6 +1659,8 @@ mod tests {
             phase: 0.0,
             accel: None,
             scale: 1.0,
+            objects: None,
+            probe: None,
         };
         let p = defaults(SHAPE_META.controls)
             .with("background", "black")

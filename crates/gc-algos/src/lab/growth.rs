@@ -1024,6 +1024,8 @@ mod tests {
             phase: 0.0,
             accel: None,
             scale: 1.0,
+            objects: None,
+            probe: None,
         };
         let all: Vec<_> = registry::all()
             .iter()
@@ -1051,6 +1053,8 @@ mod tests {
             phase: 0.0,
             accel: None,
             scale: 1.0,
+            objects: None,
+            probe: None,
         };
         for id in ["turing-patterns", "differential-growth", "predator-prey"] {
             let e = registry::get(id).unwrap();

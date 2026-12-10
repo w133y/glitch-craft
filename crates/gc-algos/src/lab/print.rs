@@ -1187,6 +1187,8 @@ mod tests {
             phase: 0.0,
             accel: None,
             scale: 1.0,
+            objects: None,
+            probe: None,
         };
         let ids: Vec<_> = registry::all()
             .iter()

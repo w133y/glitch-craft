@@ -51,9 +51,36 @@ pub fn apply_effect_instance_at(
         seed: e.seed,
         phase: e.phase,
         res_scale: k,
+        objects: e.objects.clone(),
     };
     let out = run_with(effect, &pre, &settings, &e.params, accel);
     Ok(apply_post_at(&out, &e.post, e.seed, accel, k))
+}
+
+/// Particle effects whose particles can be taken apart into objects.
+pub fn has_objects(algo_id: &str) -> bool {
+    crate::motion::draws_over(algo_id) && algo_id != "ornaments"
+}
+
+/// Where each particle of a particle effect is drawn over `img` in this frame (for picking one
+/// on the canvas). Hidden particles are not listed.
+pub fn particle_objects(e: &EffectInstance, img: &Image) -> Vec<crate::ObjHit> {
+    let Some(effect) = get(&e.algo_id).filter(|_| has_objects(&e.algo_id)) else {
+        return Vec::new();
+    };
+    let probe = std::sync::Mutex::new(Vec::new());
+    let settings = EffectSettings {
+        palette: e.palette.clone(),
+        color_depth: e.color_depth,
+        dpi_scale: e.dpi_scale,
+        lum_threshold: e.lum_threshold,
+        seed: e.seed,
+        phase: e.phase,
+        res_scale: 1.0,
+        objects: e.objects.clone(),
+    };
+    crate::pipeline::run_probed(effect, img, &settings, &e.params, None, Some(&probe));
+    probe.into_inner().unwrap_or_default()
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1554,6 +1581,77 @@ mod tests {
         let out = Renderer::new(1 << 30).render(&d).image;
         assert_eq!(out.get_pixel(0, 0), s.get_pixel(0, 0));
         assert_eq!(*out.get_pixel(12, 10), Rgba([55, 225, 225, 255]));
+    }
+
+    #[test]
+    fn particles_taken_apart_move_hide_and_stop_one_by_one() {
+        let grey = Image::from_pixel(200, 150, Rgba([128, 128, 128, 255]));
+        for id in [
+            "embers",
+            "fireflies",
+            "snowfall",
+            "glints",
+            "confetti",
+            "bubbles",
+            "plexus",
+            "meteors",
+            "floating-shapes",
+            "floating-dust",
+        ] {
+            let mut e = EffectInstance::new(id);
+            e.phase = 0.3;
+            e.palette = gc_palette::find_builtin("Green Phosphor").unwrap().clone();
+            let bright = Image::from_pixel(200, 150, Rgba([250, 250, 250, 255]));
+            let src = if id == "glints" { &bright } else { &grey };
+            let hits = particle_objects(&e, src);
+            assert!(!hits.is_empty(), "{id}: no particles noted");
+            let first = hits[0];
+            // Moved by a tenth of the width.
+            e.objects.on = true;
+            e.objects.edits.insert(
+                first.i,
+                gc_core::ObjEdit {
+                    dx: 0.1,
+                    ..Default::default()
+                },
+            );
+            let moved = particle_objects(&e, src);
+            let m = moved.iter().find(|h| h.i == first.i).unwrap();
+            assert!(
+                (m.x - first.x - 20.0).abs() < 0.01,
+                "{id}: {m:?} vs {first:?}"
+            );
+            // Hidden: gone from the list and from the picture.
+            e.objects.edits.get_mut(&first.i).unwrap().hidden = true;
+            assert!(
+                particle_objects(&e, src).iter().all(|h| h.i != first.i),
+                "{id}"
+            );
+        }
+        // Stopped: the same place in every frame; the rest keep moving.
+        let mut e = EffectInstance::new("confetti");
+        e.objects.on = true;
+        e.objects.edits.insert(
+            0,
+            gc_core::ObjEdit {
+                speed: 0,
+                hold: 0.2,
+                ..Default::default()
+            },
+        );
+        let at = |phase: f32, e: &mut EffectInstance| {
+            e.phase = phase;
+            particle_objects(e, &grey)
+        };
+        let (a, b) = (at(0.1, &mut e), at(0.6, &mut e));
+        let pos = |v: &[crate::ObjHit], i| v.iter().find(|h| h.i == i).map(|h| (h.x, h.y));
+        assert_eq!(pos(&a, 0), pos(&b, 0));
+        assert_ne!(pos(&a, 1), pos(&b, 1));
+        // Assembled back: the edits are kept but not used.
+        e.objects.on = false;
+        let c = at(0.6, &mut e);
+        assert_ne!(pos(&c, 0), pos(&b, 0));
+        assert!(!has_objects("ornaments") && has_objects("snowfall") && !has_objects("halftone"));
     }
 
     #[test]

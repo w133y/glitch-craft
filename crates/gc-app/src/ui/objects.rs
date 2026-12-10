@@ -1,0 +1,421 @@
+//! Particles taken apart into objects: with the Move tool a particle of the selected particle
+//! layer is picked on the canvas and dragged (Delete hides it); the Inspector edits its size,
+//! speed and visibility. The effect keeps animating every particle, edited ones included.
+use crate::i18n::I18n;
+use crate::state::DocTab;
+use crate::{Shell, theme};
+use eframe::egui::{self, Color32, Pos2, Rect, Stroke, pos2};
+use gc_algos::ObjHit;
+use gc_core::{EffectInstance, LayerId, LayerKind, ObjEdit};
+use std::sync::Arc;
+
+/// Particles are looked up on a copy at most this large (positions scale with the picture).
+const PICK_SIDE: u32 = 1024;
+
+/// What the picked-particle list was made for: tab, layer, edit generation, frame.
+pub type HitsKey = (u64, LayerId, u64, u32);
+
+/// A particle being dragged.
+#[derive(Clone, Copy, Debug)]
+pub struct ObjDrag {
+    pub layer: LayerId,
+    pub i: u32,
+    /// The press point and the particle's centre then, in document px.
+    from: [f32; 2],
+    centre: [f32; 2],
+    start: (f32, f32),
+}
+
+/// The selected layer, if it is a particle layer taken apart into objects (and not locked).
+pub fn active(t: &DocTab) -> Option<LayerId> {
+    let id = t.selected?;
+    let l = t.doc.find(id)?;
+    match &l.kind {
+        LayerKind::Effect(e) if e.objects.on && gc_algos::has_objects(&e.algo_id) => {
+            (!t.is_locked(id)).then_some(id)
+        }
+        _ => None,
+    }
+}
+
+/// The layer's effect as shown in the current frame (its phase).
+fn frame_effect(t: &DocTab, id: LayerId) -> Option<EffectInstance> {
+    let mut layers = vec![t.doc.find(id)?.clone()];
+    if t.is_animated() {
+        gc_algos::anim::apply_frame(&mut layers, t.doc.anim, t.anim.frame);
+    }
+    match layers.pop()?.kind {
+        LayerKind::Effect(e) => Some(*e),
+        _ => None,
+    }
+}
+
+/// Where the layer's particles are drawn in the frame shown now, in document px.
+pub fn layer_hits(t: &DocTab, id: LayerId) -> Vec<ObjHit> {
+    let Some(e) = frame_effect(t, id) else {
+        return Vec::new();
+    };
+    let src = &t.doc.source;
+    let f = (PICK_SIDE as f32 / src.width().max(src.height()) as f32).min(1.0);
+    let small;
+    let img = if f < 1.0 {
+        let (w, h) = (
+            ((src.width() as f32 * f).round() as u32).max(1),
+            ((src.height() as f32 * f).round() as u32).max(1),
+        );
+        small = image::imageops::thumbnail(&**src, w, h);
+        &small
+    } else {
+        &**src
+    };
+    let k = src.width() as f32 / img.width() as f32;
+    gc_algos::particle_objects(&e, img)
+        .into_iter()
+        .map(|h| ObjHit {
+            x: h.x * k,
+            y: h.y * k,
+            r: h.r * k,
+            ..h
+        })
+        .collect()
+}
+
+/// [`layer_hits`], cached; while dragging the list made at the press is kept.
+fn hits(s: &mut Shell, id: LayerId) -> Arc<Vec<ObjHit>> {
+    let Some(t) = s.tab() else {
+        return Arc::default();
+    };
+    let key = (t.uid, id, t.edits(), t.anim.frame);
+    if let Some((k, h)) = &s.obj_hits
+        && (*k == key || s.obj_drag.is_some())
+    {
+        return h.clone();
+    }
+    let list = Arc::new(layer_hits(t, id));
+    s.obj_hits = Some((key, list.clone()));
+    list
+}
+
+/// The particle under a document point: the nearest one whose circle (at least a few screen
+/// pixels) holds it.
+fn pick(hits: &[ObjHit], q: [f32; 2], zoom: f32) -> Option<ObjHit> {
+    let slack = 6.0 / zoom;
+    hits.iter()
+        .filter_map(|h| {
+            let d = (h.x - q[0]).hypot(h.y - q[1]);
+            (d <= h.r.max(slack) + slack * 0.5).then_some((d, *h))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, h)| h)
+}
+
+/// A particle of the selected layer is picked with the Move tool.
+pub fn active_pick(s: &Shell) -> bool {
+    s.tool == crate::Tool::Move
+        && s.obj_pick
+            .is_some_and(|(l, _)| s.tab().and_then(active) == Some(l))
+}
+
+/// Delete / Backspace with a particle picked: it hides (instead of deleting the layer).
+pub fn hide_picked(s: &mut Shell) -> bool {
+    let Some((layer, i)) = s.obj_pick else {
+        return false;
+    };
+    if !active_pick(s) {
+        return false;
+    }
+    s.with_tab(|t| {
+        edit(t, layer, i, "Hide object", |e| e.hidden = true);
+        t.commit_edit();
+    });
+    s.obj_pick = None;
+    true
+}
+
+/// Change particle `i` of layer `id` (one history step per series).
+pub fn edit(
+    t: &mut DocTab,
+    id: LayerId,
+    i: u32,
+    label: &'static str,
+    f: impl FnOnce(&mut ObjEdit),
+) {
+    t.begin_edit_as(id, label);
+    if let Some(LayerKind::Effect(e)) = t.doc.find_mut(id).map(|l| &mut l.kind) {
+        let ed = e.objects.edits.entry(i).or_default();
+        f(ed);
+        if ed.is_default() {
+            e.objects.edits.remove(&i);
+        }
+    }
+}
+
+fn to_doc(p: Pos2, r: Rect, zoom: f32) -> [f32; 2] {
+    [(p.x - r.min.x) / zoom, (p.y - r.min.y) / zoom]
+}
+
+fn to_screen(p: [f32; 2], r: Rect, zoom: f32) -> Pos2 {
+    pos2(r.min.x + p[0] * zoom, r.min.y + p[1] * zoom)
+}
+
+/// The Move tool over a particle layer taken apart: pick, drag, hide. `true` — the mouse is ours.
+pub fn canvas(
+    ui: &egui::Ui,
+    s: &mut Shell,
+    resp: &egui::Response,
+    r: Rect,
+    zoom: f32,
+    pointer: Option<Pos2>,
+) -> bool {
+    let Some(id) = s.tab().and_then(active) else {
+        return false;
+    };
+    // While playing, particles are looked up only when pressed (they move every frame).
+    let playing = s.tab().is_some_and(|t| t.anim.playing());
+    let press_now = resp.drag_started_by(egui::PointerButton::Primary) || resp.clicked();
+    if playing && !press_now && s.obj_drag.is_none() {
+        return true;
+    }
+    let list = hits(s, id);
+    let (w, h) = s
+        .tab()
+        .map_or((1.0, 1.0), |t| (t.doc.width as f32, t.doc.height as f32));
+    let press = |ui: &egui::Ui| {
+        ui.input(|i| i.pointer.press_origin())
+            .or(resp.interact_pointer_pos())
+            .map(|p| to_doc(p, r, zoom))
+    };
+    if (resp.drag_started_by(egui::PointerButton::Primary) || resp.clicked())
+        && let Some(q) = press(ui)
+    {
+        match pick(&list, q, zoom) {
+            Some(hit) => {
+                s.obj_pick = Some((id, hit.i));
+                let start = s
+                    .tab()
+                    .and_then(|t| t.doc.find(id))
+                    .and_then(|l| match &l.kind {
+                        LayerKind::Effect(e) => e.objects.edits.get(&hit.i).map(|e| (e.dx, e.dy)),
+                        _ => None,
+                    })
+                    .unwrap_or((0.0, 0.0));
+                if resp.drag_started_by(egui::PointerButton::Primary) {
+                    s.obj_drag = Some(ObjDrag {
+                        layer: id,
+                        i: hit.i,
+                        from: q,
+                        centre: [hit.x, hit.y],
+                        start,
+                    });
+                }
+            }
+            None => s.obj_pick = None,
+        }
+    }
+    if let (Some(d), Some(p)) = (s.obj_drag, pointer)
+        && resp.dragged()
+    {
+        let q = to_doc(p, r, zoom);
+        let (dx, dy) = (
+            d.start.0 + (q[0] - d.from[0]) / w,
+            d.start.1 + (q[1] - d.from[1]) / h,
+        );
+        s.with_tab(|t| edit(t, d.layer, d.i, "Move object", |e| (e.dx, e.dy) = (dx, dy)));
+    }
+    if resp.drag_stopped() && s.obj_drag.take().is_some() {
+        s.with_tab(DocTab::commit_edit);
+        s.obj_hits = None;
+    }
+    // The particle under the pointer and the picked one get rings (not while playing: the
+    // particles move on).
+    if playing {
+        return true;
+    }
+    let painter = ui.painter_at(resp.rect);
+    let picked = s.obj_pick.filter(|p| p.0 == id).map(|p| p.1);
+    let hover = pointer.and_then(|p| pick(&list, to_doc(p, r, zoom), zoom));
+    for hit in list.iter() {
+        let is_picked = Some(hit.i) == picked;
+        if !is_picked && hover.is_none_or(|h| h.i != hit.i) {
+            continue;
+        }
+        let mut c = [hit.x, hit.y];
+        if let (Some(d), Some(p)) = (s.obj_drag, pointer)
+            && d.i == hit.i
+        {
+            let q = to_doc(p, r, zoom);
+            c = [
+                d.centre[0] + q[0] - d.from[0],
+                d.centre[1] + q[1] - d.from[1],
+            ];
+        }
+        let at = to_screen(c, r, zoom);
+        let rad = (hit.r * zoom).max(5.0);
+        let (col, width) = if is_picked {
+            (theme::ACCENT, 2.0)
+        } else {
+            (Color32::from_white_alpha(180), 1.0)
+        };
+        painter.circle_stroke(at, rad + 4.5, Stroke::new(1.0, Color32::BLACK));
+        painter.circle_stroke(at, rad + 3.0, Stroke::new(width, col));
+    }
+    if hover.is_some() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+    }
+    true
+}
+
+/// What the Objects section asked for besides edits of the layer.
+#[derive(Default)]
+pub struct Requests {
+    pub unpick: bool,
+}
+
+/// The Inspector's "Objects" section for a particle layer: take apart, the picked particle's
+/// settings, and resets.
+pub fn section(
+    ui: &mut egui::Ui,
+    t: &I18n,
+    id: LayerId,
+    e: &mut EffectInstance,
+    picked: Option<u32>,
+    req: &mut Requests,
+) {
+    super::widgets::section(
+        ui,
+        ("insp-objects", id),
+        &t.tr("obj-section"),
+        true,
+        Some(&t.tr("obj-info")),
+        None,
+        |ui| {
+            if !e.objects.on {
+                ui.label(egui::RichText::new(t.tr("obj-hint-off")).color(theme::TEXT_DIM));
+                if ui.button(t.tr("obj-take-apart")).clicked() {
+                    e.objects.on = true;
+                }
+                return;
+            }
+            ui.label(egui::RichText::new(t.tr("obj-hint-on")).color(theme::TEXT_DIM));
+            ui.add_space(4.0);
+            match picked {
+                Some(i) => {
+                    ui.label(
+                        egui::RichText::new(t.tr_args("obj-title", &[("n", (i + 1).into())]))
+                            .strong(),
+                    );
+                    let mut ed = e.objects.edits.get(&i).copied().unwrap_or_default();
+                    let before = ed;
+                    super::widgets::grid(ui, ("obj-grid", id), |ui| {
+                        ui.label(t.tr("obj-offset"));
+                        ui.horizontal(|ui| {
+                            let mut x = ed.dx * 100.0;
+                            let mut y = ed.dy * 100.0;
+                            ui.add(
+                                egui::DragValue::new(&mut x)
+                                    .speed(0.2)
+                                    .prefix("X ")
+                                    .suffix(" %"),
+                            );
+                            ui.add(
+                                egui::DragValue::new(&mut y)
+                                    .speed(0.2)
+                                    .prefix("Y ")
+                                    .suffix(" %"),
+                            );
+                            if x != ed.dx * 100.0 || y != ed.dy * 100.0 {
+                                (ed.dx, ed.dy) = (x / 100.0, y / 100.0);
+                            }
+                        });
+                        ui.end_row();
+                        let mut pct = (ed.scale * 100.0).round();
+                        let old = pct;
+                        super::widgets::slider_d(
+                            ui,
+                            &t.tr("obj-size"),
+                            &mut pct,
+                            10.0..=400.0,
+                            1.0,
+                            100.0,
+                        );
+                        if pct != old {
+                            ed.scale = pct / 100.0;
+                        }
+                        ui.label(t.tr("obj-speed"));
+                        ui.horizontal(|ui| {
+                            for (v, key) in [
+                                (0, "obj-still"),
+                                (1, "obj-x1"),
+                                (2, "obj-x2"),
+                                (3, "obj-x3"),
+                            ] {
+                                if ui.selectable_label(ed.speed == v, t.tr(key)).clicked()
+                                    && ed.speed != v
+                                {
+                                    if v == 0 {
+                                        // It stops where it is now.
+                                        ed.hold = ed.phase(e.phase);
+                                    }
+                                    ed.speed = v;
+                                }
+                            }
+                        });
+                        ui.end_row();
+                    });
+                    ui.checkbox(&mut ed.hidden, t.tr("obj-hidden"));
+                    if ui.button(t.tr("obj-reset")).clicked() {
+                        ed = ObjEdit::default();
+                    }
+                    if ed != before {
+                        if ed.is_default() {
+                            e.objects.edits.remove(&i);
+                        } else {
+                            e.objects.edits.insert(i, ed);
+                        }
+                        if ed.hidden {
+                            req.unpick = true;
+                        }
+                    }
+                }
+                None => {
+                    ui.label(t.tr("obj-none"));
+                }
+            }
+            ui.add_space(4.0);
+            let n = e.objects.edits.len();
+            let hidden = e.objects.edits.values().filter(|e| e.hidden).count();
+            ui.label(
+                egui::RichText::new(
+                    t.tr_args("obj-count", &[("n", n.into()), ("hidden", hidden.into())]),
+                )
+                .color(theme::TEXT_DIM),
+            );
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(hidden > 0, egui::Button::new(t.tr("obj-show-hidden")))
+                    .clicked()
+                {
+                    for ed in e.objects.edits.values_mut() {
+                        ed.hidden = false;
+                    }
+                    e.objects.edits.retain(|_, ed| !ed.is_default());
+                }
+                if ui
+                    .add_enabled(n > 0, egui::Button::new(t.tr("obj-reset-all")))
+                    .clicked()
+                {
+                    e.objects.edits.clear();
+                    req.unpick = true;
+                }
+                if ui
+                    .button(t.tr("obj-assemble"))
+                    .on_hover_text(t.tr("obj-assemble-tip"))
+                    .clicked()
+                {
+                    e.objects.on = false;
+                    req.unpick = true;
+                }
+            });
+        },
+    );
+}

@@ -52,6 +52,8 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     let t18 = &s.i18n;
     let mut req = Requests::default();
     let mut replace = None;
+    let picked = s.obj_pick.filter(|p| p.0 == id).map(|p| p.1);
+    let mut obj_req = super::objects::Requests::default();
     let custom: Vec<gc_palette::Palette> = s
         .palettes
         .custom
@@ -93,6 +95,9 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     match (&mut kind, &layer.kind) {
         (Some(LayerKind::Effect(e)), _) => {
             replace = effect_sections(ui, t18, id, e, &custom, &mut req);
+            if gc_algos::has_objects(&e.algo_id) {
+                super::objects::section(ui, t18, id, e, picked, &mut obj_req);
+            }
         }
         (Some(LayerKind::Adjustment(a)), _) => {
             if section(
@@ -167,6 +172,9 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                 *isolated = v;
             }
         });
+    }
+    if obj_req.unpick {
+        s.obj_pick = None;
     }
     apply(s, id, replace, req);
 }

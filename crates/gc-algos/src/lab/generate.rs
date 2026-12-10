@@ -482,6 +482,8 @@ mod tests {
             phase,
             accel: None,
             scale: 1.0,
+            objects: None,
+            probe: None,
         };
         let mut p = defaults(e.meta().controls);
         for (k, v) in extra {

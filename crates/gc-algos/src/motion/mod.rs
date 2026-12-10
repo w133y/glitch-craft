@@ -321,6 +321,8 @@ mod tests {
             phase,
             accel: None,
             scale: 1.0,
+            objects: None,
+            probe: None,
         };
         e.apply(img, &ctx, &defaults(e.meta().controls))
     }
@@ -371,6 +373,8 @@ mod tests {
                 phase: 0.37,
                 accel: None,
                 scale: 1.0,
+                objects: None,
+                probe: None,
             };
             let out = e.apply(&img, &ctx, &q);
             assert_eq!(out.dimensions(), img.dimensions(), "{}", m.id);

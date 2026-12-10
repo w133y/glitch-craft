@@ -970,6 +970,8 @@ mod tests {
             phase,
             accel: None,
             scale: 1.0,
+            objects: None,
+            probe: None,
         };
         let all: Vec<_> = registry::all()
             .iter()

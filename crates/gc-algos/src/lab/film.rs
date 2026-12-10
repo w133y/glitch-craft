@@ -790,6 +790,8 @@ mod tests {
             phase: 0.0,
             accel: None,
             scale: 1.0,
+            objects: None,
+            probe: None,
         };
         for id in [
             "film-35mm",
@@ -823,6 +825,8 @@ mod tests {
             phase: 0.0,
             accel: None,
             scale: 1.0,
+            objects: None,
+            probe: None,
         };
         for e in registry::all()
             .iter()

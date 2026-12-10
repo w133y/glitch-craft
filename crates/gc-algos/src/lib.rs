@@ -30,11 +30,11 @@ pub mod util;
 pub mod waves;
 
 pub use accel::Accel;
-pub use effect::{Category, Effect, EffectCtx, EffectMeta, Features};
+pub use effect::{Category, Effect, EffectCtx, EffectMeta, Features, ObjHit, ObjMove};
 pub use pipeline::{EffectSettings, run, run_with};
 pub use registry::{all, get};
 pub use render::{
     RenderStats, Rendered, Renderer, apply_effect_instance, apply_effect_instance_at,
-    apply_effect_instance_with, wants_isolation,
+    apply_effect_instance_with, has_objects, particle_objects, wants_isolation,
 };
 pub use sanitize::sanitize_layers;

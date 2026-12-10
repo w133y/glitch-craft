@@ -222,7 +222,9 @@ impl Effect for FloatingDust {
         let dir = p.text("direction");
         let (seed, phase) = (ctx.seed, ctx.phase);
         let specks: Vec<Speck> = (0..n)
-            .map(|i| {
+            .filter_map(|i| {
+                let om = ctx.object(i, wf, hf)?;
+                let phase = ctx.object_phase(i, phase);
                 let z = rnd(i, 1, seed);
                 let near = 1.0 - depth * 0.85 * z;
                 let r = base_r * (0.35 + 0.65 * near) * (0.6 + 0.8 * rnd(i, 2, seed));
@@ -245,12 +247,15 @@ impl Effect for FloatingDust {
                 };
                 let q = 1.0 + (rnd(i, 8, seed) * 3.0).floor();
                 let twinkle = 1.0 - tw * (0.5 + 0.5 * (TAU * (phase * q + rnd(i, 9, seed))).sin());
-                Speck {
+                let (x, y) = om.at((x, y));
+                let r = (r * om.scale).max(0.6);
+                ctx.mark(i, x, y, r);
+                Some(Speck {
                     x,
                     y,
-                    r: r.max(0.6),
+                    r,
                     b: bright * (0.35 + 0.65 * near) * twinkle,
-                }
+                })
             })
             .collect();
         let tint = brightest(ctx.palette);
