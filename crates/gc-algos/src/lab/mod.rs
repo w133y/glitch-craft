@@ -125,11 +125,7 @@ pub(crate) fn blur1(v: &[f32], w: usize, h: usize, sigma: f32) -> Vec<f32> {
     if sigma < 0.5 {
         return v.to_vec();
     }
-    let buf: Vec<[f32; 3]> = v.iter().map(|&x| [x, 0.0, 0.0]).collect();
-    crate::util::gaussian_rgb(&buf, w as u32, h as u32, sigma)
-        .into_iter()
-        .map(|c| c[0])
-        .collect()
+    crate::util::gaussian_1(v, w as u32, h as u32, sigma)
 }
 
 /// The gradient per pixel of 1× (`k` — how many times larger the image is): the same

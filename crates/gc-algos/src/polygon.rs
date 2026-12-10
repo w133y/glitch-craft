@@ -210,7 +210,7 @@ mod tests {
         })
     }
 
-    fn assert_cells_uniform(name: &str, key: impl Fn(u32, u32) -> Key) {
+    fn assert_cells_uniform(name: &str, key: impl Fn(u32, u32) -> Key + Sync) {
         let img = fixture();
         let pal = find_builtin("RGB 64").unwrap();
         let out = util::fill_cells(&img, pal, &key);

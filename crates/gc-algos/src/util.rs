@@ -113,42 +113,66 @@ pub fn map_pixels(img: &Image, f: impl Fn(u32, u32, [f32; 3]) -> Rgb + Sync) -> 
 
 /// Each pixel gets the colour `map(the cell's average colour)`; the cell is defined by `key`.
 /// Alpha is preserved.
-pub fn map_cells<K: Hash + Eq + Copy>(
+pub fn map_cells<K: Hash + Eq + Copy + Send + Sync>(
     img: &Image,
-    key: impl Fn(u32, u32) -> K,
-    map: impl Fn([f32; 3]) -> [u8; 3],
+    key: impl Fn(u32, u32) -> K + Sync,
+    map: impl Fn([f32; 3]) -> [u8; 3] + Sync,
 ) -> Image {
-    let w = img.width();
-    let keys: Vec<K> = (0..img.width() * img.height())
-        .map(|i| key(i % w, i / w))
+    let w = img.width() as usize;
+    let n = w * img.height() as usize;
+    let keys: Vec<K> = (0..n)
+        .into_par_iter()
+        .with_min_len(4096)
+        .map(|i| key((i % w) as u32, (i / w) as u32))
         .collect();
-    let mut acc: HashMap<K, ([f32; 3], u32)> = HashMap::new();
-    for (p, k) in img.pixels().zip(&keys) {
-        let e = acc.entry(*k).or_insert(([0.0; 3], 0));
+    // Each cell gets a number in the order it first appears; neighbouring pixels mostly
+    // share a cell, so the last one is checked before the map.
+    let mut index: HashMap<K, u32> = HashMap::new();
+    let mut cell = vec![0u32; n];
+    let mut last: Option<(K, u32)> = None;
+    for (c, k) in cell.iter_mut().zip(&keys) {
+        *c = match last {
+            Some((lk, li)) if lk == *k => li,
+            _ => {
+                let next = index.len() as u32;
+                let i = *index.entry(*k).or_insert(next);
+                last = Some((*k, i));
+                i
+            }
+        };
+    }
+    drop(keys);
+    // The sums run in pixel order, as before: the averages are the same to the bit.
+    let mut acc = vec![([0.0f32; 3], 0u32); index.len()];
+    for (p, &c) in img.pixels().zip(&cell) {
+        let e = &mut acc[c as usize];
         for (sum, v) in e.0.iter_mut().zip(px_f32(p)) {
             *sum += v;
         }
         e.1 += 1;
     }
-    let colors: HashMap<K, [u8; 3]> = acc
-        .into_iter()
-        .map(|(k, (s, n))| (k, map(s.map(|v| v / n as f32))))
+    let colors: Vec<[u8; 3]> = acc
+        .par_iter()
+        .map(|(s, n)| map(s.map(|v| v / *n as f32)))
         .collect();
     let mut out = img.clone();
-    for (p, k) in out.pixels_mut().zip(&keys) {
-        let c = colors[k];
-        p[0] = c[0];
-        p[1] = c[1];
-        p[2] = c[2];
-    }
+    out.par_chunks_mut(4)
+        .zip(cell.par_iter())
+        .with_min_len(4096)
+        .for_each(|(p, &c)| {
+            let c = colors[c as usize];
+            p[0] = c[0];
+            p[1] = c[1];
+            p[2] = c[2];
+        });
     out
 }
 
 /// Cell → the palette colour nearest to its average colour.
-pub fn fill_cells<K: Hash + Eq + Copy>(
+pub fn fill_cells<K: Hash + Eq + Copy + Send + Sync>(
     img: &Image,
     pal: &Palette,
-    key: impl Fn(u32, u32) -> K,
+    key: impl Fn(u32, u32) -> K + Sync,
 ) -> Image {
     map_cells(img, key, |c| {
         let n = pal.nearest(c);
@@ -157,7 +181,10 @@ pub fn fill_cells<K: Hash + Eq + Copy>(
 }
 
 /// Cell → its average colour (without a palette).
-pub fn mean_cells<K: Hash + Eq + Copy>(img: &Image, key: impl Fn(u32, u32) -> K) -> Image {
+pub fn mean_cells<K: Hash + Eq + Copy + Send + Sync>(
+    img: &Image,
+    key: impl Fn(u32, u32) -> K + Sync,
+) -> Image {
     map_cells(img, key, |c| c.map(|v| (v * 255.0).round() as u8))
 }
 
@@ -243,7 +270,7 @@ pub fn gauss_box_radii(sigma: f32) -> [usize; 3] {
 }
 
 /// A running average along rows with "extended" edges (a flat colour stays flat).
-fn box_rows(buf: &mut [[f32; 3]], w: usize, r: usize) {
+fn box_rows<const N: usize>(buf: &mut [[f32; N]], w: usize, r: usize) {
     if r == 0 {
         return;
     }
@@ -251,25 +278,25 @@ fn box_rows(buf: &mut [[f32; 3]], w: usize, r: usize) {
         let src = row.to_vec();
         let at = |i: i64| src[i.clamp(0, w as i64 - 1) as usize];
         let n = (2 * r + 1) as f32;
-        let mut acc = [0.0f32; 3];
+        let mut acc = [0.0f32; N];
         for d in -(r as i64)..=r as i64 {
             let p = at(d);
-            for c in 0..3 {
+            for c in 0..N {
                 acc[c] += p[c];
             }
         }
         for (x, out) in row.iter_mut().enumerate() {
             *out = acc.map(|v| v / n);
             let (add, sub) = (at(x as i64 + r as i64 + 1), at(x as i64 - r as i64));
-            for c in 0..3 {
+            for c in 0..N {
                 acc[c] += add[c] - sub[c];
             }
         }
     });
 }
 
-fn transpose(buf: &[[f32; 3]], w: usize, h: usize) -> Vec<[f32; 3]> {
-    let mut out = vec![[0.0; 3]; w * h];
+fn transpose<const N: usize>(buf: &[[f32; N]], w: usize, h: usize) -> Vec<[f32; N]> {
+    let mut out = vec![[0.0; N]; w * h];
     out.par_chunks_mut(h).enumerate().for_each(|(x, col)| {
         for (y, v) in col.iter_mut().enumerate() {
             *v = buf[y * w + x];
@@ -280,6 +307,20 @@ fn transpose(buf: &[[f32; 3]], w: usize, h: usize) -> Vec<[f32; 3]> {
 
 /// A Gaussian blur of an RGB buffer (3 box filter passes), σ in pixels.
 pub fn gaussian_rgb(buf: &[[f32; 3]], w: u32, h: u32, sigma: f32) -> Vec<[f32; 3]> {
+    gaussian_n(buf, w, h, sigma)
+}
+
+/// The same blur of a single channel (each channel of [`gaussian_rgb`] is computed alone,
+/// so this matches its first channel exactly, at a third of the work).
+pub fn gaussian_1(buf: &[f32], w: u32, h: u32, sigma: f32) -> Vec<f32> {
+    let b: Vec<[f32; 1]> = buf.iter().map(|&v| [v]).collect();
+    gaussian_n(&b, w, h, sigma)
+        .into_iter()
+        .map(|v| v[0])
+        .collect()
+}
+
+fn gaussian_n<const N: usize>(buf: &[[f32; N]], w: u32, h: u32, sigma: f32) -> Vec<[f32; N]> {
     let (w, h) = (w as usize, h as usize);
     if sigma <= 0.0 || w == 0 || h == 0 {
         return buf.to_vec();
@@ -294,4 +335,27 @@ pub fn gaussian_rgb(buf: &[[f32; 3]], w: u32, h: u32, sigma: f32) -> Vec<[f32; 3
         box_rows(&mut t, h, r);
     }
     transpose(&t, h, w)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn single_channel_blur_matches_the_rgb_one_exactly() {
+        let (w, h) = (37u32, 23u32);
+        let v: Vec<f32> = (0..w * h)
+            .map(|i| ((i * 7919) % 101) as f32 / 101.0)
+            .collect();
+        for sigma in [0.7, 3.0, 15.0] {
+            let rgb: Vec<[f32; 3]> = v.iter().map(|&x| [x, 0.0, 0.0]).collect();
+            let a: Vec<u32> = super::gaussian_rgb(&rgb, w, h, sigma)
+                .iter()
+                .map(|c| c[0].to_bits())
+                .collect();
+            let b: Vec<u32> = super::gaussian_1(&v, w, h, sigma)
+                .iter()
+                .map(|c| c.to_bits())
+                .collect();
+            assert_eq!(a, b, "sigma {sigma}");
+        }
+    }
 }
