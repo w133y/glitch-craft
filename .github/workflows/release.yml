@@ -15,6 +15,10 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
+    env:
+      # Set once SignPath Foundation has accepted the project (see "Code signing policy" in
+      # README.md); without them the programs are packed unsigned.
+      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -24,19 +28,40 @@ jobs:
           cargo build --release --locked -p gc-app -p gc-mcp
           $env:RUSTFLAGS = "-C target-cpu=x86-64-v3"
           cargo build --release --locked -p gc-app -p gc-mcp --target-dir target/avx2
+      - name: Gather the programs
+        shell: pwsh
+        run: |
+          foreach ($k in @(@{n="windows-x64"; d="target/release"}, @{n="windows-x64-avx2"; d="target/avx2/release"})) {
+            New-Item -ItemType Directory "programs/$($k.n)" | Out-Null
+            Copy-Item "$($k.d)/glitch-craft.exe", "$($k.d)/glitch-craft-mcp.exe" "programs/$($k.n)"
+          }
+      - name: Upload for signing
+        id: unsigned
+        if: env.SIGNPATH_API_TOKEN != ''
+        uses: actions/upload-artifact@v4
+        with: { name: windows-unsigned, path: programs }
+      - name: Sign
+        if: env.SIGNPATH_API_TOKEN != ''
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: glitch-craft
+          signing-policy-slug: release-signing
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: programs
       - name: Pack
         shell: pwsh
         run: |
           $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           New-Item -ItemType Directory dist | Out-Null
-          foreach ($k in @(@{n="windows-x64"; d="target/release"}, @{n="windows-x64-avx2"; d="target/avx2/release"})) {
-            $s = "stage-$($k.n)"
-            New-Item -ItemType Directory $s | Out-Null
-            Copy-Item "$($k.d)/glitch-craft.exe", "$($k.d)/glitch-craft-mcp.exe", LICENSE, THIRD-PARTY-LICENSES.txt $s
-            Compress-Archive -Path "$s/*" -DestinationPath "dist/glitch-craft-$v-$($k.n).zip"
+          foreach ($n in "windows-x64", "windows-x64-avx2") {
+            Copy-Item LICENSE, THIRD-PARTY-LICENSES.txt "programs/$n"
+            Compress-Archive -Path "programs/$n/*" -DestinationPath "dist/glitch-craft-$v-$n.zip"
           }
       - uses: actions/upload-artifact@v4
-        with: { name: windows, path: dist/* }
+        with: { name: pkg-windows, path: dist/* }
 
   linux:
     runs-on: ubuntu-22.04   # the oldest glibc the packages should run on
@@ -62,10 +87,10 @@ jobs:
           DESTDIR=$PWD/stage PREFIX=/usr packaging/linux/install.sh
           tar -C stage -czf dist/glitch-craft-$v-linux-x86_64.tar.gz usr
       - uses: actions/upload-artifact@v4
-        with: { name: linux, path: dist/* }
+        with: { name: pkg-linux, path: dist/* }
 
   macos:
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -74,14 +99,14 @@ jobs:
       - name: Build the app and the disk image
         run: packaging/macos/build-app.sh
       - uses: actions/upload-artifact@v4
-        with: { name: macos, path: target/macos/*.dmg }
+        with: { name: pkg-macos, path: target/macos/*.dmg }
 
   release:
     needs: [windows, linux, macos]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
-        with: { path: dist, merge-multiple: true }
+        with: { path: dist, pattern: "pkg-*", merge-multiple: true }
       - name: Checksums
         run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
       - uses: softprops/action-gh-release@v2

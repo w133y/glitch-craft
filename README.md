@@ -29,9 +29,9 @@ Get the latest build from [Releases](../../releases).
 | Debian, Ubuntu, Mint, Pop!_OS | `.deb`: `sudo apt install ./glitch-craft_*.deb` |
 | Fedora, openSUSE | `.rpm`: `sudo dnf install ./glitch-craft-*.rpm` |
 | Any Linux | `.AppImage`: make it executable and run it |
-| Arch, Manjaro | AUR package `glitch-craft` (recipe in [`packaging/arch`](packaging/arch/PKGBUILD)) |
+| Arch, Manjaro | build with `makepkg -si` from [`packaging/arch`](packaging/arch/PKGBUILD) |
 | Flatpak | manifest in [`packaging/flatpak`](packaging/flatpak/io.github.w133y.GlitchCraft.yml) |
-| macOS 11+ (Apple Silicon and Intel) | `.dmg`, or `brew install --cask w133y/tap/glitch-craft` |
+| macOS 11+ (Apple Silicon and Intel) | `.dmg` (a Homebrew cask is in [`packaging/homebrew`](packaging/homebrew/glitch-craft.rb)) |
 
 For photos nothing else is needed. **FFmpeg** is required only to open and export video and to export animations: on Linux install the `ffmpeg` package, on macOS `brew install ffmpeg`, on Windows put `ffmpeg.exe` and `ffprobe.exe` next to the app (or in `ffmpeg\bin`) or on `PATH`.
 
@@ -65,6 +65,19 @@ Pushing a `v*` tag builds every package on GitHub Actions into a draft release.
 | `gc-video` | FFmpeg-based video reading, encoding and frame cache |
 | `gc-mcp` | MCP server and AI tool engine |
 | `gc-app` | The egui application |
+
+## Code signing policy
+
+Windows releases are to be signed with free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- Committers and reviewers: [w133y](https://github.com/w133y)
+- Approvers: [w133y](https://github.com/w133y)
+
+Only files built by this repository's [release workflow](.github/workflows/release.yml) from its own source code are signed, and every signing request is approved by hand.
+
+## Privacy
+
+Glitch Craft does not send any information to other networked systems unless the user asks it to. The only network connection it opens is a local one (on 127.0.0.1) between the app and its own MCP server, `glitch-craft-mcp`, when an AI client on the same computer is connected to it.
 
 ## License
 

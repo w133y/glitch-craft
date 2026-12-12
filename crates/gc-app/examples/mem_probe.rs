@@ -30,6 +30,7 @@ unsafe extern "system" {
 }
 
 fn mem() -> Counters {
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut c = Counters {
         cb: size_of::<Counters>() as u32,
         ..Default::default()
