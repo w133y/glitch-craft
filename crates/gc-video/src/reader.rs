@@ -47,15 +47,8 @@ impl FrameReader {
                     .into_iter()
                     .flatten(),
             )
-            .args([
-                "-fps_mode",
-                "passthrough",
-                "-f",
-                "rawvideo",
-                "-pix_fmt",
-                "rgba",
-                "-",
-            ])
+            .args(tools.passthrough_args())
+            .args(["-f", "rawvideo", "-pix_fmt", "rgba", "-"])
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         let mut child = cmd.spawn().map_err(|e| e.to_string())?;

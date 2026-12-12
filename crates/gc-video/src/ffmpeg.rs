@@ -9,6 +9,19 @@ pub struct Tools {
     pub ffmpeg: PathBuf,
     pub ffprobe: PathBuf,
     encoders: OnceLock<HashSet<String>>,
+    major: OnceLock<Option<u32>>,
+}
+
+/// The major version from the first line of `ffmpeg -version` ("ffmpeg version n7.1 …",
+/// "ffmpeg version 4.4.2-0ubuntu0.22.04.1 …"); `None` for git builds and the unknown.
+fn major_version(text: &str) -> Option<u32> {
+    let v = text.lines().next()?.split_whitespace().nth(2)?;
+    let v = v.strip_prefix('n').unwrap_or(v);
+    let digits: String = v.chars().take_while(char::is_ascii_digit).collect();
+    if digits.is_empty() || !v[digits.len()..].starts_with('.') {
+        return None;
+    }
+    digits.parse().ok()
 }
 
 fn exe_name(base: &str) -> String {
@@ -41,6 +54,7 @@ impl Tools {
             ffmpeg,
             ffprobe,
             encoders: OnceLock::new(),
+            major: OnceLock::new(),
         })
     }
 
@@ -104,6 +118,19 @@ impl Tools {
 
     pub fn has_encoder(&self, name: &str) -> bool {
         self.encoders().contains(name)
+    }
+
+    /// The options that pass frames through at their own timestamps: `-fps_mode` from FFmpeg 5.1
+    /// on, `-vsync` before (Ubuntu 22.04 and Debian 11 still ship 4.x).
+    pub fn passthrough_args(&self) -> [&'static str; 2] {
+        let major = *self.major.get_or_init(|| {
+            let out = quiet(&self.ffmpeg).arg("-version").output().ok()?;
+            major_version(&String::from_utf8_lossy(&out.stdout))
+        });
+        match major {
+            Some(m) if m < 5 => ["-vsync", "passthrough"],
+            _ => ["-fps_mode", "passthrough"],
+        }
     }
 }
 
@@ -201,4 +228,26 @@ pub fn probe(tools: &Tools, path: &Path) -> Result<VideoInfo, String> {
         duration,
         has_audio: streams.iter().any(|s| s["codec_type"] == "audio"),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::major_version;
+
+    #[test]
+    fn ffmpeg_versions_are_read_from_the_banner() {
+        let v = |s| major_version(s);
+        assert_eq!(
+            v("ffmpeg version 4.4.2-0ubuntu0.22.04.1 Copyright (c)"),
+            Some(4)
+        );
+        assert_eq!(v("ffmpeg version n7.1 Copyright (c) 2000-2024"), Some(7));
+        assert_eq!(
+            v("ffmpeg version 8.0.1-full_build-www.gyan.dev Copyright"),
+            Some(8)
+        );
+        assert_eq!(v("ffmpeg version N-118000-gabc Copyright"), None);
+        assert_eq!(v("ffmpeg version 2024-05-01-git-abc Copyright"), None);
+        assert_eq!(v(""), None);
+    }
 }
