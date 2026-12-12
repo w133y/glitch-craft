@@ -20,7 +20,8 @@ pub use generators::{
     Phyllotaxis, ProceduralPaper, Truchet, Venation,
 };
 pub use geometry::{
-    CirclePacking, ColorCurtain, ContourNodes, DraftingMarks, EditorialGrid, Isolines, PixelMemory,
+    CirclePacking, ColorCurtain, ContourNodes, DraftingMarks, EditorialGrid, GRID_FILLS, Isolines,
+    PixelMemory,
 };
 pub use glass::{
     BrokenGlass, Fire, FrostedGlass, GlassBlocks, GlassPanel, Magnifier, OilSlick, PressedGlass,

@@ -1613,7 +1613,7 @@ impl Effect for BubbleWrap {
         let film = pct(p, "film");
         let seed = ctx.seed;
         let r = a * 0.42;
-        render(img, |x, y| {
+        let base = render(img, |x, y| {
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
             let (cx, cy, row, col, _) = hex_center(px, py, a);
             let (dx, dy) = (px - cx, py - cy);
@@ -1645,6 +1645,12 @@ impl Effect for BubbleWrap {
                 c = c.map(|v| v * 0.95 + 0.03);
             }
             mix3(c, c.map(|v| v * 0.92 + 0.06), film).map(|v| v + film * 0.02 * (1.0 - v))
+        });
+        // Each bubble can be taken apart; where one left, the bare picture shows.
+        crate::pieces::finish(img, base, ctx, |x, y| {
+            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+            let (cx, cy, row, col, _) = hex_center(px, py, a);
+            ((px - cx).hypot(py - cy) < r).then_some(crate::pieces::pack(col, row, 0))
         })
     }
 }

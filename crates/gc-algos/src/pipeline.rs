@@ -108,6 +108,15 @@ pub fn run_probed(
         &p,
     );
     if scale > 1 {
+        // The effect drew on a smaller copy: its objects are noted in that copy's pixels.
+        if let Some(pr) = probe
+            && let Ok(mut v) = pr.lock()
+        {
+            let f = scale as f32;
+            for o in v.iter_mut() {
+                (o.x, o.y, o.r, o.hw, o.hh) = (o.x * f, o.y * f, o.r * f, o.hw * f, o.hh * f);
+            }
+        }
         util::upscale_nearest(&out, src.width(), src.height(), scale)
     } else {
         out

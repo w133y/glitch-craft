@@ -36,6 +36,13 @@ pub struct ObjEdit {
     pub speed: u32,
     /// The animation phase a stopped particle keeps.
     pub hold: f32,
+    /// Width and height on top of `scale` (cells of a layout; particles keep their shape).
+    pub sx: f32,
+    pub sy: f32,
+    /// The effect's own look for this object (a number in its list of fills), if changed.
+    pub fill: Option<u8>,
+    /// Its own colour, if changed.
+    pub color: Option<[u8; 3]>,
 }
 
 impl Default for ObjEdit {
@@ -47,6 +54,10 @@ impl Default for ObjEdit {
             hidden: false,
             speed: 1,
             hold: 0.0,
+            sx: 1.0,
+            sy: 1.0,
+            fill: None,
+            color: None,
         }
     }
 }
@@ -100,5 +111,36 @@ mod tests {
         );
         let json = serde_json::to_string(&o).unwrap();
         assert_eq!(serde_json::from_str::<Objects>(&json).unwrap(), o);
+    }
+
+    #[test]
+    fn cell_edits_round_trip_and_old_files_open() {
+        let mut o = Objects {
+            on: true,
+            ..Default::default()
+        };
+        o.edits.insert(
+            5,
+            ObjEdit {
+                sx: 1.5,
+                sy: 0.5,
+                fill: Some(3),
+                color: Some([200, 40, 60]),
+                ..Default::default()
+            },
+        );
+        let json = serde_json::to_string(&o).unwrap();
+        assert_eq!(serde_json::from_str::<Objects>(&json).unwrap(), o);
+        // Written before cells could be edited: the new fields take their defaults.
+        let old: ObjEdit = serde_json::from_str(
+            r#"{"dx":0.1,"dy":0.0,"scale":1.0,"hidden":false,"speed":1,"hold":0.0}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            (old.sx, old.sy, old.fill, old.color),
+            (1.0, 1.0, None, None)
+        );
+        assert!(!old.is_default());
+        assert!(ObjEdit { dx: 0.0, ..old }.is_default());
     }
 }

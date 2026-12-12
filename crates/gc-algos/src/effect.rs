@@ -137,21 +137,40 @@ pub struct EffectCtx<'a> {
     pub probe: Option<&'a std::sync::Mutex<Vec<ObjHit>>>,
 }
 
-/// Where a particle was drawn: its number, centre and radius in pixels.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// Where an object was drawn: its number, centre and radius in pixels; a cell of a layout
+/// also has its half width and height (`hw`, `hh`; 0 — a round particle).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ObjHit {
     pub i: u32,
     pub x: f32,
     pub y: f32,
     pub r: f32,
+    pub hw: f32,
+    pub hh: f32,
+    /// Edited: it lies over the untouched ones (picked first where they overlap).
+    pub top: bool,
 }
 
-/// How a single particle is moved and resized.
+impl ObjHit {
+    /// A rectangle (a cell), not a round particle.
+    pub fn is_rect(&self) -> bool {
+        self.hw > 0.0 && self.hh > 0.0
+    }
+}
+
+/// How a single object is moved, resized and restyled.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ObjMove {
     pub dx: f32,
     pub dy: f32,
     pub scale: f32,
+    /// Width and height factors, `scale` included.
+    pub sx: f32,
+    pub sy: f32,
+    /// The effect's own look (a number in its list of fills), if changed.
+    pub fill: Option<u8>,
+    /// Its own colour (0…1), if changed.
+    pub color: Option<[f32; 3]>,
 }
 
 impl ObjMove {
@@ -170,15 +189,26 @@ impl EffectCtx<'_> {
     pub fn object(&self, i: u32, w: f32, h: f32) -> Option<ObjMove> {
         match self.objects.and_then(|o| o.get(i)) {
             Some(e) if e.hidden => None,
-            Some(e) => Some(ObjMove {
-                dx: e.dx * w,
-                dy: e.dy * h,
-                scale: e.scale.clamp(0.0, 20.0),
-            }),
+            Some(e) => {
+                let scale = e.scale.clamp(0.0, 20.0);
+                Some(ObjMove {
+                    dx: e.dx * w,
+                    dy: e.dy * h,
+                    scale,
+                    sx: (scale * e.sx).clamp(0.0, 20.0),
+                    sy: (scale * e.sy).clamp(0.0, 20.0),
+                    fill: e.fill,
+                    color: e.color.map(|c| c.map(|v| v as f32 / 255.0)),
+                })
+            }
             None => Some(ObjMove {
                 dx: 0.0,
                 dy: 0.0,
                 scale: 1.0,
+                sx: 1.0,
+                sy: 1.0,
+                fill: None,
+                color: None,
             }),
         }
     }
@@ -195,8 +225,37 @@ impl EffectCtx<'_> {
         if let Some(p) = self.probe
             && let Ok(mut v) = p.lock()
         {
-            v.push(ObjHit { i, x, y, r });
+            v.push(ObjHit {
+                i,
+                x,
+                y,
+                r,
+                top: self.edited(i),
+                ..Default::default()
+            });
         }
+    }
+
+    /// Note where cell `i` was drawn: its centre and half width and height.
+    pub fn mark_rect(&self, i: u32, x: f32, y: f32, hw: f32, hh: f32) {
+        if let Some(p) = self.probe
+            && let Ok(mut v) = p.lock()
+        {
+            v.push(ObjHit {
+                i,
+                x,
+                y,
+                r: hw.max(hh),
+                hw,
+                hh,
+                top: self.edited(i),
+            });
+        }
+    }
+
+    /// Whether object `i` has its own edit (it is drawn over the untouched ones).
+    pub fn edited(&self, i: u32) -> bool {
+        self.objects.and_then(|o| o.get(i)).is_some()
     }
 }
 

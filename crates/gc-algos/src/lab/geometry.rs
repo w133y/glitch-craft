@@ -686,6 +686,34 @@ impl Effect for ContourNodes {
         let spacing = (p.num("spacing") as f32).max(2.0);
         let thr = 0.06 + pct(p, "threshold") * 0.6;
         let ns = nodes(&f, spacing, thr, 3000);
+        // Taken apart into objects: each node moved (its links follow), its mark resized, or
+        // hidden with its links. `ids` — the nodes' own numbers, `grow` — their marks' sizes.
+        let mut ids: Vec<u32> = (0..ns.len() as u32).collect();
+        let mut grow = vec![1.0f32; ns.len()];
+        let ns = if crate::pieces::active(ctx) {
+            let (wf, hf) = (w as f32, h as f32);
+            let msize = p.num("markSize") as f32;
+            let mut kept = Vec::new();
+            (ids, grow) = (Vec::new(), Vec::new());
+            for (i, mut n) in ns.into_iter().enumerate() {
+                let Some(m) = ctx.object(i as u32, wf, hf) else {
+                    continue;
+                };
+                n.x += m.dx;
+                n.y += m.dy;
+                let r = (msize * (0.6 + 0.7 * n.s)).max(spacing * 0.4) * m.scale;
+                ctx.mark(i as u32, n.x, n.y, r);
+                ids.push(i as u32);
+                grow.push(m.scale);
+                kept.push(n);
+            }
+            if ctx.probe.is_some() {
+                return img.clone();
+            }
+            kept
+        } else {
+            ns
+        };
         let reach = spacing * (1.15 + pct(p, "reach") * 3.0);
         let lw = p.num("line") as f32;
         let msize = p.num("markSize") as f32;
@@ -786,9 +814,9 @@ impl Effect for ContourNodes {
         let marks = p.text("marks");
         for (i, n) in ns.iter().enumerate() {
             let c = col(n);
-            let m = msize * (0.6 + 0.7 * n.s);
+            let m = msize * (0.6 + 0.7 * n.s) * grow[i];
             let shape = if marks == "mixed" {
-                shapes[(h1(i as u32, ctx.seed, 21) * shapes.len() as f32) as usize % 6]
+                shapes[(h1(ids[i], ctx.seed, 21) * shapes.len() as f32) as usize % 6]
             } else {
                 marks
             };
@@ -1184,6 +1212,17 @@ enum Fill {
     Empty,
 }
 
+/// The fills a cell taken apart can be given, in the order `ObjEdit::fill` counts them.
+pub const GRID_FILLS: &[&str] = &["photo", "mono", "halftone", "solid", "duotone", "empty"];
+const GRID_FILL_KINDS: [Fill; 6] = [
+    Fill::Photo,
+    Fill::Mono,
+    Fill::Halftone,
+    Fill::Solid,
+    Fill::Duo,
+    Fill::Empty,
+];
+
 impl Effect for EditorialGrid {
     fn meta(&self) -> &EffectMeta {
         &GRID_META
@@ -1275,7 +1314,7 @@ impl Effect for EditorialGrid {
             .enumerate()
             .max_by(|a, b| dn(a.1).total_cmp(&dn(b.1)))
             .map_or(0, |c| c.0);
-        let fills: Vec<Fill> = cells
+        let mut fills: Vec<Fill> = cells
             .iter()
             .enumerate()
             .map(|(i, r)| {
@@ -1312,7 +1351,7 @@ impl Effect for EditorialGrid {
         };
         let cols = ramp_colors(ctx.palette);
         let mut id = vec![u16::MAX; w * h];
-        let inner: Vec<Rect> = cells
+        let mut inner: Vec<Rect> = cells
             .iter()
             .map(|r| Rect {
                 x0: r.x0 + gutter * 0.5,
@@ -1321,7 +1360,50 @@ impl Effect for EditorialGrid {
                 y1: r.y1 - gutter * 0.5,
             })
             .collect();
-        for (k, r) in inner.iter().enumerate() {
+        // Cells taken apart into objects: each is moved, stretched about its centre, given
+        // another fill or colour, or hidden. Edited cells lie over the untouched ones.
+        let mut own: Vec<Option<[f32; 3]>> = vec![None; cells.len()];
+        let mut order: Vec<usize> = (0..cells.len())
+            .filter(|&k| !ctx.edited(k as u32))
+            .collect();
+        for k in 0..cells.len() {
+            if !ctx.edited(k as u32) {
+                continue;
+            }
+            let Some(om) = ctx.object(k as u32, wf, hf) else {
+                continue;
+            };
+            let r = inner[k];
+            let (cx, cy) = ((r.x0 + r.x1) * 0.5 + om.dx, (r.y0 + r.y1) * 0.5 + om.dy);
+            let (hw, hh) = (r.w() * 0.5 * om.sx, r.h() * 0.5 * om.sy);
+            inner[k] = Rect {
+                x0: cx - hw,
+                y0: cy - hh,
+                x1: cx + hw,
+                y1: cy + hh,
+            };
+            if let Some(f) = om.fill.and_then(|f| GRID_FILL_KINDS.get(f as usize)) {
+                fills[k] = *f;
+            }
+            own[k] = om.color;
+            order.push(k);
+        }
+        if ctx.probe.is_some() {
+            for &k in &order {
+                let r = inner[k];
+                ctx.mark_rect(
+                    k as u32,
+                    (r.x0 + r.x1) * 0.5,
+                    (r.y0 + r.y1) * 0.5,
+                    r.w() * 0.5,
+                    r.h() * 0.5,
+                );
+            }
+            // Only looking up where the cells are: nothing to draw.
+            return img.clone();
+        }
+        for &k in &order {
+            let r = &inner[k];
             let (x0, x1) = (
                 r.x0.round().max(0.0) as usize,
                 (r.x1.round().max(0.0) as usize).min(w),
@@ -1349,7 +1431,9 @@ impl Effect for EditorialGrid {
             .iter()
             .enumerate()
             .map(|(k, r)| {
-                if h1(k as u32, ctx.seed, 37) < 0.5 {
+                if let Some(c) = own[k] {
+                    c
+                } else if h1(k as u32, ctx.seed, 37) < 0.5 {
                     vivid([csat[0].mean(r), csat[1].mean(r), csat[2].mean(r)])
                 } else {
                     ramp(&cols, h1(k as u32, ctx.seed, 43))
@@ -1383,7 +1467,15 @@ impl Effect for EditorialGrid {
             let mut c = match fills[k] {
                 Fill::Photo => moved,
                 Fill::Mono => [contrast(luma(moved), 0.7); 3],
-                Fill::Duo => ramp(&cols, contrast(luma(moved), 0.62)),
+                Fill::Duo => {
+                    let t = contrast(luma(moved), 0.62);
+                    match own[k] {
+                        // Its own colour between a deep shade of it and a pale one.
+                        Some(c) if t < 0.5 => mix3(c.map(|v| v * 0.15), c, t * 2.0),
+                        Some(c) => mix3(c, mix3(c, [1.0; 3], 0.85), t * 2.0 - 1.0),
+                        None => ramp(&cols, t),
+                    }
+                }
                 Fill::Solid => solid[k],
                 Fill::Empty => paper_c,
                 Fill::Halftone => {
@@ -1403,7 +1495,11 @@ impl Effect for EditorialGrid {
                     let tone = if dark { l } else { 1.0 - l };
                     let rad = pitch * 0.5 * tone.max(0.0).sqrt() * 1.2;
                     let d = (lx - (gx + 0.5) * pitch).hypot(ly - (gy + 0.5) * pitch);
-                    mix3(paper_c, ink_c, (rad + 0.5 - d).clamp(0.0, 1.0))
+                    mix3(
+                        paper_c,
+                        own[k].unwrap_or(ink_c),
+                        (rad + 0.5 - d).clamp(0.0, 1.0),
+                    )
                 }
             };
             if rules && fills[k] != Fill::Photo {
@@ -1767,6 +1863,36 @@ impl Effect for PixelMemory {
         } else {
             Vec::new()
         };
+        // Taken apart into objects: each window moved (its fragment goes with it), stretched
+        // about its centre or hidden.
+        let wins: Vec<Window> = if crate::pieces::active(ctx) {
+            let mut kept = Vec::new();
+            for (i, wd) in wins.into_iter().enumerate() {
+                let Some(m) = ctx.object(i as u32, wf, hf) else {
+                    continue;
+                };
+                let r = wd.to;
+                let (cx, cy) = ((r.x0 + r.x1) * 0.5 + m.dx, (r.y0 + r.y1) * 0.5 + m.dy);
+                let (hw, hh) = (r.w() * 0.5 * m.sx, r.h() * 0.5 * m.sy);
+                ctx.mark_rect(i as u32, cx, cy, hw, hh);
+                kept.push(Window {
+                    to: Rect {
+                        x0: cx - hw,
+                        y0: cy - hh,
+                        x1: cx + hw,
+                        y1: cy + hh,
+                    },
+                    dx: wd.dx + m.dx,
+                    dy: wd.dy + m.dy,
+                });
+            }
+            if ctx.probe.is_some() {
+                return img.clone();
+            }
+            kept
+        } else {
+            wins
+        };
         let bgm = p.text("background");
         let light = bgm == "light";
         let paper = if light {
@@ -2015,11 +2141,40 @@ impl Effect for CirclePacking {
             }
         }
         let bg = p.text("background");
-        render(img, |x, y| {
+        let base = render(img, |x, y| {
             let i = y as usize * w + x as usize;
             let s = src.at(x as i32, y as i32);
             pen.over(backdrop(bg, [s[0], s[1], s[2]]), i)
-        })
+        });
+        // Each circle can be taken apart; where one left, the background shows.
+        let mut owner = Vec::new();
+        if crate::pieces::active(ctx) {
+            owner = vec![u32::MAX; w * h];
+            for (k, &(x, y, r)) in circles.iter().enumerate() {
+                let r = r + 1.0;
+                let (x0, x1) = ((x - r).max(0.0) as usize, ((x + r).ceil() as usize).min(w));
+                let (y0, y1) = ((y - r).max(0.0) as usize, ((y + r).ceil() as usize).min(h));
+                for yy in y0..y1 {
+                    for xx in x0..x1 {
+                        if (xx as f32 + 0.5 - x).hypot(yy as f32 + 0.5 - y) <= r {
+                            owner[yy * w + xx] = k as u32;
+                        }
+                    }
+                }
+            }
+        }
+        crate::pieces::finish_with(
+            base,
+            ctx,
+            |x, y| {
+                let o = owner[y as usize * w + x as usize];
+                (o != u32::MAX).then_some(o)
+            },
+            |x, y| {
+                let s = src.at(x as i32, y as i32);
+                crate::pieces::rgba(backdrop(bg, [s[0], s[1], s[2]]), img.get_pixel(x, y)[3])
+            },
+        )
     }
 }
 

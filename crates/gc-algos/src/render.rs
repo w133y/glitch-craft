@@ -92,16 +92,116 @@ pub fn place_result(out: &Image, fill: &Image, place: &gc_core::Place) -> Image 
     res
 }
 
-/// Particle effects whose particles can be taken apart into objects.
-pub fn has_objects(algo_id: &str) -> bool {
-    crate::motion::draws_over(algo_id) && algo_id != "ornaments"
+/// What can be done to the objects of an effect taken apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ObjCaps {
+    /// Particles with their own animation: sped up or stopped; resized as a whole.
+    pub speed: bool,
+    /// Pieces: stretched in width and height.
+    pub stretch: bool,
+    /// Given their own colour.
+    pub color: bool,
+    /// The fills a piece can be given (ids; their order is what `ObjEdit::fill` counts).
+    pub fills: &'static [&'static str],
+    /// The pieces follow the picture's detail: looked up at full size, where they are drawn.
+    pub full_size: bool,
 }
 
-/// Where each particle of a particle effect is drawn over `img` in this frame (for picking one
-/// on the canvas). Hidden particles are not listed.
+const PARTICLES: ObjCaps = ObjCaps {
+    speed: true,
+    stretch: false,
+    color: false,
+    fills: &[],
+    full_size: false,
+};
+
+const PIECES: ObjCaps = ObjCaps {
+    speed: false,
+    stretch: true,
+    color: true,
+    fills: &[],
+    full_size: true,
+};
+
+/// Effects made of pieces that can be taken apart (see [`crate::pieces`]).
+const PIECE_EFFECTS: &[&str] = &[
+    "triangle-mosaic",
+    "hex-mosaic",
+    "pentagon-mosaic",
+    "low-poly",
+    "circle-grid",
+    "diamond-grid",
+    "heart-grid",
+    "grout-tiles",
+    "ben-day",
+    "glass-blocks",
+    "stained-glass",
+    "broken-glass",
+    "truchet-tiles",
+    "penrose-mosaic",
+    "isometric-cubes",
+    "phyllotaxis",
+    "circle-packing",
+    "bubble-wrap",
+];
+
+/// Shapes drawn from a list: moved, resized as a whole, hidden.
+const SHAPES: ObjCaps = ObjCaps {
+    speed: false,
+    stretch: false,
+    color: false,
+    fills: &[],
+    full_size: true,
+};
+
+/// What the effect's objects allow, if it can be taken apart.
+pub fn object_caps(algo_id: &str) -> Option<ObjCaps> {
+    if matches!(algo_id, "ornaments" | "light-orbs" | "contour-nodes") {
+        Some(SHAPES)
+    } else if crate::motion::draws_over(algo_id) {
+        Some(PARTICLES)
+    } else if algo_id == "editorial-grid" {
+        Some(ObjCaps {
+            fills: crate::lab::GRID_FILLS,
+            ..PIECES
+        })
+    } else if PIECE_EFFECTS.contains(&algo_id) {
+        Some(PIECES)
+    } else if algo_id == "pixel-memory" {
+        // Windows: moved and stretched; their look comes from where they were taken.
+        Some(ObjCaps {
+            color: false,
+            ..PIECES
+        })
+    } else {
+        None
+    }
+}
+
+/// Effects that can be taken apart into objects.
+pub fn has_objects(algo_id: &str) -> bool {
+    object_caps(algo_id).is_some()
+}
+
+/// Where each object of the effect is drawn over `img` in this frame (for picking one on the
+/// canvas). Hidden objects are not listed.
 pub fn particle_objects(e: &EffectInstance, img: &Image) -> Vec<crate::ObjHit> {
+    particle_objects_at(e, img, 1.0)
+}
+
+/// The same on an image `k` times the size the layer was set up on (a reduced copy for
+/// picking: `k` < 1); the positions are in `img`'s pixels.
+pub fn particle_objects_at(e: &EffectInstance, img: &Image, k: f32) -> Vec<crate::ObjHit> {
     let Some(effect) = get(&e.algo_id).filter(|_| has_objects(&e.algo_id)) else {
         return Vec::new();
+    };
+    // A layout follows the picture as the effect sees it, after its own adjustments.
+    let pre;
+    let img = if e.pre.is_identity() {
+        img
+    } else {
+        pre = apply_adjustments_at(img, &e.pre, None, k);
+        &pre
     };
     let probe = std::sync::Mutex::new(Vec::new());
     let settings = EffectSettings {
@@ -111,7 +211,7 @@ pub fn particle_objects(e: &EffectInstance, img: &Image) -> Vec<crate::ObjHit> {
         lum_threshold: e.lum_threshold,
         seed: e.seed,
         phase: e.phase,
-        res_scale: 1.0,
+        res_scale: k,
         objects: e.objects.clone(),
     };
     crate::pipeline::run_probed(effect, img, &settings, &e.params, None, Some(&probe));
@@ -121,6 +221,8 @@ pub fn particle_objects(e: &EffectInstance, img: &Image) -> Vec<crate::ObjHit> {
         for o in &mut hits {
             [o.x, o.y] = e.place.apply([o.x, o.y], w, h);
             o.r *= e.place.scale;
+            o.hw *= e.place.scale;
+            o.hh *= e.place.scale;
         }
     }
     hits
@@ -1731,7 +1833,174 @@ mod tests {
         e.objects.on = false;
         let c = at(0.6, &mut e);
         assert_ne!(pos(&c, 0), pos(&b, 0));
-        assert!(!has_objects("ornaments") && has_objects("snowfall") && !has_objects("halftone"));
+        assert!(has_objects("ornaments") && has_objects("snowfall") && !has_objects("halftone"));
+    }
+
+    #[test]
+    fn pieces_of_every_tiled_effect_are_moved_recoloured_and_hidden() {
+        let src = Image::from_fn(200, 150, |x, y| {
+            let v = ((x * 7 + y * 13) % 256) as u8;
+            Rgba([v, (x + y) as u8, 255 - v, 255])
+        });
+        let own = [12u8, 200, 90];
+        for id in PIECE_EFFECTS {
+            let mut e = EffectInstance::new(id);
+            e.palette = gc_palette::find_builtin("RGB 64").unwrap().clone();
+            let plain = apply_effect_instance(&e, &src).unwrap();
+            let hits = particle_objects(&e, &src);
+            assert!(hits.len() > 2, "{id}: {} pieces", hits.len());
+            assert!(object_caps(id).unwrap().stretch, "{id}");
+            // Taken apart with nothing edited: the very same picture.
+            e.objects.on = true;
+            assert_eq!(apply_effect_instance(&e, &src).unwrap(), plain, "{id}");
+            // A piece near the middle.
+            let mid = *hits
+                .iter()
+                .min_by(|a, b| {
+                    let d = |h: &crate::ObjHit| (h.x - 100.0).hypot(h.y - 75.0);
+                    d(a).total_cmp(&d(b))
+                })
+                .unwrap();
+            let count = |img: &Image| img.pixels().filter(|p| p.0[..3] == own).count();
+            assert_eq!(count(&plain), 0, "{id}");
+            e.objects.edits.insert(
+                mid.i,
+                gc_core::ObjEdit {
+                    dx: 0.1,
+                    sx: 1.5,
+                    color: Some(own),
+                    ..Default::default()
+                },
+            );
+            let moved = particle_objects(&e, &src);
+            let m = moved.iter().find(|h| h.i == mid.i).expect(id);
+            assert!(m.top && moved.last().map(|h| h.i) == Some(mid.i), "{id}");
+            assert!((m.x - mid.x - 20.0).abs() < 0.01, "{id}: {m:?} vs {mid:?}");
+            assert!((m.hw - mid.hw * 1.5).abs() < 0.01, "{id}");
+            let out = apply_effect_instance(&e, &src).unwrap();
+            // Its own colour, wider than it was.
+            let n = count(&out);
+            assert!(n as f32 > mid.hw * mid.hh * 0.5, "{id}: {n} pixels");
+            // Hidden: gone from the list and the picture.
+            e.objects.edits.get_mut(&mid.i).unwrap().hidden = true;
+            assert!(
+                particle_objects(&e, &src).iter().all(|h| h.i != mid.i),
+                "{id}"
+            );
+            assert_eq!(count(&apply_effect_instance(&e, &src).unwrap()), 0, "{id}");
+        }
+    }
+
+    #[test]
+    fn shapes_drawn_from_a_list_are_moved_resized_and_hidden() {
+        // Contours, highlights and edges for the effects to find.
+        let src = Image::from_fn(200, 150, |x, y| {
+            let d = ((x as f32 - 100.0).hypot(y as f32 - 75.0) / 12.0) as u32;
+            let v = if d.is_multiple_of(2) { 235 } else { 25 };
+            Rgba([v, v, v, 255])
+        });
+        for id in ["ornaments", "light-orbs", "contour-nodes", "pixel-memory"] {
+            let caps = object_caps(id).unwrap();
+            assert!(!caps.speed && !caps.color, "{id}");
+            let mut e = EffectInstance::new(id);
+            let plain = apply_effect_instance(&e, &src).unwrap();
+            let hits = particle_objects(&e, &src);
+            assert!(!hits.is_empty(), "{id}: nothing noted");
+            e.objects.on = true;
+            assert_eq!(apply_effect_instance(&e, &src).unwrap(), plain, "{id}");
+            let first = hits[0];
+            e.objects.edits.insert(
+                first.i,
+                gc_core::ObjEdit {
+                    dx: 0.1,
+                    scale: 1.5,
+                    ..Default::default()
+                },
+            );
+            let moved = particle_objects(&e, &src);
+            let m = moved.iter().find(|h| h.i == first.i).expect(id);
+            assert!(
+                (m.x - first.x - 20.0).abs() < 0.01,
+                "{id}: {m:?} vs {first:?}"
+            );
+            assert!(m.r > first.r * 1.2, "{id}: {m:?} vs {first:?}");
+            assert_ne!(apply_effect_instance(&e, &src).unwrap(), plain, "{id}");
+            e.objects.edits.get_mut(&first.i).unwrap().hidden = true;
+            assert!(
+                particle_objects(&e, &src).iter().all(|h| h.i != first.i),
+                "{id}"
+            );
+        }
+    }
+
+    #[test]
+    fn layout_cells_are_taken_apart_and_edited_one_by_one() {
+        assert_eq!(object_caps("editorial-grid").unwrap().fills.len(), 6);
+        assert!(object_caps("snowfall").unwrap().speed);
+        let src = Image::from_fn(240, 160, |x, y| {
+            let v = ((x * 7 + y * 13) % 256) as u8;
+            let d = if (x / 20 + y / 20) % 2 == 0 { 255 } else { 0 };
+            Rgba([v, d, (x + y) as u8, 255])
+        });
+        let mut e = EffectInstance::new("editorial-grid");
+        e.params.set("style", "photo");
+        e.params.set("empty", 0.0);
+        let plain = apply_effect_instance(&e, &src).unwrap();
+        let hits = particle_objects(&e, &src);
+        assert!(
+            hits.len() > 3 && hits.iter().all(|h| h.is_rect()),
+            "{hits:?}"
+        );
+        // Taken apart with nothing edited: the very same picture.
+        e.objects.on = true;
+        assert_eq!(apply_effect_instance(&e, &src).unwrap(), plain);
+        let big = *hits
+            .iter()
+            .max_by(|a, b| (a.hw * a.hh).total_cmp(&(b.hw * b.hh)))
+            .unwrap();
+        let at = |img: &Image, x: f32, y: f32| img.get_pixel(x as u32, y as u32).0;
+        let set = |e: &mut EffectInstance, ed: gc_core::ObjEdit| {
+            e.objects.edits.insert(big.i, ed);
+        };
+        // A flat colour of its own.
+        set(
+            &mut e,
+            gc_core::ObjEdit {
+                fill: Some(3),
+                color: Some([200, 40, 60]),
+                ..Default::default()
+            },
+        );
+        let out = apply_effect_instance(&e, &src).unwrap();
+        assert_eq!(at(&out, big.x, big.y), [200, 40, 60, 255]);
+        // Moved by a tenth of the width and stretched twice as wide.
+        set(
+            &mut e,
+            gc_core::ObjEdit {
+                dx: 0.1,
+                sx: 2.0,
+                ..Default::default()
+            },
+        );
+        let m = *particle_objects(&e, &src)
+            .iter()
+            .find(|h| h.i == big.i)
+            .unwrap();
+        assert!((m.x - big.x - 24.0).abs() < 0.01, "{m:?} vs {big:?}");
+        assert!((m.hw - big.hw * 2.0).abs() < 0.01 && (m.hh - big.hh).abs() < 0.01);
+        // Edited cells are listed last: they lie on top.
+        assert_eq!(particle_objects(&e, &src).last().map(|h| h.i), Some(big.i));
+        // Hidden: gone from the list, paper where it was.
+        set(
+            &mut e,
+            gc_core::ObjEdit {
+                hidden: true,
+                ..Default::default()
+            },
+        );
+        assert!(particle_objects(&e, &src).iter().all(|h| h.i != big.i));
+        let out = apply_effect_instance(&e, &src).unwrap();
+        assert_eq!(at(&out, big.x, big.y), [240, 237, 228, 255]);
     }
 
     #[test]

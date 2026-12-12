@@ -3418,6 +3418,8 @@ fn particles_taken_apart_are_picked_dragged_and_hidden() {
     let zoom = t.view.zoom;
     let r = t.view.image_rect(canvas, egui::vec2(960.0, 640.0));
     let at = egui::pos2(r.min.x + hit.x * zoom, r.min.y + hit.y * zoom);
+    // Smart guides off: which particles lie near depends on the frame the pause caught.
+    h.state_mut().shell.guides.snap = false;
     // Drag it 48 document px right and 32 down: one step, the rest stay.
     drag(&mut h, at, at + egui::vec2(48.0, 32.0) * zoom);
     assert_eq!(h.state().shell.obj_pick, Some((id, hit.i)));
@@ -3467,6 +3469,181 @@ fn particles_taken_apart_are_picked_dragged_and_hidden() {
     h.run_steps(3);
     let e = effect(&h);
     assert!(!e.objects.on && !e.objects.edits.is_empty());
+}
+
+#[test]
+fn layout_cells_taken_apart_are_moved_resized_and_restyled() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    let id = h
+        .state_mut()
+        .shell
+        .tab_mut()
+        .unwrap()
+        .add_effect("editorial-grid");
+    show_panel(&mut h, gc_app::ui::Panel::Inspector);
+    settle(&mut h);
+    let effect = |h: &Harness<'static, GlitchApp>| match &h
+        .state()
+        .shell
+        .tab()
+        .unwrap()
+        .doc
+        .find(id)
+        .unwrap()
+        .kind
+    {
+        gc_core::LayerKind::Effect(e) => (**e).clone(),
+        _ => panic!("not an effect"),
+    };
+    scroll_to(
+        &mut h,
+        "Take apart into objects",
+        egui::pos2(1240.0, 300.0),
+        530.0,
+    );
+    h.get_by_label("Take apart into objects").click();
+    h.run_steps(3);
+    assert!(effect(&h).objects.on);
+    let hits = gc_app::ui::objects::layer_hits(h.state().shell.tab().unwrap(), id);
+    assert!(hits.len() > 3 && hits.iter().all(|c| c.is_rect()));
+    let hit = *hits
+        .iter()
+        .filter(|c| c.x > 150.0 && c.x < 700.0 && c.y > 120.0 && c.y < 500.0)
+        .max_by(|a, b| (a.hw * a.hh).total_cmp(&(b.hw * b.hh)))
+        .expect("a cell inside the frame");
+    h.state_mut().shell.tool = gc_app::Tool::Move;
+    h.run_steps(1);
+    let canvas = h
+        .ctx
+        .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("canvas-rect")))
+        .expect("canvas");
+    let t = h.state().shell.tab().unwrap();
+    let zoom = t.view.zoom;
+    let r = t.view.image_rect(canvas, egui::vec2(960.0, 640.0));
+    let screen = |x: f32, y: f32| egui::pos2(r.min.x + x * zoom, r.min.y + y * zoom);
+    // Smart guides off: the moves land exactly.
+    h.state_mut().shell.guides.snap = false;
+    // Drag the cell 48 document px right and 32 down.
+    let at = screen(hit.x, hit.y);
+    drag(&mut h, at, at + egui::vec2(48.0, 32.0) * zoom);
+    assert_eq!(h.state().shell.obj_pick, Some((id, hit.i)));
+    let ed = effect(&h).objects.edits[&hit.i];
+    assert!(
+        (ed.dx * 960.0 - 48.0).abs() < 1.5 && (ed.dy * 640.0 - 32.0).abs() < 1.5,
+        "{ed:?}"
+    );
+    let moved = gc_app::ui::objects::layer_hits(h.state().shell.tab().unwrap(), id);
+    let m = *moved.iter().find(|c| c.i == hit.i).unwrap();
+    assert!((m.x - hit.x - 48.0).abs() < 1.5, "{m:?} vs {hit:?}");
+    // The edited cell lies on top of the rest.
+    assert_eq!(moved.last().map(|c| c.i), Some(hit.i));
+    // Its right handle widens it by 40 px; the left side stays.
+    let grip = screen(m.x + m.hw, m.y);
+    drag(&mut h, grip, grip + egui::vec2(40.0 * zoom, 0.0));
+    let wide = gc_app::ui::objects::layer_hits(h.state().shell.tab().unwrap(), id);
+    let wcell = *wide.iter().find(|c| c.i == hit.i).unwrap();
+    assert!((wcell.hw - m.hw - 20.0).abs() < 1.5, "{wcell:?} vs {m:?}");
+    assert!(((wcell.x - wcell.hw) - (m.x - m.hw)).abs() < 1.5);
+    assert!((wcell.hh - m.hh).abs() < 0.5);
+    // A flat fill of its own colour from the Inspector.
+    scroll_to(&mut h, "Fill", egui::pos2(1240.0, 300.0), 530.0);
+    let row = h.get_by_label("Fill").rect().center().y;
+    h.query_all_by_role(egui::accesskit::Role::ComboBox)
+        .find(|n| (n.rect().center().y - row).abs() < 8.0)
+        .expect("fill combo")
+        .click();
+    h.run_steps(2);
+    h.get_by_label("Flat").click();
+    h.run_steps(3);
+    assert_eq!(effect(&h).objects.edits[&hit.i].fill, Some(3));
+    scroll_to(&mut h, "Own colour", egui::pos2(1240.0, 300.0), 530.0);
+    h.get_by_label("Own colour").click();
+    h.run_steps(3);
+    assert!(effect(&h).objects.edits[&hit.i].color.is_some());
+    // Paused: the picked cell's frame and handles show.
+    h.state_mut().shell.tab_mut().unwrap().anim.pause();
+    h.hover_at(screen(20.0, 20.0));
+    settle(&mut h);
+    snap(&mut h, "57-layout-cells");
+    // Delete hides the cell, not the layer.
+    h.key_press(egui::Key::Delete);
+    h.run_steps(3);
+    assert!(effect(&h).objects.edits[&hit.i].hidden);
+    assert!(h.state().shell.tab().unwrap().doc.find(id).is_some());
+}
+
+#[test]
+fn glass_pieces_taken_apart_are_picked_moved_and_recoloured() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    let id = h
+        .state_mut()
+        .shell
+        .tab_mut()
+        .unwrap()
+        .add_effect("stained-glass");
+    show_panel(&mut h, gc_app::ui::Panel::Inspector);
+    settle(&mut h);
+    let effect = |h: &Harness<'static, GlitchApp>| match &h
+        .state()
+        .shell
+        .tab()
+        .unwrap()
+        .doc
+        .find(id)
+        .unwrap()
+        .kind
+    {
+        gc_core::LayerKind::Effect(e) => (**e).clone(),
+        _ => panic!("not an effect"),
+    };
+    scroll_to(
+        &mut h,
+        "Take apart into objects",
+        egui::pos2(1240.0, 300.0),
+        530.0,
+    );
+    h.get_by_label("Take apart into objects").click();
+    h.run_steps(3);
+    let hits = gc_app::ui::objects::layer_hits(h.state().shell.tab().unwrap(), id);
+    assert!(hits.len() > 10, "{} pieces", hits.len());
+    let hit = *hits
+        .iter()
+        .min_by(|a, b| {
+            let d = |c: &gc_algos::ObjHit| (c.x - 480.0).hypot(c.y - 320.0);
+            d(a).total_cmp(&d(b))
+        })
+        .unwrap();
+    h.state_mut().shell.tool = gc_app::Tool::Move;
+    h.state_mut().shell.guides.snap = false;
+    h.run_steps(1);
+    let canvas = h
+        .ctx
+        .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("canvas-rect")))
+        .expect("canvas");
+    let t = h.state().shell.tab().unwrap();
+    let zoom = t.view.zoom;
+    let r = t.view.image_rect(canvas, egui::vec2(960.0, 640.0));
+    let at = egui::pos2(r.min.x + hit.x * zoom, r.min.y + hit.y * zoom);
+    // The piece under its own middle is the one picked, then dragged 40 px left.
+    drag(&mut h, at, at + egui::vec2(-40.0, 0.0) * zoom);
+    assert_eq!(h.state().shell.obj_pick, Some((id, hit.i)));
+    let ed = effect(&h).objects.edits[&hit.i];
+    assert!((ed.dx * 960.0 + 40.0).abs() < 1.5, "{ed:?}");
+    // Pieces have width, height and colour; no speed.
+    scroll_to(&mut h, "Own colour", egui::pos2(1240.0, 300.0), 530.0);
+    assert!(h.query_by_label("Width").is_some() && h.query_by_label("Stand still").is_none());
+    h.get_by_label("Own colour").click();
+    h.run_steps(3);
+    assert!(effect(&h).objects.edits[&hit.i].color.is_some());
+    h.state_mut().shell.tab_mut().unwrap().anim.pause();
+    settle(&mut h);
+    snap(&mut h, "58-glass-pieces");
 }
 
 #[test]

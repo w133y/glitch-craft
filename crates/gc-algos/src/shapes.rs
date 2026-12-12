@@ -44,7 +44,8 @@ pub fn shape_grid(
     let avg = util::downscale_box(img, block);
     let (s, c) = angle_deg.to_radians().sin_cos();
     let (bw, bh) = (avg.width() as i64, avg.height() as i64);
-    util::map_pixels(img, |x, y, _| {
+    // The shape over pixel (x, y): its grid cell and colour, if the pixel is inside it.
+    let shape = |x: u32, y: u32| {
         let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
         let (u, v) = (px * c + py * s, -px * s + py * c);
         let (i, j) = ((u / cell).floor(), (v / cell).floor());
@@ -54,12 +55,20 @@ pub fn shape_grid(
         let bx = ((cx / block as f32).floor() as i64).clamp(0, bw - 1) as u32;
         let by = ((cy / block as f32).floor() as i64).clamp(0, bh - 1) as u32;
         let col = util::px_f32(avg.get_pixel(bx, by));
-        if inside(fu, fv, util::luma(col)) {
-            ctx.palette.nearest(col)
-        } else {
-            bg
-        }
-    })
+        inside(fu, fv, util::luma(col)).then_some((i as i64, j as i64, col))
+    };
+    let base = util::map_pixels(img, |x, y, _| match shape(x, y) {
+        Some((_, _, col)) => ctx.palette.nearest(col),
+        None => bg,
+    });
+    // Each shape can be taken apart into an object; where one left, the background shows.
+    let hole = image::Rgba([bg.0, bg.1, bg.2, 255]);
+    crate::pieces::finish_with(
+        base,
+        ctx,
+        |x, y| shape(x, y).map(|(i, j, _)| crate::pieces::pack(i, j, 0)),
+        |x, y| image::Rgba([hole[0], hole[1], hole[2], img.get_pixel(x, y)[3]]),
+    )
 }
 
 macro_rules! shape {

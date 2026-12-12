@@ -102,7 +102,7 @@ impl Effect for Truchet {
         let src = Src::new(img);
         let seed = ctx.seed;
         let aa = 1.0 / size;
-        render(img, |x, y| {
+        let base = render(img, |x, y| {
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
             let (gx, gy) = ((px / size).floor(), (py / size).floor());
             let (mut u, v) = (px / size - gx, py / size - gy);
@@ -131,6 +131,10 @@ impl Effect for Truchet {
             let t = t + (0.95 - t) * line;
             let ph = rgb3(src.at(x as i32, y as i32));
             mix3(ph, tone(mode, &pal, ph, t), mix)
+        });
+        crate::pieces::finish(img, base, ctx, |x, y| {
+            let (gx, gy) = ((x as f32 + 0.5) / size, (y as f32 + 0.5) / size);
+            Some(crate::pieces::pack(gx as i64, gy as i64, 0))
         })
     }
 }
@@ -269,6 +273,13 @@ impl Effect for Penrose {
         let seed = ctx.seed;
         let mut col = vec![[0.0f32; 3]; w * h];
         let mut edge = vec![f32::MAX; w * h];
+        // Which rhomb covers each pixel (only while taken apart or looked up).
+        let track = crate::pieces::active(ctx);
+        let mut tile = if track {
+            vec![u32::MAX; w * h]
+        } else {
+            Vec::new()
+        };
         let lw = side as f32 * (0.0005 + 0.006 * pct(p, "width"));
         for t in &tris {
             let f = |q: (f64, f64)| (q.0 as f32, q.1 as f32);
@@ -277,6 +288,7 @@ impl Effect for Penrose {
             // The tile key is taken in 1× pixels so a larger render keeps the same colours.
             let kq = 4.0 / ctx.scale;
             let key = hash2((m.0 * kq) as i32 as u32, (m.1 * kq) as i32 as u32, seed);
+            let id = crate::pieces::pack((m.0 * kq) as i64, (m.1 * kq) as i64, 0);
             let ph = rgb3(src.sample(m.0, m.1));
             let base = if t.thick { 0.72 } else { 0.38 };
             let tt = (base + (key - 0.5) * var * 0.5).clamp(0.0, 1.0);
@@ -311,17 +323,24 @@ impl Effect for Penrose {
                     }
                     if ins {
                         col[i] = c0;
+                        if track {
+                            tile[i] = id;
+                        }
                     }
                 }
             }
         }
         let grout = tone(mode, &pal, [0.1; 3], 0.06);
         let mix = pct(p, "mix");
-        render(img, |x, y| {
+        let base = render(img, |x, y| {
             let i = y as usize * w + x as usize;
             let l = 1.0 - smoothstep(lw * 0.5, lw * 0.5 + 1.0, edge[i]);
             let c = mix3(col[i], grout, l);
             mix3(rgb3(src.at(x as i32, y as i32)), c, mix)
+        });
+        crate::pieces::finish(img, base, ctx, |x, y| {
+            let t = tile[y as usize * w + x as usize];
+            (t != u32::MAX).then_some(t)
         })
     }
 }
@@ -368,7 +387,7 @@ impl Effect for IsoCubes {
         let src = Src::new(img);
         let seed = ctx.seed;
         let s3 = 3f32.sqrt() * 0.5;
-        render(img, |x, y| {
+        let base = render(img, |x, y| {
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
             let ph = rgb3(src.at(x as i32, y as i32));
             let (cx, cy, row, col, e) = hex_center(px, py, a);
@@ -421,6 +440,11 @@ impl Effect for IsoCubes {
                 c = mix3(c, base.map(|v| v * 0.15), l);
             }
             mix3(ph, c, mix)
+        });
+        crate::pieces::finish(img, base, ctx, |x, y| {
+            let (_, _, row, col, _) = hex_center(x as f32 + 0.5, y as f32 + 0.5, a);
+            let (hx, hy) = (col as i32 as u32, row as i32 as u32);
+            (hash2(hx, hy, seed ^ 0x6A) >= gaps).then_some(crate::pieces::pack(col, row, 0))
         })
     }
 }
@@ -540,6 +564,12 @@ impl Effect for Phyllotaxis {
         let mut buf: Vec<[f32; 3]> = (0..w * h)
             .map(|i| backdrop(bg, rgb3(src.at((i % w) as i32, (i / w) as i32))))
             .collect();
+        let track = crate::pieces::active(ctx);
+        let mut owner = if track {
+            vec![u32::MAX; w * h]
+        } else {
+            Vec::new()
+        };
         let (cx, cy) = (wf / 2.0, hf / 2.0);
         // From outer to inner — the centre lands on top.
         for i in (0..n).rev() {
@@ -578,11 +608,27 @@ impl Effect for Phyllotaxis {
                         let lit = 1.0 + 0.18 * (1.0 - d / rad).max(0.0);
                         let o = &mut buf[y * w + x];
                         *o = mix3(*o, col.map(|v| (v * lit).min(1.0)), a);
+                        if track && a > 0.5 {
+                            owner[y * w + x] = i as u32;
+                        }
                     }
                 }
             }
         }
-        render(img, |x, y| buf[y as usize * w + x as usize])
+        let base = render(img, |x, y| buf[y as usize * w + x as usize]);
+        // Each seed can be taken apart; where one left, the background shows.
+        crate::pieces::finish_with(
+            base,
+            ctx,
+            |x, y| {
+                let o = owner[y as usize * w + x as usize];
+                (o != u32::MAX).then_some(o)
+            },
+            |x, y| {
+                let s = src.at(x as i32, y as i32);
+                crate::pieces::rgba(backdrop(bg, rgb3(s)), img.get_pixel(x, y)[3])
+            },
+        )
     }
 }
 

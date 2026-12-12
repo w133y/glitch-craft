@@ -90,6 +90,22 @@ fn orb_layer(img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image {
         vertical: p.flag("orbVertical"),
     };
     let orbs = place_orbs(img.width(), img.height(), layout, ctx.seed);
+    // Taken apart into objects: each orb moved, resized or hidden on its own.
+    let (wf, hf) = (img.width() as f32, img.height() as f32);
+    let orbs: Vec<Orb> = orbs
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, o)| {
+            let m = ctx.object(i as u32, wf, hf)?;
+            let o = Orb {
+                x: o.x + m.dx,
+                y: o.y + m.dy,
+                r: o.r * m.scale,
+            };
+            ctx.mark(i as u32, o.x, o.y, o.r);
+            Some(o)
+        })
+        .collect();
     apply_orbs(img, &orbs, p.num("orbIntensity") as f32 / 100.0)
 }
 

@@ -2,8 +2,8 @@
 //! stained glass, shattered glass, soap bubble, glass panel, pressed glass,
 //! water ripples, oil film, steam and fire.
 use super::{
-    Src, TAU, blur1, c3, centre, luma, luma_of, mix3, pct, render, screen, smoothstep, thin_film,
-    voronoi,
+    Src, TAU, blur1, c3, centre, luma, luma_of, mix3, pct, render, screen, site_cell, smoothstep,
+    thin_film, voronoi,
 };
 use crate::motion::{pfbm, speed_of};
 use crate::util::{fbm, gaussian_rgb, hash2};
@@ -138,12 +138,63 @@ static BLOCKS_META: EffectMeta = EffectMeta {
     ],
 };
 
+/// The glass block over a point: local coordinates −1…1, its centre, the distance to its
+/// edge (0 centre … 1 edge) and its number.
+fn block_at(px: f32, py: f32, cell: f32, hex: bool, bond: bool) -> (f32, f32, f32, f32, f32, u32) {
+    if hex {
+        let s = cell * 0.5;
+        let q = (px * 0.577_35 - py / 3.0) / s;
+        let r = py * 2.0 / 3.0 / s;
+        let (mut rx, mut ry, mut rz) = (q.round(), r.round(), (-q - r).round());
+        let (dx, dy, dz) = ((rx - q).abs(), (ry - r).abs(), (rz + q + r).abs());
+        if dx > dy && dx > dz {
+            rx = -ry - rz;
+        } else if dy > dz {
+            ry = -rx - rz;
+        } else {
+            rz = -rx - ry;
+        }
+        let _ = rz;
+        let cx = s * 1.732_05 * (rx + ry * 0.5);
+        let cy = s * 1.5 * ry;
+        let (u, v) = ((px - cx) / s, (py - cy) / s);
+        let e = (u.abs() * 0.866 + v.abs() * 0.5).max(v.abs());
+        (
+            u,
+            v,
+            cx,
+            cy,
+            e,
+            crate::pieces::pack(rx as i64, ry as i64, 1),
+        )
+    } else {
+        let row = (py / cell).floor();
+        let shift = if bond && row as i64 % 2 != 0 {
+            cell * 0.5
+        } else {
+            0.0
+        };
+        let col = ((px + shift) / cell).floor();
+        let cx = (col + 0.5) * cell - shift;
+        let cy = (row + 0.5) * cell;
+        let (u, v) = ((px - cx) / (cell * 0.5), (py - cy) / (cell * 0.5));
+        (
+            u,
+            v,
+            cx,
+            cy,
+            u.abs().max(v.abs()),
+            crate::pieces::pack(col as i64, row as i64, 0),
+        )
+    }
+}
+
 impl Effect for GlassBlocks {
     fn meta(&self) -> &EffectMeta {
         &BLOCKS_META
     }
 
-    fn apply(&self, img: &Image, _ctx: &EffectCtx, p: &ParamMap) -> Image {
+    fn apply(&self, img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image {
         if too_small(img) {
             return img.clone();
         }
@@ -156,41 +207,9 @@ impl Effect for GlassBlocks {
         let bond = p.flag("bond");
         let hex = p.text("shape") == "hex";
         let cast = p.text("cast");
-        render(img, |x, y| {
+        let base = render(img, |x, y| {
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-            // Local coordinates in the block −1…1 and the block centre.
-            let (u, v, cx, cy, edge) = if hex {
-                let s = cell * 0.5;
-                let q = (px * 0.577_35 - py / 3.0) / s;
-                let r = py * 2.0 / 3.0 / s;
-                let (mut rx, mut ry, mut rz) = (q.round(), r.round(), (-q - r).round());
-                let (dx, dy, dz) = ((rx - q).abs(), (ry - r).abs(), (rz + q + r).abs());
-                if dx > dy && dx > dz {
-                    rx = -ry - rz;
-                } else if dy > dz {
-                    ry = -rx - rz;
-                } else {
-                    rz = -rx - ry;
-                }
-                let _ = rz;
-                let cx = s * 1.732_05 * (rx + ry * 0.5);
-                let cy = s * 1.5 * ry;
-                let (u, v) = ((px - cx) / s, (py - cy) / s);
-                let e = (u.abs() * 0.866 + v.abs() * 0.5).max(v.abs());
-                (u, v, cx, cy, e)
-            } else {
-                let row = (py / cell).floor();
-                let shift = if bond && row as i64 % 2 != 0 {
-                    cell * 0.5
-                } else {
-                    0.0
-                };
-                let col = ((px + shift) / cell).floor();
-                let cx = (col + 0.5) * cell - shift;
-                let cy = (row + 0.5) * cell;
-                let (u, v) = ((px - cx) / (cell * 0.5), (py - cy) / (cell * 0.5));
-                (u, v, cx, cy, u.abs().max(v.abs()))
-            };
+            let (u, v, cx, cy, edge, _) = block_at(px, py, cell, hex, bond);
             if edge > 1.0 - mortar {
                 let g = 0.55 + 0.1 * hash2(x / 2, y / 2, 7);
                 return [g, g * 0.98, g * 0.94];
@@ -217,6 +236,11 @@ impl Effect for GlassBlocks {
             let lit = if u + v < 0.0 { 0.2 } else { -0.15 };
             c = c.map(|k| (k + bevel * lit) * 0.97 + 0.02);
             c
+        });
+        crate::pieces::finish(img, base, ctx, |x, y| {
+            let (.., edge, id) = block_at(x as f32 + 0.5, y as f32 + 0.5, cell, hex, bond);
+            // The mortar stays in the wall.
+            (edge <= 1.0 - mortar).then_some(id)
         })
     }
 }
@@ -376,7 +400,7 @@ impl Effect for StainedGlass {
         let tex = pct(p, "texture");
         let sat = pct(p, "saturation");
         let seed = ctx.seed;
-        render(img, |x, y| {
+        let base = render(img, |x, y| {
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
             let ((sx, sy), d1, d2) = voronoi(px, py, cell, seed);
             let edge = (d2 - d1) * 0.5;
@@ -391,6 +415,15 @@ impl Effect for StainedGlass {
             c = c.map(|v| v * (1.0 + n * tex * 0.5));
             let l = 1.0 - smoothstep(lead * 0.6, lead, edge);
             mix3(c, c3(28, 28, 30), l)
+        });
+        crate::pieces::finish(img, base, ctx, |x, y| {
+            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+            let (site, d1, d2) = voronoi(px, py, cell, seed);
+            // The lead stays in the window.
+            ((d2 - d1) * 0.5 >= lead * 0.8).then(|| {
+                let (i, j) = site_cell(site, cell);
+                crate::pieces::pack(i as i32 as i64, j as i32 as i64, 0)
+            })
         })
     }
 }
@@ -444,7 +477,7 @@ impl Effect for BrokenGlass {
         let cracks = pct(p, "cracks");
         let src = Src::new(img);
         let line = (side / 500.0).max(ctx.px(0.8));
-        render(img, |x, y| {
+        let base = render(img, |x, y| {
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
             let (mut b, mut d1, mut d2) = (0usize, f32::MAX, f32::MAX);
             for (i, q) in pts.iter().enumerate() {
@@ -481,6 +514,14 @@ impl Effect for BrokenGlass {
                     * 0.7;
             o = mix3(o, [0.95, 0.97, 1.0], k.max(ring));
             o
+        });
+        crate::pieces::finish(img, base, ctx, |x, y| {
+            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+            let near = pts.iter().enumerate().min_by(|a, b| {
+                let d = |q: &(f32, f32, f32, f32, f32)| (px - q.0).powi(2) + (py - q.1).powi(2);
+                d(a.1).total_cmp(&d(b.1))
+            });
+            near.map(|(i, _)| i as u32)
         })
     }
 }

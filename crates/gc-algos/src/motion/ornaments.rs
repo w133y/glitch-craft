@@ -852,6 +852,94 @@ enum El {
     },
 }
 
+impl El {
+    /// The middle and the reach (radius) of the element.
+    fn bounds(&self) -> (f32, f32, f32) {
+        match self {
+            El::Stroke(pts) => {
+                let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+                for p in pts {
+                    (x0, y0) = (x0.min(p.x - p.r), y0.min(p.y - p.r));
+                    (x1, y1) = (x1.max(p.x + p.r), y1.max(p.y + p.r));
+                }
+                if pts.is_empty() {
+                    return (0.0, 0.0, 0.0);
+                }
+                (
+                    (x0 + x1) * 0.5,
+                    (y0 + y1) * 0.5,
+                    (x1 - x0).hypot(y1 - y0) * 0.5,
+                )
+            }
+            &El::Star { x, y, r, .. } | &El::Dot { x, y, r } | &El::Flare { x, y, r, .. } => {
+                (x, y, r)
+            }
+            &El::Ring {
+                x, y, rx, ry, w, ..
+            } => (x, y, rx.max(ry) + w),
+        }
+    }
+
+    /// Element `i` as edited when taken apart (moved, resized about its middle); `None` —
+    /// hidden. Where it is drawn is noted for picking.
+    fn edited(self, i: u32, ctx: &EffectCtx, w: f32, h: f32) -> Option<El> {
+        let m = ctx.object(i, w, h)?;
+        let (cx, cy, reach) = self.bounds();
+        let s = m.scale;
+        let at = |x: f32, y: f32| (cx + (x - cx) * s + m.dx, cy + (y - cy) * s + m.dy);
+        ctx.mark(i, cx + m.dx, cy + m.dy, reach * s);
+        if s == 1.0 && m.dx == 0.0 && m.dy == 0.0 {
+            return Some(self);
+        }
+        Some(match self {
+            El::Stroke(pts) => El::Stroke(
+                pts.into_iter()
+                    .map(|p| {
+                        let (x, y) = at(p.x, p.y);
+                        Pt { x, y, r: p.r * s }
+                    })
+                    .collect(),
+            ),
+            El::Star { x, y, r, rot, tw } => {
+                let (x, y) = at(x, y);
+                El::Star {
+                    x,
+                    y,
+                    r: r * s,
+                    rot,
+                    tw,
+                }
+            }
+            El::Ring {
+                x,
+                y,
+                rx,
+                ry,
+                rot,
+                w,
+            } => {
+                let (x, y) = at(x, y);
+                El::Ring {
+                    x,
+                    y,
+                    rx: rx * s,
+                    ry: ry * s,
+                    rot,
+                    w: w * s,
+                }
+            }
+            El::Dot { x, y, r } => {
+                let (x, y) = at(x, y);
+                El::Dot { x, y, r: r * s }
+            }
+            El::Flare { x, y, r, tw } => {
+                let (x, y) = at(x, y);
+                El::Flare { x, y, r: r * s, tw }
+            }
+        })
+    }
+}
+
 struct Gen<'a> {
     guide: &'a Guide,
     rng: Rng,
@@ -2617,6 +2705,19 @@ impl Effect for Ornaments {
             }
         }
         let els = symmetrize(std::mem::take(&mut gn.els), sym, nsym, cx, cy);
+        // Taken apart into objects: each element moved, resized or hidden on its own.
+        let els: Vec<El> = if ctx.objects.is_some() || ctx.probe.is_some() {
+            els.into_iter()
+                .enumerate()
+                .filter_map(|(i, e)| e.edited(i as u32, ctx, wf, hf))
+                .collect()
+        } else {
+            els
+        };
+        if ctx.probe.is_some() {
+            // Only looking up where the elements are.
+            return img.clone();
+        }
         // Rasterisation.
         let (wu, hu) = (w as usize, h as usize);
         // Thin gothic lines must not blur out — weaker merging for them.

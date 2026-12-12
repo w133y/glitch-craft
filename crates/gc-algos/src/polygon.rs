@@ -132,6 +132,15 @@ pub fn low_poly_key(kind: &str, x: u32, y: u32, s: f32) -> Key {
 
 const CELL: f32 = 16.0;
 
+/// A mosaic by `key`; its cells can be taken apart into objects.
+fn mosaic(img: &Image, ctx: &EffectCtx, key: impl Fn(u32, u32) -> Key + Sync) -> Image {
+    let base = util::fill_cells(img, ctx.palette, &key);
+    crate::pieces::finish(img, base, ctx, |x, y| {
+        let k = key(x, y);
+        Some(crate::pieces::pack(k.0, k.1, k.2))
+    })
+}
+
 pub struct TriangleMosaic;
 static TRIANGLE_META: EffectMeta = meta(
     "triangle-mosaic",
@@ -145,7 +154,7 @@ impl Effect for TriangleMosaic {
     }
     fn apply(&self, img: &Image, ctx: &EffectCtx, _p: &ParamMap) -> Image {
         let s = ctx.px(CELL);
-        util::fill_cells(img, ctx.palette, |x, y| tri_key(x, y, s, s * 0.866))
+        mosaic(img, ctx, |x, y| tri_key(x, y, s, s * 0.866))
     }
 }
 
@@ -157,7 +166,7 @@ impl Effect for HexMosaic {
     }
     fn apply(&self, img: &Image, ctx: &EffectCtx, _p: &ParamMap) -> Image {
         let r = ctx.px(CELL * 0.6);
-        util::fill_cells(img, ctx.palette, |x, y| hex_key(x, y, r))
+        mosaic(img, ctx, |x, y| hex_key(x, y, r))
     }
 }
 
@@ -175,7 +184,7 @@ impl Effect for PentagonMosaic {
     fn apply(&self, img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image {
         let v = p.flag("vertical");
         let k = ctx.scale;
-        util::fill_cells(img, ctx.palette, |x, y| penta_key(x, y, v, k))
+        mosaic(img, ctx, |x, y| penta_key(x, y, v, k))
     }
 }
 
@@ -198,7 +207,7 @@ impl Effect for LowPoly {
     fn apply(&self, img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image {
         let kind = p.text("triangleType").to_string();
         let s = ctx.px(CELL);
-        util::fill_cells(img, ctx.palette, |x, y| low_poly_key(&kind, x, y, s))
+        mosaic(img, ctx, |x, y| low_poly_key(&kind, x, y, s))
     }
 }
 
