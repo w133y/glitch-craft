@@ -61,7 +61,8 @@ pub fn groups(w: u32, h: u32) -> (u32, u32) {
 impl Gpu {
     /// A headless context on the most powerful adapter with its maximum limits.
     pub fn new() -> Option<Self> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let instance =
+            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             ..Default::default()
@@ -157,12 +158,15 @@ impl Gpu {
     }
 
     /// The compiled pipeline of kernel `name` (cached, failure included).
-    /// `src` — the code without `common.wgsl`. A compile error → `None`.
+    /// `src` — the code without `common.wgsl`. A compile error → `None`, so the effect runs on
+    /// the CPU. That includes the shader compiler failing inside the driver stack (an Internal
+    /// error, e.g. FXC on Direct3D 12), which wgpu would otherwise treat as fatal.
     pub fn pipeline(&self, name: &'static str, src: &str) -> Option<Arc<wgpu::ComputePipeline>> {
         let mut cache = self.pipelines.lock().expect("pipeline cache");
         cache
             .entry(name)
             .or_insert_with(|| {
+                let internal = self.device.push_error_scope(wgpu::ErrorFilter::Internal);
                 let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
                 let module = self
                     .device
@@ -186,7 +190,8 @@ impl Gpu {
                         compilation_options: Default::default(),
                         cache: None,
                     });
-                match pollster::block_on(scope.pop()) {
+                let invalid = pollster::block_on(scope.pop());
+                match invalid.or(pollster::block_on(internal.pop())) {
                     None => Some(Arc::new(pl)),
                     Some(e) => {
                         eprintln!("gc-gpu: kernel '{name}' failed: {e}");

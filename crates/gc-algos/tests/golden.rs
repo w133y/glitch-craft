@@ -3,6 +3,9 @@ use gc_algos::{all, run};
 use gc_core::params::defaults;
 use std::path::PathBuf;
 
+/// The hashes in `tests/golden` are Windows results. A few effects lean on `sin`, `powf` and
+/// friends hard enough that the system's maths library changes some pixels, so Linux and macOS
+/// keep the hashes that differ in `tests/golden/<os>/`.
 #[test]
 fn golden_hashes_match() {
     let src = common::fixture(256, 256);
@@ -20,9 +23,18 @@ fn golden_hashes_match() {
         }
         let hash = blake3::hash(out.as_raw()).to_hex().to_string();
         let path = dir.join(format!("{id}.txt"));
+        let own = dir.join(std::env::consts::OS).join(format!("{id}.txt"));
         if bless {
-            std::fs::write(&path, &hash).unwrap();
+            if cfg!(windows) {
+                std::fs::write(&path, &hash).unwrap();
+            } else if std::fs::read_to_string(&path).is_ok_and(|h| h.trim() == hash) {
+                let _ = std::fs::remove_file(&own);
+            } else {
+                std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+                std::fs::write(&own, &hash).unwrap();
+            }
         } else {
+            let path = if own.is_file() { own } else { path };
             match std::fs::read_to_string(&path) {
                 Ok(expected) if expected.trim() == hash => {}
                 Ok(expected) => {
