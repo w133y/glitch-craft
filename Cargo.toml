@@ -1,0 +1,56 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "1.2.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[workspace.dependencies]
+gc-core = { path = "crates/gc-core" }
+gc-palette = { path = "crates/gc-palette" }
+gc-algos = { path = "crates/gc-algos" }
+gc-gpu = { path = "crates/gc-gpu" }
+gc-app = { path = "crates/gc-app" }
+gc-video = { path = "crates/gc-video" }
+gc-mcp = { path = "crates/gc-mcp" }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "tiff", "gif"] }
+rayon = "1.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+blake3 = { version = "1.8", features = ["rayon"] }
+wgpu = "30"
+eframe = "0.38"
+egui = { version = "0.38", features = ["monochrome_emoji_fonts"] }
+egui_dock = { version = "0.23", features = ["serde"] }
+egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }
+fluent-bundle = "0.16"
+unic-langid = { version = "0.9", features = ["macros"] }
+rfd = "0.18"
+arboard = "3.7"
+ab_glyph = "0.2"
+epaint_default_fonts = { version = "0.38", features = ["monochrome_emoji_fonts"] }
+fontdb = { version = "0.24", default-features = false, features = ["std", "fs", "memmap"] }
+pollster = "0.4"
+bytemuck = { version = "1", features = ["derive"] }
+base64 = "0.22"
+rmcp = { version = "3.12", default-features = false, features = ["server", "transport-io"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "sync"] }
+zip = { version = "9.9", default-features = false, features = ["deflate"] }
+
+[profile.dev]
+opt-level = 1
+# Line tables only (line numbers in panic traces): a much smaller debug cache.
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
+
+# Cross-crate optimisation (LTO) and one codegen unit: a faster, smaller exe
+# at the cost of a longer release build.
+[profile.release]
+lto = "thin"
+codegen-units = 1

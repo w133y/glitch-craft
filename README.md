@@ -1,0 +1,75 @@
+# Glitch Craft
+
+A layer-based editor for dithering, glitch, generative and particle effects on photos and video. Rust, GPU-accelerated, for Windows, Linux and macOS.
+
+![Knight with effects](https://i.imgur.com/9qM7Tl0.png)
+
+## Features
+
+- **180 effects in six sections.** Dithering (error diffusion, ordered, line dithering, patterns and dots, halftone), glitch and distortion, graphic (polygon mosaics, text and ASCII, print, geometry), photo and materials (film, glass, water and fire, science), generative (patterns, growth, dirt and wear), and animated effects (particles, rain, tape tracking, camera moves).
+- **Layers like in a photo editor.** Effect, adjustment, image, text, path and group layers, with blend modes, opacity, masks, clipping, locking and in-place renaming.
+- **Layer styles.** Drop shadow, glows, stroke, overlays, bevel and emboss, glitch shift. They work on particle effects too.
+- **Selections and masks.** Rectangle, ellipse, lasso, pen and magic wand (it can sample the processed result). Mask brush and eraser.
+- **Text.** System fonts, spacing, gradient fill, and warps (arc, circle, wave, perspective).
+- **Adjustments and lenses.** Curves, levels-style tone controls, hue and saturation, plus vignette, spot light, tilt-shift and colour gradient with handles on the canvas.
+- **Palettes.** About 80 built-in palettes and a palette editor with an eyedropper, colours from an image, and import and export (`.gpl`, `.hex`, `.json`).
+- **Library.** Live thumbnails of every effect, 36 presets and 10 layer styles on your own image. Click to try one on, double-click to apply.
+- **Animation and video.** Keyframes with curves on effect and layer settings, seamless loops, and video with a timeline and trim. Export to MP4, WebM or GIF.
+- **Export.** PNG, JPEG, WebP, BMP, TIFF and GIF at any size. You can pick the frame of a video or animation. ASCII layers can also be exported as `.txt` or coloured `.html`.
+- **Editing basics.** Undo history, crop with straighten, free transform, alignment and snapping, canvas and image size, composition guides and rulers, a command palette (Ctrl+K, ⌘K on a Mac), and English or Ukrainian UI.
+- **AI control (MCP).** `glitch-craft-mcp` lets Claude Desktop, Claude Code and other MCP clients drive the running app or process images headlessly.
+
+## Download
+
+Get the latest build from [Releases](../../releases).
+
+| System | Package |
+|---|---|
+| Windows 10/11 | `windows-x64.zip` (any PC) or `windows-x64-avx2.zip` (faster, CPUs from 2013 on). Unzip and run `glitch-craft.exe`. |
+| Debian, Ubuntu, Mint, Pop!_OS | `.deb`: `sudo apt install ./glitch-craft_*.deb` |
+| Fedora, openSUSE | `.rpm`: `sudo dnf install ./glitch-craft-*.rpm` |
+| Any Linux | `.AppImage`: make it executable and run it |
+| Arch, Manjaro | AUR package `glitch-craft` (recipe in [`packaging/arch`](packaging/arch/PKGBUILD)) |
+| Flatpak | manifest in [`packaging/flatpak`](packaging/flatpak/io.github.w133y.GlitchCraft.yml) |
+| macOS 11+ (Apple Silicon and Intel) | `.dmg`, or `brew install --cask w133y/tap/glitch-craft` |
+
+For photos nothing else is needed. **FFmpeg** is required only to open and export video and to export animations: on Linux install the `ffmpeg` package, on macOS `brew install ffmpeg`, on Windows put `ffmpeg.exe` and `ffprobe.exe` next to the app (or in `ffmpeg\bin`) or on `PATH`.
+
+On Linux the app needs a Vulkan or OpenGL driver (any current Mesa or vendor driver) and uses the desktop portal for file dialogs.
+
+## Build from source
+
+Requires a recent stable Rust toolchain.
+
+```sh
+cargo run --release -p gc-app     # run the app
+cargo test --workspace            # tests
+```
+
+| Package | How |
+|---|---|
+| Windows AVX2 build | `.\build-avx2.ps1` → `target\avx2\release` |
+| Linux install | `cargo build --release --locked -p gc-app -p gc-mcp`, then `sudo packaging/linux/install.sh` (or `PREFIX=~/.local packaging/linux/install.sh`) |
+| `.deb` / `.rpm` | `cargo deb -p gc-app --no-build` / `cargo generate-rpm -p crates/gc-app` after the release build |
+| AppImage | `packaging/linux/build-appimage.sh` (needs `appimagetool`) |
+| macOS `.app` and `.dmg` | `packaging/macos/build-app.sh` on a Mac |
+
+Pushing a `v*` tag builds every package on GitHub Actions into a draft release.
+
+| Crate | Role |
+|---|---|
+| `gc-core` | Document model, layers, history, project format (`.gcraft`) |
+| `gc-algos` | Effects, adjustments, blending, layer styles, text |
+| `gc-gpu` | wgpu compute kernels for the heavy parts |
+| `gc-palette` | Built-in palettes and palette import/export |
+| `gc-video` | FFmpeg-based video reading, encoding and frame cache |
+| `gc-mcp` | MCP server and AI tool engine |
+| `gc-app` | The egui application |
+
+## License
+
+Glitch Craft is free software: you can redistribute it and modify it under the terms of the [GNU General Public License](LICENSE), version 3 or (at your option) any later version. It comes with no warranty.
+
+The open-source crates it is built with keep their own licenses, listed in [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt) (regenerate it with `python scripts/third_party_licenses.py`).
+
+Copyright © 2026 w133y.

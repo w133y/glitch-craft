@@ -1,0 +1,90 @@
+# Builds the packages for every system when a version tag (v1.2.0…) is pushed and puts
+# them into a draft release, to check and publish by hand.
+name: Release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build
+        shell: pwsh
+        run: |
+          cargo build --release --locked -p gc-app -p gc-mcp
+          $env:RUSTFLAGS = "-C target-cpu=x86-64-v3"
+          cargo build --release --locked -p gc-app -p gc-mcp --target-dir target/avx2
+      - name: Pack
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          New-Item -ItemType Directory dist | Out-Null
+          foreach ($k in @(@{n="windows-x64"; d="target/release"}, @{n="windows-x64-avx2"; d="target/avx2/release"})) {
+            $s = "stage-$($k.n)"
+            New-Item -ItemType Directory $s | Out-Null
+            Copy-Item "$($k.d)/glitch-craft.exe", "$($k.d)/glitch-craft-mcp.exe", LICENSE, THIRD-PARTY-LICENSES.txt $s
+            Compress-Archive -Path "$s/*" -DestinationPath "dist/glitch-craft-$v-$($k.n).zip"
+          }
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: dist/* }
+
+  linux:
+    runs-on: ubuntu-22.04   # the oldest glibc the packages should run on
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Libraries and tools
+        run: |
+          sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libvulkan-dev libfuse2
+          cargo install --locked cargo-deb cargo-generate-rpm
+          curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool
+      - name: Build
+        run: cargo build --release --locked -p gc-app -p gc-mcp
+      - name: Pack
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          mkdir dist
+          cargo deb -p gc-app --no-build -o dist/
+          cargo generate-rpm -p crates/gc-app -o dist/
+          APPIMAGETOOL=$PWD/appimagetool packaging/linux/build-appimage.sh
+          cp target/appimage/*.AppImage dist/
+          DESTDIR=$PWD/stage PREFIX=/usr packaging/linux/install.sh
+          tar -C stage -czf dist/glitch-craft-$v-linux-x86_64.tar.gz usr
+      - uses: actions/upload-artifact@v4
+        with: { name: linux, path: dist/* }
+
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - name: Build the app and the disk image
+        run: packaging/macos/build-app.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: macos, path: target/macos/*.dmg }
+
+  release:
+    needs: [windows, linux, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          files: dist/*

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<rect width="256" height="256" rx="56" fill="#111018"/>
+<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff40a0"/><stop offset="1" stop-color="#28dcff"/></linearGradient></defs>
+<clipPath id="b0"><rect x="0" y="46.1" width="256" height="41.0"/></clipPath>
+<circle cx="128.0" cy="128" r="82" fill="url(#g)" clip-path="url(#b0)"/>
+<clipPath id="b1"><rect x="0" y="87.0" width="256" height="20.5"/></clipPath>
+<circle cx="145.9" cy="128" r="82" fill="url(#g)" clip-path="url(#b1)"/>
+<clipPath id="b2"><rect x="0" y="107.5" width="256" height="41.0"/></clipPath>
+<circle cx="120.3" cy="128" r="82" fill="url(#g)" clip-path="url(#b2)"/>
+<clipPath id="b3"><rect x="0" y="148.5" width="256" height="15.4"/></clipPath>
+<circle cx="153.6" cy="128" r="82" fill="url(#g)" clip-path="url(#b3)"/>
+<clipPath id="b4"><rect x="0" y="163.8" width="256" height="46.1"/></clipPath>
+<circle cx="128.0" cy="128" r="82" fill="url(#g)" clip-path="url(#b4)"/>
+<rect x="34" y="126.4" width="173" height="3.2" fill="#fff" opacity=".9"/>
+</svg>

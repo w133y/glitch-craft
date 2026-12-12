@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Glitch Craft
+GenericName=Glitch Effects Editor
+GenericName[uk]=Редактор глітч-ефектів
+Comment=Layer editor for dithering, glitch and generative effects
+Comment[uk]=Шаровий редактор дизерингу, глітчу й генеративних ефектів
+Exec=glitch-craft %F
+Icon=io.github.w133y.GlitchCraft
+Terminal=false
+Categories=Graphics;2DGraphics;RasterGraphics;
+Keywords=dither;glitch;pixel;ascii;halftone;effects;photo;
+MimeType=image/png;image/jpeg;image/webp;image/bmp;image/tiff;image/gif;
+StartupWMClass=io.github.w133y.GlitchCraft
+StartupNotify=true

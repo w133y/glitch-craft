@@ -1,0 +1,41 @@
+# Maintainer: w133y
+# AUR package built from the source of a tagged release.
+# After a new release: bump pkgver, run `updpkgsums` and `makepkg --printsrcinfo > .SRCINFO`.
+pkgname=glitch-craft
+pkgver=1.2.0
+pkgrel=1
+pkgdesc='Layer editor for dithering, glitch and generative effects'
+arch=('x86_64' 'aarch64')
+url='https://github.com/w133y/glitch-craft'
+license=('GPL-3.0-or-later')
+depends=('gcc-libs' 'glibc' 'hicolor-icon-theme' 'libxkbcommon' 'vulkan-icd-loader'
+         'xdg-desktop-portal')
+makedepends=('cargo')
+optdepends=('ffmpeg: open and export video and animations'
+            'wayland: Wayland session'
+            'libx11: X11 session')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  cargo build --frozen --release -p gc-app -p gc-mcp
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  cargo test --frozen --release -p gc-algos --lib
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  DESTDIR="$pkgdir" PREFIX=/usr packaging/linux/install.sh
+}

@@ -1,0 +1,18 @@
+[package]
+name = "gc-algos"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+gc-core.workspace = true
+gc-palette.workspace = true
+image.workspace = true
+rayon.workspace = true
+blake3.workspace = true
+serde_json.workspace = true
+ab_glyph.workspace = true
+epaint_default_fonts.workspace = true
+fontdb.workspace = true
+
+[dev-dependencies]

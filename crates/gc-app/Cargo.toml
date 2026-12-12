@@ -1,0 +1,83 @@
+[package]
+name = "gc-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "glitch-craft"
+path = "src/main.rs"
+
+[dependencies]
+gc-core.workspace = true
+gc-palette.workspace = true
+gc-algos.workspace = true
+gc-gpu.workspace = true
+gc-video.workspace = true
+image.workspace = true
+blake3.workspace = true
+eframe.workspace = true
+egui.workspace = true
+egui_dock.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+fluent-bundle.workspace = true
+unic-langid.workspace = true
+rfd.workspace = true
+arboard.workspace = true
+wgpu.workspace = true
+base64.workspace = true
+rayon.workspace = true
+mimalloc = { version = "0.1", default-features = false }
+
+[dev-dependencies]
+egui_kittest.workspace = true
+
+# Linux packages: `cargo deb -p gc-app` (Debian, Ubuntu, Mint…) and
+# `cargo generate-rpm -p crates/gc-app` (Fedora, openSUSE…), after
+# `cargo build --release --locked -p gc-app -p gc-mcp`.
+[package.metadata.deb]
+name = "glitch-craft"
+maintainer = "w133y <w133y@users.noreply.github.com>"
+copyright = "2026 w133y"
+license-file = ["../../LICENSE", "0"]
+extended-description = """\
+Glitch Craft turns photos and video into dithered, glitched and generated art. \
+Effects are layers, as in a photo editor: stack, blend, mask and animate them."""
+section = "graphics"
+priority = "optional"
+depends = "$auto"
+recommends = "libvulkan1, libxkbcommon0, libwayland-client0 | libx11-6, xdg-desktop-portal, ffmpeg"
+assets = [
+  ["target/release/glitch-craft", "usr/bin/", "755"],
+  ["target/release/glitch-craft-mcp", "usr/bin/", "755"],
+  ["../../packaging/linux/io.github.w133y.GlitchCraft.desktop", "usr/share/applications/", "644"],
+  ["../../packaging/linux/io.github.w133y.GlitchCraft.metainfo.xml", "usr/share/metainfo/", "644"],
+  ["../../packaging/icon/glitch-craft-256.png", "usr/share/icons/hicolor/256x256/apps/io.github.w133y.GlitchCraft.png", "644"],
+  ["../../packaging/icon/glitch-craft-512.png", "usr/share/icons/hicolor/512x512/apps/io.github.w133y.GlitchCraft.png", "644"],
+  ["../../packaging/icon/glitch-craft.svg", "usr/share/icons/hicolor/scalable/apps/io.github.w133y.GlitchCraft.svg", "644"],
+  ["../../THIRD-PARTY-LICENSES.txt", "usr/share/doc/glitch-craft/", "644"],
+]
+
+[package.metadata.generate-rpm]
+name = "glitch-craft"
+summary = "Layer editor for dithering, glitch and generative effects"
+license = "GPL-3.0-or-later"
+url = "https://github.com/w133y/glitch-craft"
+assets = [
+  { source = "target/release/glitch-craft", dest = "/usr/bin/glitch-craft", mode = "755" },
+  { source = "target/release/glitch-craft-mcp", dest = "/usr/bin/glitch-craft-mcp", mode = "755" },
+  { source = "../../packaging/linux/io.github.w133y.GlitchCraft.desktop", dest = "/usr/share/applications/io.github.w133y.GlitchCraft.desktop", mode = "644" },
+  { source = "../../packaging/linux/io.github.w133y.GlitchCraft.metainfo.xml", dest = "/usr/share/metainfo/io.github.w133y.GlitchCraft.metainfo.xml", mode = "644" },
+  { source = "../../packaging/icon/glitch-craft-256.png", dest = "/usr/share/icons/hicolor/256x256/apps/io.github.w133y.GlitchCraft.png", mode = "644" },
+  { source = "../../packaging/icon/glitch-craft-512.png", dest = "/usr/share/icons/hicolor/512x512/apps/io.github.w133y.GlitchCraft.png", mode = "644" },
+  { source = "../../packaging/icon/glitch-craft.svg", dest = "/usr/share/icons/hicolor/scalable/apps/io.github.w133y.GlitchCraft.svg", mode = "644" },
+  { source = "../../LICENSE", dest = "/usr/share/licenses/glitch-craft/LICENSE", mode = "644", doc = true },
+  { source = "../../THIRD-PARTY-LICENSES.txt", dest = "/usr/share/licenses/glitch-craft/THIRD-PARTY-LICENSES.txt", mode = "644", doc = true },
+]
+
+[package.metadata.generate-rpm.recommends]
+vulkan-loader = "*"
+libxkbcommon = "*"
+xdg-desktop-portal = "*"
+ffmpeg = "*"

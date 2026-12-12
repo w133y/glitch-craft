@@ -1,0 +1,43 @@
+# Flatpak (Flathub) build. Flatpak builds offline, so the crates come from
+# cargo-sources.json, made from Cargo.lock by flatpak-cargo-generator:
+#   python3 flatpak-cargo-generator.py ../../Cargo.lock -o cargo-sources.json
+#   flatpak-builder --user --install --force-clean build io.github.w133y.GlitchCraft.yml
+id: io.github.w133y.GlitchCraft
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: glitch-craft
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # Opening a project finds its images by path; files also come in by drag and drop.
+  - --filesystem=home
+add-extensions:
+  # FFmpeg for video, installed with the app on Flathub.
+  org.freedesktop.Platform.ffmpeg-full:
+    directory: lib/ffmpeg
+    version: '24.08'
+    add-ld-path: .
+    autodownload: true
+    autodelete: false
+cleanup-commands:
+  - mkdir -p /app/lib/ffmpeg
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/glitch-craft/cargo
+modules:
+  - name: glitch-craft
+    buildsystem: simple
+    build-commands:
+      - cargo --offline fetch --manifest-path Cargo.toml
+      - cargo --offline build --release --locked -p gc-app -p gc-mcp
+      - DESTDIR= PREFIX=/app packaging/linux/install.sh
+    sources:
+      - type: dir
+        path: ../..
+      - cargo-sources.json

@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.w133y.GlitchCraft</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Glitch Craft</name>
+  <summary>Layer editor for dithering, glitch and generative effects</summary>
+  <summary xml:lang="uk">Шаровий редактор дизерингу, глітчу й генеративних ефектів</summary>
+  <developer id="io.github.w133y">
+    <name>w133y</name>
+  </developer>
+  <description>
+    <p>
+      Glitch Craft turns photos and video into dithered, glitched and generated art.
+      Effects are layers, as in a photo editor: stack them, blend them, mask them and
+      animate their settings on keyframes.
+    </p>
+    <ul>
+      <li>About 180 effects: error diffusion, ordered and line dithering, halftone,
+        glitches, ASCII, film, print, glass, materials, dirt and wear, generative
+        patterns and animated particles</li>
+      <li>Layers with blend modes, masks, selections, text and layer styles</li>
+      <li>Keyframes with curves, seamless loops and video export through FFmpeg</li>
+      <li>English and Ukrainian interface</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.w133y.GlitchCraft.desktop</launchable>
+  <url type="homepage">https://github.com/w133y/glitch-craft</url>
+  <url type="bugtracker">https://github.com/w133y/glitch-craft/issues</url>
+  <provides>
+    <binary>glitch-craft</binary>
+    <binary>glitch-craft-mcp</binary>
+  </provides>
+  <categories>
+    <category>Graphics</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+  <requires>
+    <display_length compare="ge">960</display_length>
+  </requires>
+  <releases>
+    <release version="1.2.0" date="2026-12-12">
+      <description>
+        <p>Now on Linux and macOS, under the GPL. New Dirt &amp; Wear effects,
+          effects sorted into sections, and own names for the dithering effects.</p>
+      </description>
+    </release>
+  </releases>
+</component>
