@@ -1,10 +1,22 @@
 # Builds the packages for every system when a version tag (v1.2.0…) is pushed and puts
-# them into a draft release, to check and publish by hand.
+# them into a draft release, to check and publish by hand. With itch.io set up (the secret
+# BUTLER_API_KEY and the variable ITCH_TARGET, see docs/itch/butler.md) the same builds are
+# also pushed to itch.io. Run by hand (workflow_dispatch) it builds and, optionally, pushes
+# to itch.io test channels, but makes no GitHub release.
 name: Release
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      itch_suffix:
+        description: 'Appended to every itch.io channel, e.g. "-test" (empty: the real channels)'
+        type: string
+        default: '-test'
+      itch_target:
+        description: 'itch.io project user/game instead of the ITCH_TARGET variable (e.g. a draft test project)'
+        type: string
+        default: ''
 
 env:
   CARGO_TERM_COLOR: always
@@ -19,6 +31,9 @@ jobs:
       # Set once SignPath Foundation has accepted the project (see "Code signing policy" in
       # README.md); without them the programs are packed unsigned.
       SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+    outputs:
+      # "true" only when SignPath signed the programs: itch.io gets Windows builds only then.
+      signed: ${{ steps.sign.outcome == 'success' }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -41,6 +56,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with: { name: windows-unsigned, path: programs }
       - name: Sign
+        id: sign
         if: env.SIGNPATH_API_TOKEN != ''
         uses: signpath/github-action-submit-signing-request@v1
         with:
@@ -58,6 +74,8 @@ jobs:
           New-Item -ItemType Directory dist | Out-Null
           foreach ($n in "windows-x64", "windows-x64-avx2") {
             Copy-Item LICENSE, THIRD-PARTY-LICENSES.txt "programs/$n"
+            # What "Launch" starts in the itch.io app.
+            Copy-Item packaging/itch/windows.itch.toml "programs/$n/.itch.toml"
             Compress-Archive -Path "programs/$n/*" -DestinationPath "dist/glitch-craft-$v-$n.zip"
           }
       - uses: actions/upload-artifact@v4
@@ -86,8 +104,21 @@ jobs:
           cp target/appimage/*.AppImage dist/
           DESTDIR=$PWD/stage PREFIX=/usr packaging/linux/install.sh
           tar -C stage -czf dist/glitch-craft-$v-linux-x86_64.tar.gz usr
+      - name: Folders for itch.io
+        # Tarred: artifacts lose the executable bit.
+        run: |
+          mkdir -p itch/linux itch/linux-appimage
+          cp target/release/glitch-craft target/release/glitch-craft-mcp LICENSE THIRD-PARTY-LICENSES.txt itch/linux/
+          cp packaging/icon/glitch-craft-256.png itch/linux/glitch-craft.png
+          cp packaging/itch/linux.itch.toml itch/linux/.itch.toml
+          cp target/appimage/*.AppImage itch/linux-appimage/GlitchCraft.AppImage
+          cp LICENSE THIRD-PARTY-LICENSES.txt itch/linux-appimage/
+          cp packaging/itch/appimage.itch.toml itch/linux-appimage/.itch.toml
+          tar -cf itch-linux.tar -C itch linux linux-appimage
       - uses: actions/upload-artifact@v4
         with: { name: pkg-linux, path: dist/* }
+      - uses: actions/upload-artifact@v4
+        with: { name: itch-linux, path: itch-linux.tar }
 
   macos:
     runs-on: macos-latest
@@ -98,11 +129,24 @@ jobs:
           targets: aarch64-apple-darwin, x86_64-apple-darwin
       - name: Build the app and the disk image
         run: packaging/macos/build-app.sh
+      - name: A folder for itch.io
+        # The itch.io app cannot install a .dmg: it gets the .app itself (tarred, to keep
+        # the executable bits and the signature).
+        run: |
+          mkdir -p itch/mac
+          cp -R "target/macos/Glitch Craft.app" itch/mac/
+          cp LICENSE THIRD-PARTY-LICENSES.txt itch/mac/
+          cp packaging/itch/mac.itch.toml itch/mac/.itch.toml
+          tar -cf itch-mac.tar -C itch mac
       - uses: actions/upload-artifact@v4
         with: { name: pkg-macos, path: target/macos/*.dmg }
+      - uses: actions/upload-artifact@v4
+        with: { name: itch-mac, path: itch-mac.tar }
 
   release:
     needs: [windows, linux, macos]
+    # Only a version tag makes a (draft) release; a run by hand only builds.
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -113,3 +157,64 @@ jobs:
         with:
           draft: true
           files: dist/*
+
+  itch:
+    needs: [windows, linux, macos]
+    # Not set up (no project name): skipped, not failed.
+    if: vars.ITCH_TARGET != '' || inputs.itch_target != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      # butler reads the key from this variable; it is never printed.
+      BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+      TARGET: ${{ inputs.itch_target || vars.ITCH_TARGET }}
+      SUFFIX: ${{ inputs.itch_suffix }}
+      SIGNED: ${{ needs.windows.outputs.signed }}
+    steps:
+      - name: Without the key there is nothing to push
+        if: env.BUTLER_API_KEY == ''
+        run: echo "::notice::The BUTLER_API_KEY secret is not set, itch.io is skipped."
+      - uses: actions/checkout@v4
+        if: env.BUTLER_API_KEY != ''
+        with: { sparse-checkout: Cargo.toml, sparse-checkout-cone-mode: false }
+      - uses: actions/download-artifact@v4
+        if: env.BUTLER_API_KEY != ''
+        with: { path: in, pattern: "itch-*", merge-multiple: true }
+      - uses: actions/download-artifact@v4
+        if: env.BUTLER_API_KEY != '' && env.SIGNED == 'true'
+        with: { path: in/windows-zips, name: pkg-windows }
+      - name: Folders for the channels
+        if: env.BUTLER_API_KEY != ''
+        run: |
+          mkdir -p ch
+          tar -xf in/itch-linux.tar -C ch
+          tar -xf in/itch-mac.tar -C ch
+          if [ "$SIGNED" = true ]; then
+            for z in in/windows-zips/*-windows-x64.zip; do unzip -q "$z" -d ch/windows; done
+            for z in in/windows-zips/*-windows-x64-avx2.zip; do unzip -q "$z" -d ch/windows-avx2; done
+          else
+            echo "::warning::The Windows programs are not signed, so they are not pushed to itch.io."
+          fi
+          ls -la ch/*
+      - name: butler
+        if: env.BUTLER_API_KEY != ''
+        run: |
+          curl -fsSL -o butler.zip https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default
+          unzip -q butler.zip -d butler-bin
+          chmod +x butler-bin/butler
+          butler-bin/butler -V
+      - name: Push
+        if: env.BUTLER_API_KEY != ''
+        run: |
+          # The version shown on itch.io: the tag; for a run by hand, the Cargo.toml version and the commit.
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            v=$GITHUB_REF_NAME
+          else
+            v="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)-${GITHUB_SHA::7}"
+          fi
+          for ch in windows windows-avx2 linux linux-appimage mac; do
+            [ -d "ch/$ch" ] || continue
+            echo "Pushing $ch$SUFFIX, version $v"
+            butler-bin/butler push "ch/$ch" "$TARGET:$ch$SUFFIX" --userversion "$v"
+          done

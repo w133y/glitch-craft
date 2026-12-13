@@ -1,0 +1,5 @@
+# The itch.io app reads this file from the root of the "appimage" channel: what "Launch" starts.
+[[actions]]
+name = "play"
+path = "GlitchCraft.AppImage"
+platform = "linux"
