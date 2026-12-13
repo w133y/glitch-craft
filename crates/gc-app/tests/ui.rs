@@ -4053,3 +4053,24 @@ fn effect_layers_move_with_the_move_tool_and_their_position_animates() {
     settle(&mut h);
     snap(&mut h, "59-effect-position");
 }
+
+#[test]
+fn about_shows_the_version_and_links_that_open_only_on_a_click() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    for (lang, name, support) in [
+        (Lang::En, "65-about-en", "Support the project"),
+        (Lang::Uk, "65-about-uk", "Підтримати проєкт"),
+    ] {
+        h.state_mut().shell.set_lang(lang);
+        h.state_mut().shell.show_about = true;
+        settle(&mut h);
+        assert!(h.query_by_label(support).is_some(), "{lang:?}");
+        assert!(h.query_by_label("Ko-fi").is_some());
+        // Nothing was asked of the network: no link was opened.
+        assert!(h.ctx.output(|o| o.commands.is_empty()), "{lang:?}");
+        snap(&mut h, name);
+    }
+    let links = &gc_app::links::LINKS;
+    assert_eq!(links.kofi, "https://ko-fi.com/w1z4rdd");
+}

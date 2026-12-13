@@ -40,6 +40,17 @@ window-reset = Скинути розкладку панелей
 help-about = Про програму
 about-text = Glitch Craft — шаровий редактор дизерингу, глітчу й генеративних ефектів.
 about-license = © 2026 w133y. Вільне програмне забезпечення за ліцензією GNU GPL версії 3 або новішої, БЕЗ БУДЬ-ЯКИХ ГАРАНТІЙ. Ліцензії сторонніх бібліотек: THIRD-PARTY-LICENSES.txt.
+about-source = Вихідний код на GitHub
+about-support = Підтримати проєкт
+about-support-text = Glitch Craft безкоштовний. Якщо він вам знадобився, можна заплатити скільки хочете на itch.io або купити мені каву на Ko-fi.
+about-itch = itch.io (заплати скільки хочеш)
+about-kofi = Ko-fi
+about-ffmpeg = Відео (FFmpeg):
+about-ffmpeg-found = знайдено
+about-ffmpeg-missing = не знайдено; фото працюють і без нього
+ffmpeg-how-windows = Встановіть його з термінала командою winget install Gyan.FFmpeg і перезапустіть Glitch Craft. Або покладіть ffmpeg.exe і ffprobe.exe поруч із програмою, у теку ffmpeg\bin поруч із нею чи в PATH.
+ffmpeg-how-mac = Встановіть його через Homebrew: brew install ffmpeg, і перезапустіть Glitch Craft.
+ffmpeg-how-linux = Встановіть пакет ffmpeg вашого дистрибутива (наприклад, sudo apt install ffmpeg) і перезапустіть Glitch Craft.
 panel-effects = Ефекти
 panel-layers = Шари
 panel-history = Історія
@@ -451,7 +462,7 @@ pdesc-low-poly = Мозаїка з трикутників у 16 класични
 
 ## Plan 7b: video
 dlg-video = Відео
-msg-no-ffmpeg = Для відео потрібен FFmpeg: покладіть ffmpeg.exe і ffprobe.exe поруч із програмою (або в теку ffmpeg\bin) чи додайте їх у PATH.
+msg-no-ffmpeg = Для відео потрібен FFmpeg.
 tl-play = Відтворити (пробіл)
 tl-pause = Пауза (пробіл)
 tl-prev = Попередній кадр (клавіша «вліво», із Shift — на 10 кадрів)

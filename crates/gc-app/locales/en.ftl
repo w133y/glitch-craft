@@ -40,6 +40,17 @@ window-reset = Reset panel layout
 help-about = About
 about-text = Glitch Craft — a layer editor for dithering, glitch and generative effects.
 about-license = © 2026 w133y. Free software under the GNU General Public License, version 3 or later, with ABSOLUTELY NO WARRANTY. Third-party licenses: THIRD-PARTY-LICENSES.txt.
+about-source = Source code on GitHub
+about-support = Support the project
+about-support-text = Glitch Craft is free. If it is useful to you, you can pay what you want for it on itch.io or buy me a coffee on Ko-fi.
+about-itch = itch.io (pay what you want)
+about-kofi = Ko-fi
+about-ffmpeg = Video (FFmpeg):
+about-ffmpeg-found = found
+about-ffmpeg-missing = not found; photos work without it
+ffmpeg-how-windows = Install it from a terminal with: winget install Gyan.FFmpeg, then restart Glitch Craft. Or put ffmpeg.exe and ffprobe.exe next to the program, into an ffmpeg\bin folder next to it, or on PATH.
+ffmpeg-how-mac = Install it with Homebrew: brew install ffmpeg, then restart Glitch Craft.
+ffmpeg-how-linux = Install your distribution's ffmpeg package (for example: sudo apt install ffmpeg), then restart Glitch Craft.
 panel-effects = Effects
 panel-layers = Layers
 panel-history = History
@@ -450,7 +461,7 @@ pdesc-low-poly = Triangle mosaic in 16 classic colours.
 
 ## Plan 7b: video
 dlg-video = Video
-msg-no-ffmpeg = Video needs FFmpeg: put ffmpeg.exe and ffprobe.exe next to the program (or into an ffmpeg\bin folder) or add them to PATH.
+msg-no-ffmpeg = Video needs FFmpeg.
 tl-play = Play (Space)
 tl-pause = Pause (Space)
 tl-prev = Previous frame (Left arrow key, with Shift — 10 frames)

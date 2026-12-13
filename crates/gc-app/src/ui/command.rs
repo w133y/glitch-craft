@@ -38,6 +38,7 @@ enum Cmd {
     Compare,
     Random,
     Shortcuts,
+    About,
     ConnectAi,
     Palettes,
     Library(LibTab),
@@ -185,6 +186,7 @@ fn entries(s: &Shell) -> Vec<Entry> {
     });
     add(s.tr("opt-random"), "", Cmd::Random, can_random);
     add(s.tr("help-shortcuts"), "F1", Cmd::Shortcuts, true);
+    add(s.tr("help-about"), "", Cmd::About, true);
     add(s.tr("help-ai"), "", Cmd::ConnectAi, true);
     add(s.tr("menu-palettes"), "", Cmd::Palettes, true);
     for t in [
@@ -261,6 +263,7 @@ fn run(s: &mut Shell, cmd: Cmd, label: String) {
             });
         }
         Cmd::Shortcuts => s.show_shortcuts = true,
+        Cmd::About => s.show_about = true,
         Cmd::ConnectAi => s.ai.dialog = true,
         Cmd::Palettes => s.palette_editor.open = true,
         Cmd::Library(t) => s.open_library(t),
