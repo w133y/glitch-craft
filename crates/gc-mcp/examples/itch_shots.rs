@@ -29,10 +29,14 @@ fn main() -> Result<(), String> {
     for &(name, sample, kind, what) in SHOTS {
         let src = tmp.join(format!("{}.png", sample.key()));
         if !src.is_file() {
-            sample.image(1280, 800).save(&src).map_err(|e| e.to_string())?;
+            sample
+                .image(1280, 800)
+                .save(&src)
+                .map_err(|e| e.to_string())?;
         }
         let call = |mcp: &mut gc_mcp::Backend, tool: &str, args: serde_json::Value| {
-            mcp.call(tool, &args).map_err(|e| format!("{name}: {tool}: {e}"))
+            mcp.call(tool, &args)
+                .map_err(|e| format!("{name}: {tool}: {e}"))
         };
         call(&mut mcp, "open_image", json!({ "path": src }))?;
         match kind {
