@@ -13,8 +13,8 @@ Rendered by `cargo run --release -p gc-mcp --example itch_shots -- docs/itch/med
 | `02-newsprint.png` | Sunset | preset **Newsprint** (halftone dots, paper tone) |
 | `03-pixel-sort.png` | Sunset | effect **Pixel Sort**, defaults |
 | `04-two-ink-riso.png` | Spheres | preset **Two-ink riso** (two-colour risograph print) |
-| `05-low-poly.png` | Ribbons | preset **Low poly** (polygon mosaic) |
-| `06-ascii-print.png` | Spheres | preset **ASCII print** (characters on paper) |
+| `05-low-poly.png` | Ribbons | preset **Low-poly mosaic** (polygon mosaic) |
+| `06-ascii-print.png` | Spheres | preset **ASCII printout** (characters on paper) |
 | `07-vhs.png` | Ribbons | preset **VHS** (tape tracking, colour bleed) |
 | `08-data-glitch.png` | Spheres | preset **Data glitch** (corruption, shifted blocks) |
 
