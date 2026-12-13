@@ -65,3 +65,12 @@ THIRD-PARTY-LICENSES.txt).
 | 2. butler у CI | `.github/workflows/release.yml` (джоба `itch`, вхід `itch_suffix` для тестового каналу, tar-артефакти для macOS/Linux, вихід `signed` у windows); `packaging/itch/windows.itch.toml`, `linux.itch.toml`, `appimage.itch.toml`, `mac.itch.toml`; `.itch.toml` у Windows zip; `docs/itch/butler.md` (інструкція) |
 | 3. «Про програму» | `crates/gc-app/src/links.rs` (адреси в одному місці), `ui/chrome.rs` (вікно), `ui/command.rs` (Ctrl+K), `locales/en.ftl`, `locales/uk.ftl`, `tests/ui.rs` |
 | 4. README і itch | `README.md` (Download, Support the project), `docs/itch/page.md`, `docs/itch/shots.md`, `docs/itch/media/*` |
+
+## 5. Блокер перед публікацією: вихідний код
+
+Репозиторій `w133y/glitch-craft` зараз **приватний**. Хто завантажить збірку з itch.io, має за GPL-3
+(розд. 6) отримати доступ до відповідного вихідного коду. Перед публікацією — одне з двох:
+- зробити репозиторій публічним (посилання в README, «Про програму» і на сторінці itch уже ведуть туди);
+- або класти на itch поруч зі збірками архів з кодом тієї самої версії (наприклад, `git archive` тегу
+  як окремий файл без каналу).
+Рішення за тобою; зроблено лише посилання, які запрацюють, коли репозиторій стане публічним.

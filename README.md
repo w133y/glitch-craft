@@ -21,7 +21,9 @@ A layer-based editor for dithering, glitch, generative and particle effects on p
 
 ## Download
 
-Get the latest build from [Releases](../../releases).
+Get Glitch Craft on **[itch.io](https://itch.io/)** <!-- TODO: the project page --> — pay what you want, from nothing up. The same free builds are also on [GitHub Releases](../../releases).
+
+On itch.io the [itch app](https://itch.io/app) installs and updates it for you; the channels are `windows`, `windows-avx2`, `linux`, `linux-appimage` and `mac`.
 
 | System | Package |
 |---|---|
@@ -33,9 +35,15 @@ Get the latest build from [Releases](../../releases).
 | Flatpak | manifest in [`packaging/flatpak`](packaging/flatpak/io.github.w133y.GlitchCraft.yml) |
 | macOS 11+ (Apple Silicon and Intel) | `.dmg` (a Homebrew cask is in [`packaging/homebrew`](packaging/homebrew/glitch-craft.rb)) |
 
-For photos nothing else is needed. **FFmpeg** is required only to open and export video and to export animations: on Linux install the `ffmpeg` package, on macOS `brew install ffmpeg`, on Windows put `ffmpeg.exe` and `ffprobe.exe` next to the app (or in `ffmpeg\bin`) or on `PATH`.
+For photos nothing else is needed. **FFmpeg** is required only to open and export video and to export animations: on Windows run `winget install Gyan.FFmpeg` (or put `ffmpeg.exe` and `ffprobe.exe` next to the app, in `ffmpeg\bin`, or on `PATH`), on macOS `brew install ffmpeg`, on Linux install the `ffmpeg` package. **Help → About** shows whether it was found.
+
+The macOS build is not notarized yet. On the first start macOS 11–14 says the developer cannot be verified: right-click the app and choose **Open**. On macOS 15 and later, press **Done**, then open **System Settings → Privacy & Security** and click **Open Anyway** at the bottom.
 
 On Linux the app needs a Vulkan or OpenGL driver (any current Mesa or vendor driver) and uses the desktop portal for file dialogs.
+
+## Support the project
+
+Glitch Craft is free and stays free. If it is useful to you, you can pay what you want for it on [itch.io](https://itch.io/) <!-- TODO: the project page --> or buy me a coffee on [Ko-fi](https://ko-fi.com/w1z4rdd). Bug reports and ideas are welcome in [Issues](../../issues).
 
 ## Build from source
 
