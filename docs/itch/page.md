@@ -33,7 +33,7 @@ dithering, glitch, glitch-art, pixel-art, image-editing, generative, halftone, a
 
 It is free and open source. Pay what you want if it is useful to you. The money keeps it going.
 
-### 180 effects in six sections
+### 183 effects in six sections
 
 - **Dithering:** error diffusion (Floyd–Steinberg, Atkinson, Stucki and more), ordered and blue-noise dithering, line dithering, patterns and dots, halftone.
 - **Glitch and distortion:** data corruption, pixel sorting, broken LCD, tape tracking.
@@ -41,6 +41,7 @@ It is free and open source. Pay what you want if it is useful to you. The money 
 - **Photo and materials:** film grain and light leaks, glass, water, fire, crystals and metals.
 - **Generative:** Truchet and Penrose tiles, Turing patterns, growth, dirt and wear.
 - **Animated:** digital rain, snow, confetti, embers, VHS tracking, camera moves. Every animation loops seamlessly.
+- **Your own:** the Formula effect runs a few lines of your code for every pixel, with four sliders. Share formulas as `.gceffect` files.
 
 ### A real editor around them
 
@@ -49,8 +50,11 @@ It is free and open source. Pay what you want if it is useful to you. The money 
 - Selections (rectangle, ellipse, lasso, pen, magic wand), text with warps, curves, hue and saturation.
 - About 80 palettes and a palette editor: pick colours from an image, import and export `.gpl`, `.hex` and `.json`.
 - A library with live previews of every effect and preset on your own image.
+- A pencil and a brush that paint the big pixels of a dithered picture on its own grid, shapes, paint bucket and eyedropper.
+- Photoshop (`.psd`) and OpenRaster (`.ora`) files open with their layers; layers export as OpenRaster.
 - Keyframes, plus video with a timeline and trim.
 - Export to PNG, JPEG, WebP, TIFF, GIF, MP4 or WebM, at any size.
+- Tools you can move and group, and settings for the interface, canvas, performance and file defaults.
 - English and Ukrainian interface.
 
 ### Works with AI assistants

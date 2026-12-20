@@ -6,7 +6,7 @@ A layer-based editor for dithering, glitch, generative and particle effects on p
 
 ## Features
 
-- **180 effects in six sections.** Dithering (error diffusion, ordered, line dithering, patterns and dots, halftone), glitch and distortion, graphic (polygon mosaics, text and ASCII, print, geometry), photo and materials (film, glass, water and fire, science), generative (patterns, growth, dirt and wear), and animated effects (particles, rain, tape tracking, camera moves).
+- **183 effects in six sections.** Dithering (error diffusion, ordered, line dithering, patterns and dots, halftone), glitch and distortion, graphic (polygon mosaics, text and ASCII, print, geometry), photo and materials (film, glass, water and fire, science), generative (patterns, growth, dirt and wear), and animated effects (particles, rain, tape tracking, camera moves).
 - **Layers like in a photo editor.** Effect, adjustment, image, text, path and group layers, with blend modes, opacity, masks, clipping, locking and in-place renaming. An effect can act on everything below it or on one picture only.
 - **Layer styles.** Drop shadow, glows, stroke, overlays, bevel and emboss, glitch shift. They work on particle effects too.
 - **Selections and masks.** Rectangle, ellipse, lasso, pen and magic wand (it can sample the processed result), with new, add, subtract and intersect modes and a Select menu (layer pixels, expand, contract, feather). Delete clears the selected area, Ctrl+J copies it to a new layer. A pixel eraser for pictures, a mask brush for the rest.
@@ -15,10 +15,11 @@ A layer-based editor for dithering, glitch, generative and particle effects on p
 - **Adjustments and lenses.** Curves, levels-style tone controls, hue and saturation, plus vignette, spot light, tilt-shift and colour gradient with handles on the canvas.
 - **Palettes.** About 80 built-in palettes and a palette editor with an eyedropper, colours from an image, and import and export (`.gpl`, `.hex`, `.json`).
 - **Library.** Live thumbnails of every effect, 36 presets and 10 layer styles on your own image. Click to try one on, double-click to apply.
-- **Your own resources.** A `resources` folder next to the program (or in the settings folder when the program's folder is read-only) holds your presets (`.gcpreset`), effects with your settings (`.gceffect`, plain JSON) and SVG shapes for the cell effects. Import them from the Library or drop them on the window; its `README.txt` explains the formats.
+- **Your own resources.** A `resources` folder next to the program (or in the settings folder when the program's folder is read-only) holds your presets (`.gcpreset`), effects with your settings (`.gceffect`, plain JSON) and SVG shapes for the cell effects. The **Formula** effect runs a few lines of your own code for every pixel, with four sliders, and a `.gceffect` can carry such a formula. Import them from the Library or drop them on the window; its `README.txt` explains the formats.
 - **Animation and video.** Keyframes with curves on effect and layer settings, seamless loops, and video with a timeline and trim. Export to MP4, WebM, GIF or PNG frames, with frame rate, ping-pong and GIF colour settings.
 - **Export.** PNG, JPEG, WebP, BMP, TIFF and GIF at any size. You can pick the frame of a video or animation. ASCII layers can also be exported as `.txt` or coloured `.html`.
 - **Layers for other programs.** Photoshop (`.psd`) and OpenRaster (`.ora`) files open with their layers. The layers can be exported as OpenRaster for Krita, GIMP, MyPaint and other editors: pictures, text and shapes stay separate layers, and effects are saved as finished pictures.
+- **Your own setup.** Tools can be moved and grouped on the tools panel. Settings cover the interface size, the canvas and transparency look, the mouse wheel, undo depth, autosave, GPU, preview size and render threads, and defaults for files, exports and new documents.
 - **Editing basics.** Undo history, crop with straighten, free transform, alignment and snapping, canvas and image size, composition guides and rulers, a command palette (Ctrl+K, ⌘K on a Mac), and English or Ukrainian UI.
 - **AI control (MCP).** `glitch-craft-mcp` lets Claude Desktop, Claude Code and other MCP clients drive the running app or process images headlessly.
 
