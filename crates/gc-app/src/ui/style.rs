@@ -1,6 +1,7 @@
 //! The "Layer style" window: on the left — "Blending options" and the components with checkboxes, on the right —
 //! the selected one's parameters. Changes are visible on the canvas right away (without history); "OK" — one
 //! "Layer style" step, "Cancel" — restore the layer as it was.
+use super::icons;
 use super::widgets::{self, grid};
 use crate::Shell;
 use crate::i18n::I18n;
@@ -182,7 +183,7 @@ fn color_row(
     ui.label(label);
     ui.horizontal(|ui| {
         let mut a = [c.0, c.1, c.2];
-        if ui.color_edit_button_srgb(&mut a).changed() {
+        if super::color_picker::edit_srgb(ui, &mut a).changed() {
             *c = Rgb(a[0], a[1], a[2]);
         }
         ui.scope(|ui| {
@@ -194,13 +195,15 @@ fn color_row(
     pct(ui, &t.tr("style-opacity"), op, 0.75);
 }
 
-/// The parameters of component `part`.
+/// The parameters of component `part`. `full` — the layer covers the whole picture, so
+/// nothing outside its edge can be seen.
 fn part_ui(
     ui: &mut egui::Ui,
     t: &I18n,
     part: &str,
     st: &mut LayerStyle,
     layer: &mut (BlendMode, f32),
+    full: bool,
 ) {
     match part {
         "" => {
@@ -241,6 +244,18 @@ fn part_ui(
                 blend_row(ui, t, part, &mut s.blend);
                 pct(ui, &t.tr("style-opacity"), &mut s.opacity, 1.0);
             });
+            if full && s.position == StrokePosition::Outside {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(t.tr("style-stroke-offcanvas"))
+                            .small()
+                            .color(theme::WARN),
+                    );
+                    if ui.small_button(t.tr("style-pos-inside")).clicked() {
+                        s.position = StrokePosition::Inside;
+                    }
+                });
+            }
             super::text::fill_ui(ui, t, ("style-fill", part), &mut s.fill);
         }
         "color-overlay" => {
@@ -362,7 +377,7 @@ fn part_ui(
                 ui.label(t.tr("style-seed"));
                 ui.horizontal(|ui| {
                     ui.add(egui::DragValue::new(&mut g.seed));
-                    if ui.button("🎲").clicked() {
+                    if ui.button(icons::DICE).clicked() {
                         g.seed = crate::random::fresh_seed();
                     }
                 });
@@ -371,6 +386,27 @@ fn part_ui(
         }
         _ => {}
     }
+}
+
+/// The layer's shape covers the whole `w × h` picture (a colour layer, a full-frame shape).
+fn covers_picture(l: &Layer, w: u32, h: u32) -> bool {
+    let gc_core::LayerKind::Path(p) = &l.kind else {
+        return false;
+    };
+    if p.fill.is_none() || !p.closed {
+        return false;
+    }
+    let line = p.polyline();
+    let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+    for q in &line {
+        lo = [lo[0].min(q[0]), lo[1].min(q[1])];
+        hi = [hi[0].max(q[0]), hi[1].max(q[1])];
+    }
+    !line.is_empty()
+        && lo[0] <= 0.5
+        && lo[1] <= 0.5
+        && hi[0] >= w as f32 - 0.5
+        && hi[1] >= h as f32 - 0.5
 }
 
 /// What was pressed at the bottom of the window.
@@ -391,6 +427,9 @@ pub fn window(ctx: &egui::Context, s: &mut Shell) {
     let mut part = dlg.part;
     let mut st = layer.style.as_deref().cloned().unwrap_or_default();
     let mut lo = (layer.blend, layer.opacity);
+    let full = s
+        .tab()
+        .is_some_and(|tb| covers_picture(&layer, tb.doc.width, tb.doc.height));
     let mut close = None;
     let mut open = true;
     let mut save = false;
@@ -441,7 +480,7 @@ pub fn window(ctx: &egui::Context, s: &mut Shell) {
                         .max_height(360.0)
                         .auto_shrink([false, true])
                         .show(ui, |ui| {
-                            part_ui(ui, t, part, &mut st, &mut lo);
+                            part_ui(ui, t, part, &mut st, &mut lo, full);
                         });
                 });
             });

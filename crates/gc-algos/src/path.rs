@@ -44,6 +44,35 @@ pub fn rasterize(p: &PathLayer, w: u32, h: u32) -> Option<Raster> {
     let f = p
         .fill
         .map_or([0.0; 3], |c| [c.0 as f32, c.1 as f32, c.2 as f32]);
+    // A gradient fill spans the path's own bounds (in raster coordinates).
+    let grad = match &p.fill_gradient {
+        Some(gc_core::Fill::Gradient {
+            stops,
+            angle,
+            radial,
+        }) if p.fill.is_some() => {
+            let mut stops = stops.clone();
+            stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let b = (
+                lo[0] - x0 as f32,
+                lo[1] - y0 as f32,
+                hi[0] - x0 as f32,
+                hi[1] - y0 as f32,
+            );
+            Some((stops, b, *angle, *radial))
+        }
+        _ => None,
+    };
+    let fill_at = |x: u32, y: u32| -> [f32; 3] {
+        match &grad {
+            Some((stops, b, angle, radial)) => {
+                let t =
+                    crate::style::grad_t(*b, x as f32 + 0.5, y as f32 + 0.5, *angle, *radial, 1.0);
+                crate::style::gradient(stops, t.clamp(0.0, 1.0)).map(|v| v * 255.0)
+            }
+            None => f,
+        }
+    };
     let s = p
         .stroke
         .map_or([0.0; 3], |c| [c.0 as f32, c.1 as f32, c.2 as f32]);
@@ -56,6 +85,7 @@ pub fn rasterize(p: &PathLayer, w: u32, h: u32) -> Option<Raster> {
         if a <= 0.0 {
             return image::Rgba([0; 4]);
         }
+        let f = if cf > 0.0 { fill_at(x, y) } else { f };
         let c = |k: usize| ((f[k] * cf * (1.0 - cs) + s[k] * cs) / a).round() as u8;
         image::Rgba([c(0), c(1), c(2), (a * 255.0).round() as u8])
     });
@@ -63,6 +93,36 @@ pub fn rasterize(p: &PathLayer, w: u32, h: u32) -> Option<Raster> {
         image,
         x: x0,
         y: y0,
+    })
+}
+
+/// A picture layer with rounded corners: its pixels with the alpha cut to the rounded outline
+/// (the turned or slanted frame, or the image's rectangle). `None` — no rounding.
+pub fn round_image(im: &gc_core::ImageLayer) -> Option<Raster> {
+    if im.round <= 0.0 {
+        return None;
+    }
+    let (w, h) = (im.image.width(), im.image.height());
+    let quad = im.frame.unwrap_or([
+        [0.0, 0.0],
+        [w as f32, 0.0],
+        [w as f32, h as f32],
+        [0.0, h as f32],
+    ]);
+    let nodes: Vec<gc_core::path::PenNode> = quad
+        .into_iter()
+        .map(gc_core::path::PenNode::corner)
+        .collect();
+    let line = gc_core::path::pen_polyline(&nodes, im.round, true);
+    let cov = coverage(&line, w, h);
+    let mut image = (*im.image).clone();
+    for (p, c) in image.pixels_mut().zip(cov) {
+        p.0[3] = (p.0[3] as f32 * c.clamp(0.0, 1.0)).round() as u8;
+    }
+    Some(Raster {
+        image,
+        x: im.x,
+        y: im.y,
     })
 }
 
@@ -106,5 +166,61 @@ mod tests {
             ..p
         };
         assert!(rasterize(&off, 50, 50).is_none());
+    }
+
+    #[test]
+    fn rounded_picture_loses_its_corners_only() {
+        let im = gc_core::ImageLayer {
+            image: Image::from_pixel(40, 30, image::Rgba([200, 100, 50, 255])).into(),
+            x: 5,
+            y: 7,
+            round: 0.6,
+            ..Default::default()
+        };
+        let r = round_image(&im).unwrap();
+        assert_eq!((r.x, r.y), (5, 7));
+        assert_eq!(r.image.get_pixel(0, 0).0[3], 0);
+        assert_eq!(r.image.get_pixel(39, 29).0[3], 0);
+        assert_eq!(r.image.get_pixel(20, 15).0, [200, 100, 50, 255]);
+        assert_eq!(r.image.get_pixel(20, 0).0[3], 255);
+        let flat = gc_core::ImageLayer { round: 0.0, ..im };
+        assert!(round_image(&flat).is_none());
+    }
+
+    #[test]
+    fn gradient_fill_runs_across_the_shape() {
+        // A colour layer over the whole 40 × 20 picture: red on the left, blue on the right.
+        let p = PathLayer {
+            nodes: [[0.0, 0.0], [40.0, 0.0], [40.0, 20.0], [0.0, 20.0]]
+                .into_iter()
+                .map(PenNode::corner)
+                .collect(),
+            fill: Some(Rgb(255, 255, 255)),
+            fill_gradient: Some(gc_core::Fill::Gradient {
+                stops: vec![(1.0, Rgb(0, 0, 255)), (0.0, Rgb(255, 0, 0))],
+                angle: 0.0,
+                radial: false,
+            }),
+            stroke: None,
+            ..Default::default()
+        };
+        let r = rasterize(&p, 40, 20).unwrap();
+        let at = |x: i32, y: i32| r.image.get_pixel((x - r.x) as u32, (y - r.y) as u32).0;
+        let (l, m, rt) = (at(0, 10), at(20, 10), at(39, 10));
+        assert!(l[0] > 240 && l[2] < 15, "{l:?}");
+        assert!(rt[2] > 240 && rt[0] < 15, "{rt:?}");
+        assert!(
+            (100..160).contains(&m[0]) && (100..160).contains(&m[2]),
+            "{m:?}"
+        );
+        assert_eq!(l[3], 255);
+        // Without a fill the gradient is ignored.
+        let none = PathLayer {
+            fill: None,
+            stroke: Some(Rgb(0, 255, 0)),
+            ..p
+        };
+        let r = rasterize(&none, 40, 20).unwrap();
+        assert!(r.image.pixels().all(|q| q[0] == 0 && q[2] == 0));
     }
 }

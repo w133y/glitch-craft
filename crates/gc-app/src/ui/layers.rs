@@ -1,6 +1,7 @@
 //! The "Layers" panel: the selected one's blend and opacity, the list (top one at the top) with thumbnails,
 //! multi-select (Ctrl / Shift), dragging with an insertion line, in-place renaming,
 //! a context menu; layer actions shared by the menu and shortcuts.
+use super::icons;
 use super::widgets;
 use crate::i18n::I18n;
 use crate::state::DocTab;
@@ -38,7 +39,15 @@ pub enum Act {
     NewEffect,
     NewAdjust,
     NewText,
+    /// A layer of the current colour over the whole picture.
+    NewColor,
+    /// An empty (transparent) picture layer to paint on.
+    NewEmpty,
     Clip,
+    /// An effect acts only on the picture below it (becomes its filter).
+    Attach,
+    /// A picture's filter acts on everything below again.
+    Detach,
     Style,
     ClearStyle,
     Group,
@@ -61,7 +70,11 @@ impl Act {
             Act::NewEffect => "layer-new-effect",
             Act::NewAdjust => "layer-new-adjust",
             Act::NewText => "layer-new-text",
+            Act::NewColor => "layer-new-color",
+            Act::NewEmpty => "layer-new-empty",
             Act::Clip => "layer-clip",
+            Act::Attach => "layer-attach",
+            Act::Detach => "layer-detach",
             Act::Style => "layer-style",
             Act::ClearStyle => "layer-style-clear",
             Act::Group => "layer-group",
@@ -103,10 +116,13 @@ impl Act {
             Act::Lock => "Ctrl+/",
             Act::MergeDown => "Ctrl+E",
             Act::Flatten => "Ctrl+Shift+E",
-            Act::PlaceImage | Act::NewEffect | Act::NewAdjust | Act::Rasterize => "",
+            Act::PlaceImage | Act::NewEffect | Act::NewAdjust | Act::NewColor | Act::Rasterize => {
+                ""
+            }
             Act::NewText => "T",
+            Act::NewEmpty => "Ctrl+Shift+N",
             Act::Clip => "Ctrl+Alt+G",
-            Act::Style | Act::ClearStyle => "",
+            Act::Style | Act::ClearStyle | Act::Attach | Act::Detach => "",
         }
     }
 }
@@ -115,9 +131,16 @@ pub fn enabled(s: &Shell, a: Act) -> bool {
     let Some(t) = s.tab() else { return false };
     let sel = t.selected.filter(|&id| t.doc.find(id).is_some());
     match a {
-        Act::PlaceImage | Act::NewEffect | Act::NewAdjust | Act::NewText => true,
+        Act::PlaceImage
+        | Act::NewEffect
+        | Act::NewAdjust
+        | Act::NewText
+        | Act::NewColor
+        | Act::NewEmpty => true,
         Act::Group | Act::Duplicate | Act::Delete | Act::Lock | Act::Rename => sel.is_some(),
         Act::Clip | Act::Style => sel.is_some(),
+        Act::Attach => sel.is_some_and(|id| t.picture_below(id).is_some()),
+        Act::Detach => sel.is_some_and(|id| t.in_picture(id)),
         Act::ClearStyle => sel
             .and_then(|id| t.doc.find(id))
             .is_some_and(|l| l.style.is_some()),
@@ -125,7 +148,7 @@ pub fn enabled(s: &Shell, a: Act) -> bool {
         Act::Ungroup => t
             .targets()
             .iter()
-            .any(|&id| t.doc.find(id).is_some_and(|l| l.children().is_some())),
+            .any(|&id| t.doc.find(id).is_some_and(Layer::is_group)),
         Act::Rasterize => sel.is_some_and(|id| t.can_rasterize(id)),
         Act::MergeDown => sel.is_some_and(|id| t.can_rasterize(id) && t.merge_target(id).is_some()),
         Act::Flatten => !t.doc.layers.is_empty(),
@@ -145,8 +168,16 @@ pub fn run(s: &mut Shell, a: Act) {
             });
         }
         Act::NewText => s.add_text_layer(None),
+        Act::NewColor => s.add_color_layer(),
+        Act::NewEmpty => s.add_empty_layer(),
         Act::Clip => s.with_tab(|t| {
             t.toggle_clip();
+        }),
+        Act::Attach => s.with_tab(|t| {
+            t.attach_down();
+        }),
+        Act::Detach => s.with_tab(|t| {
+            t.detach();
         }),
         Act::Style => s.open_style_selected(),
         Act::ClearStyle => s.with_tab(|t| {
@@ -245,8 +276,11 @@ struct Row {
     masked: bool,
     /// Has a blend (lens): the ◎ icon.
     falloff: bool,
-    /// The child count, if it is a group.
+    /// The child count: of a group, or the filters of a picture that has some.
     children: Option<usize>,
+    group: bool,
+    /// A picture: effects dropped on it become its own (its filters).
+    takes: bool,
     collapsed: bool,
     /// Clipped (there is an unclipped base below): the row is indented with "⤵".
     clip: bool,
@@ -279,6 +313,8 @@ fn rows(
             masked: l.mask.is_some(),
             falloff: l.falloff.as_ref().is_some_and(|f| f.enabled),
             children: l.children().map(Vec::len),
+            group: l.is_group(),
+            takes: l.takes_filters(),
             collapsed,
             clip: l.clip && layers[..index].iter().any(|b| !b.clip),
             fx: l.style.as_deref().is_some_and(|s| s.is_active()),
@@ -303,9 +339,15 @@ fn buttons(ui: &mut egui::Ui, s: &mut Shell) {
     ui.horizontal(|ui| {
         let has_doc = s.tab().is_some();
         ui.add_enabled_ui(has_doc, |ui| {
-            ui.menu_button(format!("+ {} ⏷", s.tr("layers-add")), |ui| {
-                add_menu(ui, s)
-            })
+            ui.menu_button(
+                format!(
+                    "{} {} {}",
+                    icons::PLUS,
+                    s.tr("layers-add"),
+                    icons::CARET_DOWN
+                ),
+                |ui| add_menu(ui, s),
+            )
             .response
             .on_hover_text(s.tr("layers-add-tip"));
         });
@@ -326,14 +368,15 @@ fn buttons(ui: &mut egui::Ui, s: &mut Shell) {
                 run(s, a);
             }
         };
-        b(ui, Act::Group, "📁");
-        b(ui, Act::Duplicate, "⎘");
-        b(ui, Act::Lock, "🔒");
-        b(ui, Act::Delete, "🗑");
+        b(ui, Act::NewEmpty, icons::NEW_LAYER);
+        b(ui, Act::Group, icons::FOLDER_PLUS);
+        b(ui, Act::Duplicate, icons::DUPLICATE);
+        b(ui, Act::Lock, icons::LOCK);
+        b(ui, Act::Delete, icons::TRASH);
         ui.separator();
         let sel = s.tab().and_then(|t| t.selected).is_some();
         ui.add_enabled_ui(sel, |ui| {
-            ui.menu_button("🎭", |ui| mask_menu(ui, s))
+            ui.menu_button(icons::MASK, |ui| mask_menu(ui, s))
                 .response
                 .on_hover_text(s.tr("mask-menu"));
         });
@@ -352,7 +395,11 @@ fn add_menu(ui: &mut egui::Ui, s: &mut Shell) {
         ui.close();
     }
     ui.separator();
-    menu_items(ui, s, &[&[Act::NewText, Act::NewAdjust]]);
+    menu_items(
+        ui,
+        s,
+        &[&[Act::NewEmpty, Act::NewText, Act::NewColor, Act::NewAdjust]],
+    );
     super::chrome::lens_menu(ui, s);
     ui.separator();
     menu_items(ui, s, &[&[Act::PlaceImage, Act::Group]]);
@@ -367,7 +414,13 @@ enum Line {
     End,
 }
 
-fn drop_at(list: &[Row], rects: &[Rect], y: f32) -> Option<(Option<LayerId>, usize, Line)> {
+/// `filters` — only effects and adjustments are dragged: they can go onto a picture.
+fn drop_at(
+    list: &[Row],
+    rects: &[Rect],
+    y: f32,
+    filters: bool,
+) -> Option<(Option<LayerId>, usize, Line)> {
     let first = rects.first()?;
     if y < first.top() {
         let r = &list[0];
@@ -378,7 +431,11 @@ fn drop_at(list: &[Row], rects: &[Rect], y: f32) -> Option<(Option<LayerId>, usi
             continue;
         }
         let f = (y - rect.top()) / rect.height();
-        if let Some(n) = r.children {
+        // A picture takes dropped effects as its own, on top of the ones it has.
+        if filters && r.takes && (0.25..0.75).contains(&f) {
+            return Some((Some(r.id), r.children.unwrap_or(0), Line::Into(i)));
+        }
+        if let Some(n) = r.children.filter(|_| r.group || filters) {
             if (0.25..0.75).contains(&f) {
                 return Some((Some(r.id), n, Line::Into(i)));
             }
@@ -395,13 +452,35 @@ fn drop_at(list: &[Row], rects: &[Rect], y: f32) -> Option<(Option<LayerId>, usi
     Some((None, 0, Line::End))
 }
 
-fn paint_thumb(ui: &egui::Ui, rect: Rect, tex: Option<&egui::TextureHandle>, selected: bool) {
+/// `checker` — a checkerboard under the picture (a layer's own content: transparency shows).
+fn paint_thumb(
+    ui: &egui::Ui,
+    rect: Rect,
+    tex: Option<&egui::TextureHandle>,
+    selected: bool,
+    checker: bool,
+) {
     let p = ui.painter();
     p.rect_filled(rect, 2.0, theme::CANVAS);
     if let Some(tex) = tex {
         let sz = tex.resolution_vec2();
         let k = (rect.width() / sz.x).min(rect.height() / sz.y);
         let r = Rect::from_center_size(rect.center(), sz * k);
+        if checker {
+            const CELL: f32 = 4.0;
+            p.rect_filled(r, 0.0, Color32::from_gray(205));
+            let (nx, ny) = (
+                (r.width() / CELL).ceil() as i32,
+                (r.height() / CELL).ceil() as i32,
+            );
+            for j in 0..ny {
+                for i in (j % 2..nx).step_by(2) {
+                    let min = r.min + egui::vec2(i as f32 * CELL, j as f32 * CELL);
+                    let cell = Rect::from_min_size(min, egui::vec2(CELL, CELL)).intersect(r);
+                    p.rect_filled(cell, 0.0, Color32::from_gray(160));
+                }
+            }
+        }
         p.image(
             tex.id(),
             r,
@@ -487,7 +566,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                 let eye_resp = rui
                     .put(
                         eye,
-                        egui::Button::new(if r.visible { "👁" } else { " " }).frame(false),
+                        egui::Button::new(if r.visible { icons::EYE } else { " " }).frame(false),
                     )
                     .on_hover_text(&eye_tip);
                 if eye_resp.clicked() {
@@ -500,9 +579,13 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                     && rui
                         .put(
                             fold,
-                            egui::Button::new(if r.collapsed { "⏵" } else { "⏷" })
-                                .frame(false)
-                                .small(),
+                            egui::Button::new(if r.collapsed {
+                                icons::CARET_RIGHT
+                            } else {
+                                icons::CARET_DOWN
+                            })
+                            .frame(false)
+                            .small(),
                         )
                         .clicked()
                 {
@@ -513,7 +596,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                     ui.painter().text(
                         egui::pos2(x, rect.center().y),
                         egui::Align2::LEFT_CENTER,
-                        "⤵",
+                        icons::CLIP,
                         egui::FontId::proportional(14.0),
                         theme::ACCENT,
                     );
@@ -521,12 +604,15 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                 }
                 let th = Rect::from_min_size(egui::pos2(x, rect.center().y - THUMB.y / 2.0), THUMB);
                 let tex = s.layer_thumb(r.id, size_px, interacting || dragging.is_some());
-                paint_thumb(ui, th, tex.as_ref(), selected);
+                let own = s
+                    .tab()
+                    .is_some_and(|t| crate::layer_thumbs::shows_own(&t.doc.layers, r.id));
+                paint_thumb(ui, th, tex.as_ref(), selected, own);
                 x += THUMB.x + 3.0;
                 if r.masked {
                     let mr = Rect::from_min_size(egui::pos2(x, th.top()), THUMB);
                     let mt = s.mask_thumb(ui.ctx(), r.id, size_px);
-                    paint_thumb(ui, mr, mt.as_ref(), false);
+                    paint_thumb(ui, mr, mt.as_ref(), false, false);
                     x += THUMB.x + 3.0;
                 }
                 // On the right: mode / opacity and the lock.
@@ -536,7 +622,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                     let g = ui.painter().text(
                         egui::pos2(right, rect.center().y),
                         egui::Align2::RIGHT_CENTER,
-                        "🔒",
+                        icons::LOCK,
                         egui::FontId::proportional(12.0),
                         theme::TEXT_DIM,
                     );
@@ -558,7 +644,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                     let g = ui.painter().text(
                         egui::pos2(right, rect.center().y),
                         egui::Align2::RIGHT_CENTER,
-                        "◎",
+                        icons::FALLOFF,
                         egui::FontId::proportional(13.0),
                         theme::ACCENT,
                     );
@@ -656,6 +742,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                             &[Act::Duplicate, Act::Delete],
                             &[Act::Group, Act::Ungroup],
                             &[Act::Rename, Act::Lock, Act::Clip],
+                            &[Act::Attach, Act::Detach],
                             &[Act::Style, Act::ClearStyle],
                         ],
                     );
@@ -665,16 +752,42 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                 });
             }
             ui.add_space(4.0);
-            // The photo under all layers: double-click (or the menu) makes it an ordinary layer.
+            // The photo under all layers: a click (or the menu) makes it an ordinary layer.
             let photo = s.tab().is_some_and(|t| t.video.is_none());
             let bg = ui
                 .add_enabled(
                     photo,
-                    egui::Button::new(format!("🖼  {}", s.tr("layer-source")))
+                    egui::Button::new(format!("{}  {}", icons::IMAGE, s.tr("layer-source")))
                         .min_size(vec2(ui.available_width(), 22.0)),
                 )
                 .on_hover_text(s.tr("layer-source-tip"));
-            let mut to_layer = bg.double_clicked();
+            let mut to_layer = bg.clicked() && dragging.is_none();
+            // Effects dropped on it: it becomes a layer, and they its own.
+            let mut attach: Option<Vec<LayerId>> = None;
+            let on_bg = dragging.is_some()
+                && ui
+                    .input(|i| i.pointer.latest_pos())
+                    .is_some_and(|p| bg.rect.contains(p));
+            if let Some(ids) = &dragging
+                && photo
+                && let Some(p) = ui.input(|i| i.pointer.latest_pos())
+                && bg.rect.contains(p)
+                && s.tab().is_some_and(|t| {
+                    ids.iter()
+                        .all(|&id| t.doc.find(id).is_some_and(gc_core::Layer::is_filter))
+                })
+            {
+                ui.painter().rect_stroke(
+                    bg.rect,
+                    3.0,
+                    Stroke::new(2.0, theme::ACCENT),
+                    egui::StrokeKind::Inside,
+                );
+                if ui.input(|i| i.pointer.any_released()) {
+                    attach = Some(ids.clone());
+                    to_layer = true;
+                }
+            }
             bg.context_menu(|ui| {
                 if ui.button(s.tr("layer-from-bg")).clicked() {
                     to_layer = true;
@@ -684,7 +797,15 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
             if to_layer {
                 let name = s.tr("layer-photo");
                 let mut done = false;
-                s.with_tab(|t| done = t.background_to_layer(&name).is_some());
+                s.with_tab(|t| {
+                    let Some(id) = t.background_to_layer(&name) else {
+                        return;
+                    };
+                    done = true;
+                    if let Some(ids) = &attach {
+                        t.move_layers(ids, Some(id), 0);
+                    }
+                });
                 if !done {
                     let m = s.tr("msg-bg-empty");
                     s.notify(m, false);
@@ -694,13 +815,20 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
             if let Some(ids) = &dragging {
                 let pos = ui.input(|i| i.pointer.latest_pos());
                 let inside = pos.is_some_and(|p| ui.clip_rect().contains(p));
+                let filters = s.tab().is_some_and(|t| {
+                    ids.iter()
+                        .all(|&id| t.doc.find(id).is_some_and(gc_core::Layer::is_filter))
+                });
                 let target = pos
                     .filter(|_| inside)
-                    .and_then(|p| drop_at(&list, &rects, p.y));
+                    .and_then(|p| drop_at(&list, &rects, p.y, filters));
                 let valid = |parent: Option<LayerId>| {
                     s.tab().is_some_and(|t| {
                         parent.is_none_or(|p| {
-                            !ids.contains(&p) && !t.ancestors(p).iter().any(|a| ids.contains(a))
+                            !ids.contains(&p)
+                                && !t.ancestors(p).iter().any(|a| ids.contains(a))
+                                // Into a picture's filters only effects go.
+                                && (filters || t.doc.find(p).is_some_and(gc_core::Layer::is_group))
                         })
                     })
                 };
@@ -728,6 +856,16 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                         }
                         Line::Into(i) => {
                             p.rect_stroke(rects[i], 3.0, stroke, egui::StrokeKind::Inside);
+                            if list[i].takes {
+                                let tip = s.tr("layers-attach-tip");
+                                egui::Tooltip::always_open(
+                                    ui.ctx().clone(),
+                                    ui.layer_id(),
+                                    ui.scope_id().with("attach-tip"),
+                                    egui::PopupAnchor::Pointer,
+                                )
+                                .show(|ui| ui.label(tip));
+                            }
                         }
                         Line::End => {
                             if let Some(r) = rects.last() {
@@ -735,7 +873,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                             }
                         }
                     }
-                    if ui.input(|i| i.pointer.any_released()) {
+                    if ui.input(|i| i.pointer.any_released()) && !on_bg {
                         let ids = ids.clone();
                         s.with_tab(|t| {
                             t.move_layers(&ids, parent, slot);

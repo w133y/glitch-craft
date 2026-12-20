@@ -108,6 +108,8 @@ fn stack(src: Image) -> Document {
             image: Image::from_fn(60, 30, |x, _| Rgba([255, 255, 255, (x * 4) as u8])).into(),
             x: 20,
             y: h as i32 - 50,
+            frame: None,
+            round: 0.0,
         }),
     );
     d.layers = vec![base, ht, grp, pic];

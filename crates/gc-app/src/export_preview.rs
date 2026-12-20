@@ -1,6 +1,6 @@
 //! The live preview of the image export: the picture at the export size, rendered and
 //! encoded on a background thread (a thumbnail, a 1:1 fragment and the exact file size).
-use crate::image_export::{ImageOptions, encoded_size, render_cancellable, scaled_size};
+use crate::image_export::{ImageOptions, as_saved, encoded_size, render_cancellable, scaled_size};
 use eframe::egui::TextureHandle;
 use gc_algos::Accel;
 use gc_core::{Document, Image};
@@ -48,6 +48,10 @@ pub struct Done {
     pub image: Option<Arc<Image>>,
     /// A reduced copy for the thumbnail.
     pub thumb: Arc<Image>,
+    /// The picture and the thumbnail as the file shows them (compression, fewer colours, no
+    /// transparency); `None` — the same as rendered.
+    pub saved: Option<Arc<Image>>,
+    pub saved_thumb: Option<Arc<Image>>,
     /// The file size in bytes, or the encoding error.
     pub bytes: Option<Result<u64, String>>,
 }
@@ -71,7 +75,16 @@ pub struct Preview {
     /// The window's textures and what they were made from.
     pub thumb_tex: Option<(ThumbKey, TextureHandle)>,
     pub frag_tex: Option<(FragKey, TextureHandle)>,
+    /// The fragment's zoom: steps of [`ZOOMS`] from 100 %.
+    pub zoom: i32,
+    /// Wheel turned short of a whole notch (a touchpad moves in small parts).
+    wheel: f32,
 }
+
+/// The fragment's zooms: screen pixels per pixel of the file.
+pub const ZOOMS: [f32; 10] = [0.25, 0.5, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0];
+/// Where 100 % is in [`ZOOMS`].
+const AT_ONE: i32 = 2;
 
 /// The result version and the background (formats without transparency).
 pub type ThumbKey = (u64, Option<[u8; 3]>);
@@ -79,6 +92,27 @@ pub type ThumbKey = (u64, Option<[u8; 3]>);
 pub type FragKey = (u64, Option<[u8; 3]>, [u32; 2], u32);
 
 impl Preview {
+    /// Screen pixels per pixel of the file in the fragment.
+    pub fn zoom(&self) -> f32 {
+        ZOOMS[(AT_ONE + self.zoom).clamp(0, ZOOMS.len() as i32 - 1) as usize]
+    }
+
+    /// Turn the wheel by `notches` (up — closer): each whole notch is a step of [`ZOOMS`].
+    pub fn wheel(&mut self, notches: f32) {
+        if !notches.is_finite() || notches == 0.0 {
+            return;
+        }
+        if self.wheel * notches < 0.0 {
+            self.wheel = 0.0;
+        }
+        self.wheel += notches;
+        while self.wheel.abs() >= 1.0 {
+            let step = self.wheel.signum();
+            self.wheel -= step;
+            self.zoom = (self.zoom + step as i32).clamp(-AT_ONE, ZOOMS.len() as i32 - 1 - AT_ONE);
+        }
+    }
+
     /// Whether the shown result is not for `key` yet (being computed or waiting).
     pub fn stale(&self, key: Key) -> bool {
         self.done.as_ref().is_none_or(|d| d.key != key)
@@ -223,13 +257,44 @@ fn work(
     if cancel.load(Ordering::Relaxed) {
         return None;
     }
-    let bytes = image.as_ref().map(|i| encoded_size(i, opts));
+    let (bytes, saved, saved_thumb) = match image.as_ref() {
+        Some(i) => match as_saved(i, opts) {
+            None => (Some(encoded_size(i, opts)), None, None),
+            Some(Ok((b, back))) => {
+                let t = Arc::new(fit(&back));
+                (Some(Ok(b.len() as u64)), Some(Arc::new(back)), Some(t))
+            }
+            Some(Err(e)) => (Some(Err(e)), None, None),
+        },
+        // Too large: the look of the format on the thumbnail.
+        None => (
+            None,
+            None,
+            as_saved(&thumb, opts)
+                .and_then(Result::ok)
+                .map(|(_, t)| Arc::new(t)),
+        ),
+    };
     Some(Done {
         key,
         image,
         thumb,
+        saved,
+        saved_thumb,
         bytes,
     })
+}
+
+impl Done {
+    /// The thumbnail and the full picture as the file will look.
+    pub fn shown(&self) -> (Arc<Image>, Option<Arc<Image>>) {
+        (
+            self.saved_thumb
+                .clone()
+                .unwrap_or_else(|| self.thumb.clone()),
+            self.saved.clone().or_else(|| self.image.clone()),
+        )
+    }
 }
 
 /// Reduce to the thumbnail size (a smaller picture stays as is).
@@ -326,6 +391,52 @@ mod tests {
             .as_ref()
             .unwrap();
         assert_ne!(b, png);
+        // The preview shows what the file holds: JPEG at the lowest quality loses detail.
+        let low = ImageOptions {
+            format: ImageFormat::Jpeg,
+            quality: 1,
+            ..opts.clone()
+        };
+        let k3 = Key::new((1, 1, 0), &low);
+        run(&mut p, k3, &low);
+        let d = p.done.as_ref().unwrap();
+        let (thumb, full) = d.shown();
+        let (img, full) = (d.image.as_ref().unwrap(), full.unwrap());
+        assert_eq!(full.dimensions(), img.dimensions());
+        assert_eq!(thumb.dimensions(), d.thumb.dimensions());
+        let diff: u64 = full
+            .pixels()
+            .zip(img.pixels())
+            .map(|(a, b)| a.0[0].abs_diff(b.0[0]) as u64)
+            .sum();
+        assert!(diff > 1000, "{diff}");
+        // PNG: the picture as rendered.
+        run(&mut p, key, &opts);
+        assert!(p.done.as_ref().unwrap().saved.is_none());
+    }
+
+    #[test]
+    fn the_wheel_steps_the_zoom_within_its_range() {
+        let mut p = Preview::default();
+        assert_eq!(p.zoom(), 1.0, "100 % at first");
+        p.wheel(1.0);
+        assert_eq!(p.zoom(), 2.0);
+        // A touchpad: small parts add up to a notch; turning back starts over.
+        p.wheel(0.4);
+        p.wheel(0.4);
+        assert_eq!(p.zoom(), 2.0);
+        p.wheel(0.4);
+        assert_eq!(p.zoom(), 3.0);
+        p.wheel(-0.5);
+        assert_eq!(p.zoom(), 3.0);
+        p.wheel(-3.0);
+        assert_eq!(p.zoom(), 0.5);
+        p.wheel(-9.0);
+        assert_eq!(p.zoom(), 0.25);
+        p.wheel(40.0);
+        assert_eq!(p.zoom(), 16.0);
+        p.wheel(f32::NAN);
+        assert_eq!(p.zoom(), 16.0);
     }
 
     #[test]

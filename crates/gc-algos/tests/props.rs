@@ -20,6 +20,10 @@ b"
                 .into(),
             ],
             Control::File { .. } => vec!["".into(), "Z:/no/such/file.ttf".into()],
+            Control::Bands { .. } => vec![
+                "".into(),
+                "0:none;1:pixel-heart:300:10;2:no-such:0:300;254:star6".into(),
+            ],
         };
         for v in vals {
             let mut p = base.clone();
@@ -69,12 +73,17 @@ fn palette_effects_only_emit_palette_colors() {
         .iter()
         .map(|c| [c.0, c.1, c.2])
         .collect();
-    // Moving effects lay the palette over the photo rather than replacing it.
+    // Moving effects lay the palette over the photo rather than replacing it; a formula's
+    // colours are its own unless it snaps them to the palette.
     for e in all().iter().filter(|e| {
         let c = e.meta().category;
         e.meta().features.palette && c != Category::Motion && !c.is_lab()
     }) {
-        let out = run(*e, &src, &s, &defaults(e.meta().controls));
+        let mut p = defaults(e.meta().controls);
+        if e.meta().id == gc_algos::formula::ID {
+            p.set("snap", true);
+        }
+        let out = run(*e, &src, &s, &p);
         for px in out.pixels() {
             assert!(
                 allowed.contains(&[px[0], px[1], px[2]]),

@@ -190,6 +190,9 @@ pub struct PathLayer {
     /// Corner rounding 0–1.
     pub round: f32,
     pub fill: Option<Rgb>,
+    /// A gradient in place of the fill colour (over the path's bounds); only with `fill`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill_gradient: Option<crate::text::Fill>,
     pub stroke: Option<Rgb>,
     /// Stroke width, document pixels.
     pub width: f32,
@@ -202,6 +205,7 @@ impl Default for PathLayer {
             closed: true,
             round: 0.0,
             fill: None,
+            fill_gradient: None,
             stroke: Some(Rgb(255, 255, 255)),
             width: 4.0,
         }
@@ -229,6 +233,13 @@ impl PathLayer {
         } else {
             0.0
         };
+        if let Some(g) = &mut self.fill_gradient {
+            if matches!(g, crate::text::Fill::Solid { .. }) {
+                self.fill_gradient = None;
+            } else {
+                crate::style::sanitize_fill(g);
+            }
+        }
     }
 
     /// Move the whole path.

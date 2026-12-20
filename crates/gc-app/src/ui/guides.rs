@@ -1,5 +1,6 @@
 //! Composition guides (thirds, golden ratio, golden spiral with squares, grid,
 //! diagonals) over the image or the crop frame, and rulers along the canvas edges.
+use super::icons;
 use crate::Shell;
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, pos2, vec2};
 
@@ -379,7 +380,7 @@ pub fn grid_and_turn(ui: &mut egui::Ui, s: &mut Shell) {
         }
     });
     if ui
-        .button(format!("⟳ {}", s.tr("guide-turn")))
+        .button(format!("{} {}", icons::ROTATE_CW, s.tr("guide-turn")))
         .on_hover_text("O")
         .clicked()
     {

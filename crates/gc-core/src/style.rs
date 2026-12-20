@@ -435,7 +435,7 @@ fn sanitize_stops(stops: &mut Vec<(f32, Rgb)>) {
     }
 }
 
-fn sanitize_fill(f: &mut Fill) {
+pub(crate) fn sanitize_fill(f: &mut Fill) {
     if let Fill::Gradient { stops, angle, .. } = f {
         sanitize_stops(stops);
         if !angle.is_finite() {

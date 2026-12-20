@@ -182,12 +182,10 @@ fn category_id(c: gc_algos::Category) -> &'static str {
     use gc_algos::Category::*;
     match c {
         Basic => "basic",
-        ErrorDiffusion => "error-diffusion",
-        Ordered => "ordered",
+        Dither => "dithering",
         Patterned => "patterned",
         Polygon => "polygon",
         Glitch => "glitch",
-        LineDither => "line-dither",
         Special => "special",
         Halftone => "halftone",
         Text => "text",
@@ -203,14 +201,12 @@ fn category_id(c: gc_algos::Category) -> &'static str {
     }
 }
 
-const CATEGORIES: [&str; 19] = [
+const CATEGORIES: [&str; 17] = [
     "basic",
-    "error-diffusion",
-    "ordered",
+    "dithering",
     "patterned",
     "polygon",
     "glitch",
-    "line-dither",
     "special",
     "halftone",
     "text",
@@ -236,7 +232,11 @@ fn effect(id: &str) -> R<&'static dyn gc_algos::Effect> {
 }
 
 fn list_effects(a: &Args) -> R<Reply> {
-    let cat = a.str("category")?;
+    // The three kinds of dithering were categories of their own once.
+    let cat = a.str("category")?.map(|c| match c {
+        "error-diffusion" | "ordered" | "line-dither" => "dithering",
+        c => c,
+    });
     if let Some(c) = cat
         && !CATEGORIES.contains(&c)
     {
@@ -300,6 +300,15 @@ fn control_json(d: &gc_core::ControlDef) -> Value {
         Control::File { kind } => {
             json!({ "kind": "file", "file": format!("{kind:?}").to_lowercase(), "default": "" })
         }
+        Control::Bands { default } => json!({
+            "kind": "bands",
+            "format": "start:shape:size:width;… — up to 8 tone bands from dark to light; start 0-255 (the first is 0), shape a shape name or none, size and width in %",
+            "shapes": gc_algos::motion::shapes::SHAPES_OR_NONE
+                .iter()
+                .filter(|s| **s != "symbol")
+                .collect::<Vec<_>>(),
+            "default": default,
+        }),
     };
     v["id"] = d.id.into();
     v["label"] = d.label.into();
@@ -315,7 +324,7 @@ fn describe_effect(a: &Args) -> R<Reply> {
         "description": m.description,
         "uses_palette": m.features.palette,
         "controls": m.controls.iter().map(control_json).collect::<Vec<_>>(),
-        "note": "Effect layers also have color_depth (2-256), dpi_scale (1-16), lum_threshold (-1..1), seed, pre (adjustments) and post (post effects): change them with update_layer.patch, e.g. {\"kind\":{\"color_depth\":4}}.",
+        "note": "Effect layers also have color_depth (2-256), dpi_scale (1-16), cell_edges (\"cut\", \"soft\" or \"solid\": pixels and symbols at the edge of a picture or mask are cut off, or stay whole and see-through, or whole and opaque), lum_threshold (-1..1), seed, pre (adjustments) and post (post effects): change them with update_layer.patch, e.g. {\"kind\":{\"color_depth\":4}}.",
     })))
 }
 
@@ -679,6 +688,9 @@ fn merge_params(e: &mut gc_core::EffectInstance, params: &Map<String, Value>) ->
             }
             (Control::Text { .. } | Control::File { .. }, Value::String(s)) => {
                 ParamValue::Text(s.clone())
+            }
+            (Control::Bands { .. }, Value::String(s)) => {
+                ParamValue::Text(gc_core::bands::sanitize(s))
             }
             _ => {
                 return Err(format!(
@@ -1538,6 +1550,8 @@ fn export_animation(host: &mut dyn Host, a: &Args) -> R<Reply> {
             repeat,
             opts: &opts,
             out: &o,
+            fps: None,
+            pingpong: false,
         };
         let res = gc_video::export_animation(&tools, &job, accel, &p, &AtomicBool::new(false));
         *r.lock().unwrap_or_else(|e| e.into_inner()) = Some(res);
@@ -1728,7 +1742,7 @@ mod tests {
         let e = err(&mut h, "add_preset", json!({ "preset": "nope" }));
         assert!(e.contains("classic-1bit"), "{e}");
         let e = err(&mut h, "list_effects", json!({ "category": "nope" }));
-        assert!(e.contains("error-diffusion"), "{e}");
+        assert!(e.contains("dithering"), "{e}");
         let e = err(&mut h, "update_layer", json!({ "layer": 99 }));
         assert!(e.contains("No layer 99"), "{e}");
         let e = err(&mut h, "frobnicate", json!({}));

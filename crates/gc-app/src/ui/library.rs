@@ -4,6 +4,7 @@
 //! (with a selection — only in the area), Esc — close and cancel the try-on. Lenses are added
 //! right away: their handles are adjusted on the canvas.
 use super::falloff::LensTool;
+use super::icons;
 use super::widgets::{self, CATEGORIES, category_key};
 use crate::presets::{BUILTIN, PresetCat};
 use crate::state::Addition;
@@ -53,6 +54,8 @@ enum Kind {
     Preset(usize),
     Lens(LensTool),
     Style(usize),
+    /// From the resources folder: (an effect, not a preset; its index).
+    Own(bool, usize),
 }
 
 struct Item {
@@ -70,6 +73,7 @@ impl Item {
             Kind::Preset(i) => preset_key(BUILTIN[i].key),
             Kind::Lens(l) => format!("lens/{}", l.key()),
             Kind::Style(i) => style_key(STYLES[i].key),
+            Kind::Own(fx, i) => own_key(fx, i),
         }
     }
 
@@ -81,9 +85,11 @@ impl Item {
             Kind::Preset(i) => s.tr(&format!("pdesc-{}", BUILTIN[i].key)),
             Kind::Lens(l) => s.tr(&l.tip_key()),
             Kind::Style(i) => s.tr(&format!("lsdesc-{}", STYLES[i].key)),
+            Kind::Own(fx, i) => own_description(s, fx, i),
         }
     }
 
+    /// The layers to show or add (own items — see [`own`]).
     fn layers(&self) -> Vec<Layer> {
         match self.kind {
             Kind::Effect(id) => {
@@ -99,9 +105,38 @@ impl Item {
                 vec![layer]
             }
             // The style thumbnail is built in `thumb` (it needs the size).
-            Kind::Style(_) => Vec::new(),
+            Kind::Style(_) | Kind::Own(..) => Vec::new(),
         }
     }
+}
+
+fn own_key(fx: bool, i: usize) -> String {
+    format!("own/{}/{i}", if fx { "fx" } else { "preset" })
+}
+
+/// An own effect or preset from the resources folder.
+fn own(s: &Shell, fx: bool, i: usize) -> Option<&crate::resources::Own> {
+    let r = &s.resources;
+    if fx {
+        r.effects.get(i)
+    } else {
+        r.presets.get(i)
+    }
+}
+
+fn own_description(s: &Shell, fx: bool, i: usize) -> String {
+    own(s, fx, i).map_or_else(String::new, |o| {
+        let file = o.file.file_name().unwrap_or_default().to_string_lossy();
+        if o.description.is_empty() {
+            s.tr1("lib-own-file", "file", file.to_string())
+        } else {
+            format!(
+                "{}\n{}",
+                o.description,
+                s.tr1("lib-own-file", "file", file.to_string())
+            )
+        }
+    })
 }
 
 pub fn style_key(key: &str) -> String {
@@ -137,6 +172,8 @@ fn style_thumb_layers(i: usize, w: u32, h: u32) -> Vec<Layer> {
                 image: bg.into(),
                 x: 0,
                 y: 0,
+                frame: None,
+                round: 0.0,
             }),
         ),
         t,
@@ -161,6 +198,9 @@ fn try_on_description(s: &Shell, key: &str) -> String {
         s.tr(&format!("pdesc-{k}"))
     } else if let Some(k) = key.strip_prefix("style/") {
         s.tr(&format!("lsdesc-{k}"))
+    } else if let Some(k) = key.strip_prefix("own/") {
+        let (kind, i) = k.split_once('/').unwrap_or_default();
+        own_description(s, kind == "fx", i.parse().unwrap_or(usize::MAX))
     } else {
         s.tr("preset-random-tip")
     }
@@ -179,14 +219,19 @@ fn thumb(ui: &egui::Ui, s: &mut Shell, it: &Item, size: egui::Vec2) -> Option<Te
             .min(1.0);
         let w = ((t.doc.width as f32 * k).round() as u32).max(1);
         let h = ((t.doc.height as f32 * k).round() as u32).max(1);
-        return s.thumb(&key, px, || style_thumb_layers(i, w, h));
+        return s.thumb(&key, px, false, || style_thumb_layers(i, w, h));
     }
-    s.thumb(&key, px, || it.layers())
+    if let Kind::Own(fx, i) = it.kind {
+        let layers = own(s, fx, i).map(|o| o.layers.clone()).unwrap_or_default();
+        return s.thumb(&key, px, true, || layers);
+    }
+    s.thumb(&key, px, true, || it.layers())
 }
 
 /// A 1:1 thumbnail in physical pixels, centred in `rect`.
 pub fn paint_thumb(ui: &egui::Ui, rect: egui::Rect, tex: Option<&TextureHandle>) {
-    let p = ui.painter();
+    // A thumbnail wider than a narrow tile does not spill over its neighbours.
+    let p = &ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     p.rect_filled(rect, 3.0, theme::CANVAS);
     match tex {
         Some(t) => {
@@ -212,14 +257,25 @@ pub fn paint_thumb(ui: &egui::Ui, rect: egui::Rect, tex: Option<&TextureHandle>)
     }
 }
 
+/// The tile width that fills a row of `w` with whole tiles (no ragged gap on the right):
+/// as many as fit at the usual size, widened to share what is left. The thumbnail keeps its
+/// size (it is not re-rendered while the panel is resized), centred in the wider tile.
+fn cell_width(w: f32, gap: f32) -> f32 {
+    if w < TILE.x {
+        return w.max(60.0).floor();
+    }
+    let cols = ((w + gap) / (TILE.x + gap)).floor().max(1.0);
+    ((w - gap * (cols - 1.0)) / cols).floor().min(TILE.x * 2.0)
+}
+
 /// A tile: the thumbnail (only when visible — the rest are not rendered) and the label.
-fn tile(ui: &mut egui::Ui, s: &mut Shell, it: &Item, selected: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(TILE.x, TILE.y + 20.0), Sense::click());
+fn tile(ui: &mut egui::Ui, s: &mut Shell, it: &Item, selected: bool, w: f32) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, TILE.y + 20.0), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, &it.name));
     if !ui.is_rect_visible(rect) {
         return resp;
     }
-    let img = egui::Rect::from_min_size(rect.min, TILE);
+    let img = egui::Rect::from_min_size(rect.min, vec2(w, TILE.y));
     let tex = thumb(ui, s, it, TILE);
     paint_thumb(ui, img, tex.as_ref());
     let stroke = if selected {
@@ -253,8 +309,11 @@ fn tooltip(ui: &mut egui::Ui, s: &mut Shell, it: &Item) {
 }
 
 /// The selected tab's category: an index into the category list (`None` — all).
+/// The "Mine" category (own items) comes after the built-in ones.
 fn category(s: &Shell) -> Option<usize> {
     match s.library_tab {
+        LibTab::Effects if s.effects_mine => Some(CATEGORIES.len()),
+        LibTab::Presets if s.presets_mine => Some(PresetCat::ALL.len()),
         LibTab::Effects => s
             .effects_cat
             .and_then(|c| CATEGORIES.iter().position(|x| *x == c)),
@@ -267,19 +326,71 @@ fn category(s: &Shell) -> Option<usize> {
 
 fn set_category(s: &mut Shell, i: Option<usize>) {
     match s.library_tab {
-        LibTab::Effects => s.effects_cat = i.map(|i| CATEGORIES[i]),
-        LibTab::Presets => s.presets_cat = i.map(|i| PresetCat::ALL[i]),
+        LibTab::Effects => {
+            s.effects_mine = i == Some(CATEGORIES.len());
+            s.effects_cat = i.and_then(|i| CATEGORIES.get(i).copied());
+        }
+        LibTab::Presets => {
+            s.presets_mine = i == Some(PresetCat::ALL.len());
+            s.presets_cat = i.and_then(|i| PresetCat::ALL.get(i).copied());
+        }
         LibTab::Lenses | LibTab::Styles => {}
     }
 }
 
-/// The tab's category names.
+/// The tab's category names ("Mine" — when the resources folder has some).
 fn categories(s: &Shell) -> Vec<String> {
+    let mine = |has: bool| has.then(|| s.tr("lib-mine"));
     match s.library_tab {
-        LibTab::Effects => CATEGORIES.iter().map(|c| s.tr(category_key(*c))).collect(),
-        LibTab::Presets => PresetCat::ALL.iter().map(|c| s.tr(c.key())).collect(),
+        LibTab::Effects => CATEGORIES
+            .iter()
+            .map(|c| s.tr(category_key(*c)))
+            .chain(mine(!s.resources.effects.is_empty()))
+            .collect(),
+        LibTab::Presets => PresetCat::ALL
+            .iter()
+            .map(|c| s.tr(c.key()))
+            .chain(mine(!s.resources.presets.is_empty()))
+            .collect(),
         LibTab::Lenses | LibTab::Styles => Vec::new(),
     }
+}
+
+/// The order categories are listed in: "Mine" (the last one, when there) goes first.
+fn cat_order(s: &Shell, n: usize) -> Vec<usize> {
+    let base = match s.library_tab {
+        LibTab::Effects => CATEGORIES.len(),
+        LibTab::Presets => PresetCat::ALL.len(),
+        LibTab::Lenses | LibTab::Styles => n,
+    };
+    if n > base {
+        std::iter::once(base).chain(0..base).collect()
+    } else {
+        (0..n).collect()
+    }
+}
+
+/// The own items of a tab that match the search.
+fn own_items(s: &Shell, fx: bool, hit: &dyn Fn(&str, &str) -> bool) -> Vec<(usize, Item)> {
+    let (list, c) = if fx {
+        (&s.resources.effects, CATEGORIES.len())
+    } else {
+        (&s.resources.presets, PresetCat::ALL.len())
+    };
+    list.iter()
+        .enumerate()
+        .filter(|(_, o)| hit(&o.name, &o.description.to_lowercase()))
+        .map(|(i, o)| {
+            (
+                c,
+                Item {
+                    kind: Kind::Own(fx, i),
+                    name: o.name.clone(),
+                    group: s.tr("lib-mine"),
+                },
+            )
+        })
+        .collect()
 }
 
 /// All items of the tab that match the search: (category index, item).
@@ -309,6 +420,7 @@ fn items(s: &Shell, tab: LibTab) -> Vec<(usize, Item)> {
                     },
                 )
             })
+            .chain(own_items(s, true, &hit))
             .collect(),
         LibTab::Presets => (0..BUILTIN.len())
             .filter_map(|i| {
@@ -327,6 +439,7 @@ fn items(s: &Shell, tab: LibTab) -> Vec<(usize, Item)> {
                     )
                 })
             })
+            .chain(own_items(s, false, &hit))
             .collect(),
         LibTab::Lenses => LensTool::ALL
             .iter()
@@ -373,6 +486,8 @@ enum Action {
     Random,
     Save,
     Load,
+    Import,
+    Folder,
 }
 
 /// The drawer above the canvas (if open and not docked).
@@ -436,7 +551,17 @@ fn content(ui: &mut egui::Ui, s: &mut Shell, in_drawer: bool) {
             });
         } else {
             if !cats.is_empty() {
-                ui.horizontal_wrapped(|ui| category_chips(ui, s, &cats, current));
+                // Chips while they take at most two rows, otherwise a drop-down list.
+                let chips: f32 = std::iter::once(s.tr("pcat-all"))
+                    .chain(cats.iter().cloned())
+                    .map(|c| text_w(ui, &c, 14.0) + ui.spacing().button_padding.x * 2.0 + 4.0)
+                    .sum();
+                if chips <= ui.available_width() * 2.0 - 40.0 {
+                    ui.horizontal_wrapped(|ui| category_chips(ui, s, &cats, current));
+                } else {
+                    category_combo(ui, s, &cats, &all, current);
+                }
+                ui.add_space(4.0);
             }
             let h = ui.available_height();
             tiles(ui, s, &all, current, h, &mut action);
@@ -447,47 +572,126 @@ fn content(ui: &mut egui::Ui, s: &mut Shell, in_drawer: bool) {
     run(s, action, in_drawer);
 }
 
+/// The width of `text` in `size`-point type.
+fn text_w(ui: &egui::Ui, text: &str, size: f32) -> f32 {
+    ui.painter()
+        .layout_no_wrap(
+            text.to_string(),
+            egui::FontId::proportional(size),
+            egui::Color32::WHITE,
+        )
+        .size()
+        .x
+}
+
+/// The narrowest the search field gets beside the tabs.
+const SEARCH_MIN: f32 = 160.0;
+const TAB_TEXT: f32 = 14.5;
+
+/// The tabs, the search and the buttons: in one row when they fit, otherwise the tabs above
+/// (wrapping) and the search across the panel below; in a very narrow panel "Import…" is
+/// just its icon.
 fn top_bar(ui: &mut egui::Ui, s: &mut Shell, in_drawer: bool, action: &mut Option<Action>) {
-    ui.horizontal(|ui| {
-        for t in LibTab::ALL {
-            let n = items(s, t).len();
-            let text = RichText::new(format!("{} ({n})", s.tr(t.key()))).size(14.5);
-            if ui.selectable_label(s.library_tab == t, text).clicked() {
-                s.library_tab = t;
+    let tabs: Vec<(LibTab, String)> = LibTab::ALL
+        .into_iter()
+        .map(|t| (t, format!("{} ({})", s.tr(t.key()), items(s, t).len())))
+        .collect();
+    let pad = ui.spacing().button_padding.x * 2.0 + ui.spacing().item_spacing.x;
+    let tabs_w: f32 = tabs
+        .iter()
+        .map(|(_, t)| text_w(ui, t, TAB_TEXT) + pad)
+        .sum();
+    let import = format!("{} {}", icons::FOLDER_PLUS, s.tr("lib-import"));
+    let icon_w = 18.0 + pad;
+    let res = s.resources.dir.is_some();
+    let import_w = if res {
+        text_w(ui, &import, 14.0) + pad + icon_w
+    } else {
+        0.0
+    };
+    let drawer_w = if in_drawer { 2.0 * icon_w } else { 0.0 };
+    let tools_w = drawer_w + import_w + SEARCH_MIN;
+    let avail = ui.available_width();
+    let tab_row = |ui: &mut egui::Ui, s: &mut Shell| {
+        for (t, text) in &tabs {
+            let text = RichText::new(text).size(TAB_TEXT);
+            if ui.selectable_label(s.library_tab == *t, text).clicked() {
+                s.library_tab = *t;
             }
         }
-        ui.add_space(12.0);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if in_drawer {
-                if ui
-                    .add(egui::Button::new("✖").frame(false))
-                    .on_hover_text(s.tr("lib-close"))
-                    .clicked()
-                {
-                    *action = Some(Action::Close);
-                }
-                if ui
-                    .add(egui::Button::new("📌").frame(false))
-                    .on_hover_text(s.tr("lib-pin"))
-                    .clicked()
-                {
-                    *action = Some(Action::Pin);
-                }
-            }
-            let hint = s.tr(match s.library_tab {
-                LibTab::Presets => "presets-search",
-                _ => "effects-search",
-            });
-            let text = match s.library_tab {
-                LibTab::Presets => &mut s.presets_filter,
-                _ => &mut s.effects_filter,
-            };
-            ui.add(
-                egui::TextEdit::singleline(text)
-                    .hint_text(format!("🔍 {hint}"))
-                    .desired_width(ui.available_width().min(320.0)),
-            );
+    };
+    if tabs_w + 12.0 + tools_w <= avail {
+        ui.horizontal(|ui| {
+            tab_row(ui, s);
+            ui.add_space(12.0);
+            tools(ui, s, in_drawer, true, action);
         });
+    } else {
+        ui.horizontal_wrapped(|ui| tab_row(ui, s));
+        let full = drawer_w + import_w + 200.0 <= avail;
+        ui.horizontal(|ui| tools(ui, s, in_drawer, full, action));
+    }
+}
+
+/// The search field and the buttons, from the right; `full`: "Import…" with its name.
+fn tools(
+    ui: &mut egui::Ui,
+    s: &mut Shell,
+    in_drawer: bool,
+    full: bool,
+    action: &mut Option<Action>,
+) {
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        if in_drawer {
+            if ui
+                .add(egui::Button::new(icons::CLOSE).frame(false))
+                .on_hover_text(s.tr("lib-close"))
+                .clicked()
+            {
+                *action = Some(Action::Close);
+            }
+            if ui
+                .add(egui::Button::new(icons::PIN).frame(false))
+                .on_hover_text(s.tr("lib-pin"))
+                .clicked()
+            {
+                *action = Some(Action::Pin);
+            }
+        }
+        if s.resources.dir.is_some() {
+            if ui
+                .add(egui::Button::new(icons::FOLDER_OPEN).frame(false))
+                .on_hover_text(s.tr("lib-res-folder"))
+                .clicked()
+            {
+                *action = Some(Action::Folder);
+            }
+            let label = if full {
+                format!("{} {}", icons::FOLDER_PLUS, s.tr("lib-import"))
+            } else {
+                icons::FOLDER_PLUS.to_string()
+            };
+            if ui
+                .button(label)
+                .on_hover_text(s.tr("lib-import-tip"))
+                .clicked()
+            {
+                *action = Some(Action::Import);
+            }
+        }
+        let hint = s.tr(match s.library_tab {
+            LibTab::Presets => "presets-search",
+            _ => "effects-search",
+        });
+        let text = match s.library_tab {
+            LibTab::Presets => &mut s.presets_filter,
+            _ => &mut s.effects_filter,
+        };
+        ui.add(
+            egui::TextEdit::singleline(text)
+                .hint_text(format!("{} {hint}", icons::SEARCH))
+                .desired_width(ui.available_width().min(320.0)),
+        );
     });
 }
 
@@ -506,7 +710,8 @@ fn category_list(
     if row(ui, current.is_none(), &s.tr("pcat-all"), all.len()) {
         set_category(s, None);
     }
-    for (i, name) in cats.iter().enumerate() {
+    for i in cat_order(s, cats.len()) {
+        let name = &cats[i];
         let n = all.iter().filter(|(c, _)| *c == i).count();
         if let Some(k) = section_heading(s, i) {
             ui.add_space(6.0);
@@ -526,8 +731,39 @@ fn category_list(
 /// The section heading shown before category `i` of the effects list.
 fn section_heading(s: &Shell, i: usize) -> Option<&'static str> {
     (s.library_tab == LibTab::Effects)
-        .then(|| widgets::section_starting(CATEGORIES[i]))
+        .then(|| {
+            CATEGORIES
+                .get(i)
+                .and_then(|c| widgets::section_starting(*c))
+        })
         .flatten()
+}
+
+/// The categories as a drop-down list (in a narrow panel).
+fn category_combo(
+    ui: &mut egui::Ui,
+    s: &mut Shell,
+    cats: &[String],
+    all: &[(usize, Item)],
+    current: Option<usize>,
+) {
+    let name = match current {
+        Some(i) => cats.get(i).cloned().unwrap_or_default(),
+        None => s.tr("pcat-all"),
+    };
+    let n = all
+        .iter()
+        .filter(|(c, _)| current.is_none_or(|i| *c == i))
+        .count();
+    let w = ui.available_width();
+    egui::ComboBox::from_id_salt(("lib-cat", s.library_tab as u8))
+        .width(w)
+        .height(420.0)
+        .selected_text(format!("{name} ({n})"))
+        .show_ui(ui, |ui| {
+            ui.set_min_width(w - 12.0);
+            category_list(ui, s, cats, all, current);
+        });
 }
 
 fn category_chips(ui: &mut egui::Ui, s: &mut Shell, cats: &[String], current: Option<usize>) {
@@ -538,7 +774,8 @@ fn category_chips(ui: &mut egui::Ui, s: &mut Shell, cats: &[String], current: Op
     {
         set_category(s, None);
     }
-    for (i, name) in cats.iter().enumerate() {
+    for i in cat_order(s, cats.len()) {
+        let name = &cats[i];
         if ui.selectable_label(current == Some(i), name).clicked() {
             set_category(s, (current != Some(i)).then_some(i));
         }
@@ -563,8 +800,8 @@ fn tiles(
             let mut shown: Vec<usize> = (0..all.len())
                 .filter(|&i| current.is_none_or(|c| all[i].0 == c))
                 .collect();
-            // Stable by category: in "All" mode each group is one block.
-            shown.sort_by_key(|&i| all[i].0);
+            // Stable by category: in "All" mode each group is one block, own items first.
+            shown.sort_by_key(|&i| (!matches!(all[i].1.kind, Kind::Own(..)), all[i].0));
             if shown.is_empty() {
                 ui.label(RichText::new(s.tr("presets-none-found")).color(theme::TEXT_DIM));
             }
@@ -587,10 +824,11 @@ fn tiles(
                 }
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                    let cell = cell_width(ui.available_width(), 8.0);
                     for &i in &shown[start..end] {
                         let it = &all[i].1;
                         let on = trying.as_deref() == Some(&it.key());
-                        let r = tile(ui, s, it, on);
+                        let r = tile(ui, s, it, on, cell);
                         if r.clicked() || r.double_clicked() {
                             clicked = Some((i, r.double_clicked()));
                         }
@@ -673,7 +911,7 @@ fn bottom_bar(ui: &mut egui::Ui, s: &mut Shell, action: &mut Option<Action>) {
                     *action = Some(Action::Save);
                 }
                 if ui
-                    .button(format!("🎲 {}", s.tr("preset-random")))
+                    .button(format!("{} {}", icons::DICE, s.tr("preset-random")))
                     .on_hover_text(s.tr("preset-random-tip"))
                     .clicked()
                 {
@@ -699,6 +937,17 @@ fn addition(s: &Shell, it: &Item) -> Option<(String, Addition)> {
             ))
         }
         Kind::Lens(_) => None,
+        Kind::Own(fx, i) => {
+            let o = own(s, fx, i)?;
+            let add = match o.layers.as_slice() {
+                [one] if fx => Addition::Layer(Box::new(one.clone())),
+                _ => Addition::Group {
+                    name: o.name.clone(),
+                    layers: o.layers.clone(),
+                },
+            };
+            Some((own_key(fx, i), add))
+        }
         Kind::Style(i) => Some((
             style_key(STYLES[i].key),
             Addition::Style(Box::new((STYLES[i].make)())),
@@ -767,23 +1016,33 @@ fn run(s: &mut Shell, action: Option<Action>, in_drawer: bool) {
         }
         Action::Save => save_preset(s),
         Action::Load => load_preset(s),
+        Action::Import => s.import_resources(),
+        Action::Folder => {
+            if let Some(d) = &s.resources.dir {
+                crate::resources::show_folder(d);
+            }
+        }
     }
 }
 
 fn save_preset(s: &mut Shell) {
     let Some(t) = s.tab() else { return };
     let json = Preset::from_layers(PresetKind::Stack, &t.doc.layers).to_json();
-    let Some(path) = rfd::FileDialog::new()
+    let mut dlg = rfd::FileDialog::new()
         .add_filter(s.tr("dlg-preset"), &["gcpreset"])
-        .set_file_name("preset.gcpreset")
-        .save_file()
-    else {
+        .set_file_name("preset.gcpreset");
+    // Saved among the own presets, they show up under "Mine".
+    if let Some(d) = s.resources.sub(crate::resources::PRESETS) {
+        dlg = dlg.set_directory(d);
+    }
+    let Some(path) = dlg.save_file() else {
         return;
     };
     match std::fs::write(&path, json) {
         Ok(()) => {
             let m = s.tr1("msg-saved", "file", path.display().to_string());
             s.notify(m, false);
+            s.reload_resources();
         }
         Err(e) => {
             let m = s.i18n.tr_args(

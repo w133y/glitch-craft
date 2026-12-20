@@ -156,7 +156,7 @@ const fn meta(
     EffectMeta {
         id,
         name,
-        category: Category::ErrorDiffusion,
+        category: Category::Dither,
         description,
         features: Features::ALL,
         controls,

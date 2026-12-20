@@ -90,6 +90,10 @@ pub enum Control {
     File {
         kind: FileKind,
     },
+    /// Tone bands (see `crate::bands`): text `start:shape:size:width;…`.
+    Bands {
+        default: &'static str,
+    },
 }
 
 /// What a `File` control picks.
@@ -201,6 +205,14 @@ pub const fn text(
         },
     }
 }
+pub const fn bands(id: &'static str, label: &'static str, default: &'static str) -> ControlDef {
+    ControlDef {
+        id,
+        label,
+        unit: Unit::Plain,
+        control: Control::Bands { default },
+    }
+}
 pub const fn file(id: &'static str, label: &'static str, kind: FileKind) -> ControlDef {
     ControlDef {
         id,
@@ -234,9 +246,9 @@ impl ControlDef {
         match self.control {
             Control::Slider { default, .. } | Control::Dial { default } => ParamValue::Num(default),
             Control::Toggle { default } => ParamValue::Bool(default),
-            Control::Dropdown { default, .. } | Control::Text { default, .. } => {
-                ParamValue::Text(default.to_string())
-            }
+            Control::Dropdown { default, .. }
+            | Control::Text { default, .. }
+            | Control::Bands { default } => ParamValue::Text(default.to_string()),
             Control::File { .. } => ParamValue::Text(String::new()),
         }
     }
@@ -257,7 +269,7 @@ impl ControlDef {
             }
             (Control::Toggle { .. }, Some(ParamValue::Bool(b))) => ParamValue::Bool(*b),
             (Control::Dropdown { options, .. }, Some(ParamValue::Text(t)))
-                if options.contains(&t.as_str()) =>
+                if options.contains(&t.as_str()) || own_shape(options, t) =>
             {
                 ParamValue::Text(t.clone())
             }
@@ -265,9 +277,21 @@ impl ControlDef {
                 ParamValue::Text(t.chars().take(max_len).collect())
             }
             (Control::File { .. }, Some(ParamValue::Text(t))) => ParamValue::Text(t.clone()),
+            (Control::Bands { .. }, Some(ParamValue::Text(t))) => {
+                ParamValue::Text(crate::bands::sanitize(t))
+            }
             _ => self.default_value(),
         }
     }
+}
+
+/// A shape list (it offers the circle) also takes the user's own SVG shapes, `svg:<name>`:
+/// they live in a folder the list cannot know about.
+fn own_shape(options: &[&str], v: &str) -> bool {
+    options.contains(&"circle")
+        && v.strip_prefix("svg:").is_some_and(|s| {
+            !s.is_empty() && s.len() <= 64 && !s.starts_with('.') && !s.contains(['/', '\\', ':'])
+        })
 }
 
 pub fn defaults(defs: &[ControlDef]) -> ParamMap {
@@ -307,6 +331,26 @@ pub fn rescale(defs: &[ControlDef], p: &mut ParamMap, k: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shape_lists_keep_own_svg_shapes() {
+        let defs = [
+            dropdown("shape", "Shape", &["circle", "heart"], "circle"),
+            dropdown("mode", "Mode", &["a", "b"], "a"),
+        ];
+        let p = |shape: &str, mode: &str| {
+            sanitize(
+                &defs,
+                &ParamMap::default().with("shape", shape).with("mode", mode),
+            )
+        };
+        let s = p("svg:my star", "svg:x");
+        assert_eq!(s.text("shape"), "svg:my star");
+        assert_eq!(s.text("mode"), "a", "only shape lists take them");
+        for bad in ["svg:", "svg:../x", "svg:a/b", "svg:.hidden", "png:x"] {
+            assert_eq!(p(bad, "a").text("shape"), "circle", "{bad}");
+        }
+    }
 
     #[test]
     fn typed_values_may_go_past_the_slider_for_speeds_angles_and_sizes() {

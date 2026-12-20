@@ -243,7 +243,7 @@ fn rgb(c: Rgb) -> C3 {
     [c.0 as f32 / 255.0, c.1 as f32 / 255.0, c.2 as f32 / 255.0]
 }
 
-fn gradient(stops: &[(f32, Rgb)], t: f32) -> C3 {
+pub(crate) fn gradient(stops: &[(f32, Rgb)], t: f32) -> C3 {
     let mut s: Vec<(f32, Rgb)> = stops.to_vec();
     s.sort_by(|a, b| a.0.total_cmp(&b.0));
     let Some(first) = s.first() else {
@@ -291,7 +291,14 @@ fn bbox(a: &Plane) -> (f32, f32, f32, f32) {
 }
 
 /// The linear / radial gradient parameter within the bounding box.
-fn grad_t(b: (f32, f32, f32, f32), x: f32, y: f32, angle: f32, radial: bool, scale: f32) -> f32 {
+pub(crate) fn grad_t(
+    b: (f32, f32, f32, f32),
+    x: f32,
+    y: f32,
+    angle: f32,
+    radial: bool,
+    scale: f32,
+) -> f32 {
     let (cx, cy) = ((b.0 + b.2) / 2.0, (b.1 + b.3) / 2.0);
     let (hw, hh) = (((b.2 - b.0) / 2.0).max(1.0), ((b.3 - b.1) / 2.0).max(1.0));
     let (u, v) = ((x - cx) / scale, (y - cy) / scale);

@@ -39,6 +39,25 @@
     <display_length compare="ge">960</display_length>
   </requires>
   <releases>
+    <release version="1.3.0" date="2026-12-20">
+      <description>
+        <p>Editing works the way it does in Photoshop: a Select menu, new, add,
+          subtract and intersect selections, Delete clears the selected area,
+          Ctrl+J makes a layer of it, a pixel eraser, flip and rotate of layers
+          from the right-click menu. Effects can be kept to one picture, and
+          turned pictures keep their outline. New shape, paint bucket and
+          eyedropper tools and a colour layer. Library previews show the effect
+          on the whole picture as it looks.</p>
+        <p>A pencil and a brush that paint on the effect's own grid, layer
+          thumbnails that show what each layer holds, faster redraws after a
+          stroke, keyframe curves that bend where you drag them, and a New
+          Document window with recent sizes. Tools can be moved and grouped on
+          the panel, and a Settings window covers the interface, the canvas,
+          performance and file defaults. The new Formula effect runs a few
+          lines of your own code for every pixel, and formulas can be shared as
+          .gceffect files. The dithering effects are now one category.</p>
+      </description>
+    </release>
     <release version="1.2.0" date="2026-12-12">
       <description>
         <p>Now on Linux and macOS, under the GPL. New Dirt &amp; Wear effects,

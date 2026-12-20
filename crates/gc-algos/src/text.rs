@@ -1,9 +1,10 @@
-//! "Text and symbols": ASCII (symbols by brightness or a phrase) and "Custom shape" (a symbol, emoji
-//! or PNG in each cell). Glyphs — `ab_glyph`; the built-in monospace Hack font and
+//! "Text and symbols": ASCII (symbols by brightness or a phrase), "Custom shape" (a symbol, emoji
+//! or PNG in each cell) and "Tone shapes" (a shape per tone band). Glyphs — `ab_glyph`; the built-in monospace Hack font and
 //! Noto Emoji — from the egui fonts. `ascii_grid` is shared by rendering and export.
+use crate::motion::shapes::shape_sd;
 use crate::{Category, Effect, EffectCtx, EffectMeta, Features};
 use ab_glyph::{Font, FontArc, PxScale, ScaleFont};
-use gc_core::params::{dropdown, file, slider, text, toggle};
+use gc_core::params::{bands, dial, dropdown, file, slider, text, toggle};
 use gc_core::{FileKind, Image, ParamMap};
 use gc_palette::{Palette, Rgb};
 use rayon::prelude::*;
@@ -175,7 +176,8 @@ fn glyph_fit(main: &FontArc, ch: char, size: u32) -> Bitmap {
 
 type StampCache = HashMap<(String, u32), Option<Bitmap>>;
 
-/// A PNG as a stamp: transparency, or dark areas without it (cached by path).
+/// A picture as a stamp: an SVG by its shape; a PNG by transparency, or dark areas without it
+/// (cached by path).
 fn image_stamp(path: &str, size: u32) -> Option<Bitmap> {
     if path.is_empty() {
         return None;
@@ -185,6 +187,15 @@ fn image_stamp(path: &str, size: u32) -> Option<Bitmap> {
     let mut c = cache.lock().unwrap_or_else(|e| e.into_inner());
     c.entry((path.to_string(), size))
         .or_insert_with(|| {
+            if path.to_ascii_lowercase().ends_with(".svg") {
+                let text = std::fs::read_to_string(path).ok()?;
+                let data = crate::svg::rasterize(&text, size).ok()?;
+                return Some(Bitmap {
+                    w: size,
+                    h: size,
+                    data,
+                });
+            }
             let img = image::open(path).ok()?.to_rgba8();
             let img =
                 image::imageops::resize(&img, size, size, image::imageops::FilterType::Triangle);
@@ -252,6 +263,40 @@ struct GlyphShape {
     mean: f32,
 }
 
+/// The first character standing for an own SVG shape in the ASCII set "my-shapes" (the
+/// Private Use Area: no text uses it).
+const OWN_GLYPH: u32 = 0xE000;
+/// At most this many own shapes in one set.
+const OWN_GLYPHS: usize = 64;
+
+/// The "my-shapes" set: a space and a character per own SVG shape.
+fn own_glyph_set() -> Vec<char> {
+    let n = crate::motion::shapes::user_shapes().len().min(OWN_GLYPHS);
+    std::iter::once(' ')
+        .chain((0..n as u32).filter_map(|i| char::from_u32(OWN_GLYPH + i)))
+        .collect()
+}
+
+/// A cell of the ASCII effect: an own shape fitted into it, or a font glyph.
+fn ascii_cell(main: &FontArc, ch: char, w: u32, h: u32) -> Bitmap {
+    let i = (ch as u32).wrapping_sub(OWN_GLYPH) as usize;
+    let own = crate::motion::shapes::user_shapes();
+    let Some(name) = (i < OWN_GLYPHS).then(|| own.get(i)).flatten() else {
+        return glyph_cell(main, ch, w, h);
+    };
+    // The shape's [-1, 1] square fills 92% of the cell's shorter side.
+    let half = w.min(h) as f32 * 0.46;
+    let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
+    let data = (0..w * h)
+        .map(|k| {
+            let u = ((k % w) as f32 + 0.5 - cx) / half;
+            let v = (cy - (k / w) as f32 - 0.5) / half;
+            (0.5 - crate::motion::shapes::shape_sd(name, u, v) * half).clamp(0.0, 1.0)
+        })
+        .collect();
+    Bitmap { w, h, data }
+}
+
 /// The glyph shapes of a set (no repeats), normalised by the real coverage in the font: the lightest
 /// has mean 0, the densest — 1 (the tone does not depend on the order of characters in the set).
 fn glyph_shapes(font: &FontArc, set: &[char], cw: u32, ch: u32, smooth: bool) -> Vec<GlyphShape> {
@@ -260,7 +305,7 @@ fn glyph_shapes(font: &FontArc, set: &[char], cw: u32, ch: u32, smooth: bool) ->
         .iter()
         .filter(|c| seen.insert(**c))
         .map(|&c| {
-            let bm = glyph_cell(font, c, cw, ch);
+            let bm = ascii_cell(font, c, cw, ch);
             let mut v = [0.0f32; NS];
             for (j, item) in v.iter_mut().enumerate() {
                 let ((x0, x1), (y0, y1)) = (part(cw, SX, j % SX), part(ch, SY, j / SX));
@@ -629,6 +674,12 @@ fn hash(seed: u64, a: u32, b: u32, k: u32) -> f32 {
     ((z ^ (z >> 31)) >> 11) as f32 / (1u64 << 53) as f32
 }
 
+/// The glyph cell of the ASCII effect for its `cellSize`.
+fn ascii_glyph(p: &ParamMap) -> (u32, u32) {
+    let font = custom_font(p.text("font")).unwrap_or_else(|| builtin_mono().clone());
+    cell_metrics(&font, p.num("cellSize").round().max(2.0) as u32)
+}
+
 /// The ASCII grid for a picture (after "before effect").
 pub fn ascii_grid(img: &Image, p: &ParamMap, pal: &Palette) -> Grid {
     ascii_grid_at(img, p, pal, 1.0)
@@ -638,8 +689,8 @@ pub fn ascii_grid(img: &Image, p: &ParamMap, pal: &Palette) -> Grid {
 /// (`cellSize` already enlarged): symbols are chosen by their look at the 1× size, so a
 /// larger render picks the same characters.
 pub fn ascii_grid_at(img: &Image, p: &ParamMap, pal: &Palette, k: f32) -> Grid {
+    let (gw, gh) = ascii_glyph(p);
     let font = custom_font(p.text("font")).unwrap_or_else(|| builtin_mono().clone());
-    let (gw, gh) = cell_metrics(&font, p.num("cellSize").round().max(2.0) as u32);
     let base = (p.num("cellSize") / k as f64).round().max(2.0) as u32;
     let (sw, sh) = if k == 1.0 {
         (gw, gh)
@@ -651,6 +702,7 @@ pub fn ascii_grid_at(img: &Image, p: &ParamMap, pal: &Palette, k: f32) -> Grid {
     let (bg, bright_bg, bg_col) = background(p, pal);
     let set: Vec<char> = match p.text("charset") {
         "custom" if !p.text("chars").is_empty() => p.text("chars").chars().collect(),
+        "my-shapes" if !crate::motion::shapes::user_shapes().is_empty() => own_glyph_set(),
         name => CHARSETS
             .iter()
             .find(|c| c.0 == name)
@@ -1087,6 +1139,7 @@ pub fn control_shown(effect: &str, control: &str, p: &ParamMap) -> bool {
         ("shape-grid", "symbol") => p.text("source") != "image",
         ("shape-grid", "image") => p.text("source") == "image",
         ("shape-grid", "minSize") => p.flag("sizeByBrightness"),
+        ("tone-shapes", "featherPattern") => p.num("feather") > 0.0,
         ("led-screen", c) => crate::motion::led_control_shown(c, p),
         ("floating-shapes", c) => crate::motion::floating_control_shown(c, p),
         ("ornaments", c) => crate::motion::ornament_control_shown(c, p),
@@ -1125,7 +1178,13 @@ static ASCII_META: EffectMeta = EffectMeta {
             "charset",
             "Charset",
             &[
-                "standard", "detailed", "blocks", "binary", "dense", "custom",
+                "standard",
+                "detailed",
+                "blocks",
+                "binary",
+                "dense",
+                "custom",
+                "my-shapes",
             ],
             "standard",
         ),
@@ -1160,6 +1219,10 @@ static ASCII_META: EffectMeta = EffectMeta {
 };
 
 impl Effect for Ascii {
+    fn cell(&self, p: &ParamMap) -> Option<(u32, u32)> {
+        let (gw, gh) = ascii_glyph(p);
+        Some(pitch(p, gw, gh))
+    }
     fn meta(&self) -> &EffectMeta {
         &ASCII_META
     }
@@ -1183,7 +1246,7 @@ impl Effect for Ascii {
         for c in &grid.cells {
             glyphs
                 .entry(c.ch)
-                .or_insert_with(|| glyph_cell(&font, c.ch, gw * o, gh * o));
+                .or_insert_with(|| ascii_cell(&font, c.ch, gw * o, gh * o));
         }
         let (of, hw, hh) = (o as f32, (gw * o) as f32 / 2.0, (gh * o) as f32 / 2.0);
         paint(img, &grid, p.flag("smooth"), &lay, &|cell, u, v| {
@@ -1243,6 +1306,10 @@ static SHAPE_META: EffectMeta = EffectMeta {
 const STAMP: u32 = 128;
 
 impl Effect for ShapeGrid {
+    fn cell(&self, p: &ParamMap) -> Option<(u32, u32)> {
+        let cell = p.num("cellSize").round().max(2.0) as u32;
+        Some(pitch(p, cell, cell))
+    }
     fn meta(&self) -> &EffectMeta {
         &SHAPE_META
     }
@@ -1300,6 +1367,192 @@ impl Effect for ShapeGrid {
             }
             let k = STAMP as f32 / (size * cf);
             stamp.sample(u * k + STAMP as f32 / 2.0, v * k + STAMP as f32 / 2.0) * alpha
+        })
+    }
+}
+
+// ---------- Tone shapes ----------
+
+pub struct ToneShapes;
+
+/// Ready-made shape sets for the tone bands, from the darkest band to the lightest.
+const TONE_SETS: &[&str] = &[
+    "custom",
+    "geometric",
+    "dots",
+    "hatching",
+    "stars",
+    "halloween",
+    "pixel",
+];
+
+fn tone_set(set: &str) -> Option<&'static [&'static str]> {
+    Some(match set {
+        "geometric" => &["triangle", "diamond", "hexagon", "octagon", "square"],
+        "dots" => &["circle"],
+        "hatching" => &["slash", "cross", "hash", "square"],
+        "stars" => &["sparkle", "star4", "star", "star6"],
+        "halloween" => &["bat", "ghost", "skull", "pumpkin"],
+        "pixel" => &["plus", "pixel-heart", "square"],
+        _ => return None,
+    })
+}
+
+/// The shape of each band: its own, or — with a shape set — the set spread over the bands
+/// that are not empty (darker bands take the first shapes).
+fn band_shapes(bands: &[gc_core::bands::Band], set: &str) -> Vec<String> {
+    let Some(list) = tone_set(set) else {
+        return bands.iter().map(|b| b.shape.clone()).collect();
+    };
+    let filled = bands.iter().filter(|b| b.shape != "none").count().max(1);
+    let mut j = 0;
+    bands
+        .iter()
+        .map(|b| {
+            if b.shape == "none" {
+                return b.shape.clone();
+            }
+            let s = list[(j * list.len() / filled).min(list.len() - 1)];
+            j += 1;
+            s.to_string()
+        })
+        .collect()
+}
+
+/// Ordered (Bayer 4×4) thresholds for feathering the band boundaries.
+const BAYER4: [f32; 16] = [
+    0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0,
+];
+
+static TONE_META: EffectMeta = EffectMeta {
+    id: "tone-shapes",
+    name: "Tone Shapes",
+    category: Category::Text,
+    description: "Splits the tones into bands and draws each band with its own shape, size and width.",
+    features: Features {
+        palette: true,
+        depth: true,
+        dpi: false,
+        lum: false,
+    },
+    controls: &[
+        bands("bands", "Tone Bands", gc_core::bands::DEFAULT),
+        dropdown("shapeSet", "Shape Set", TONE_SETS, "custom"),
+        slider("feather", "Feather", 0.0, 100.0, 1.0, 35.0),
+        dropdown(
+            "featherPattern",
+            "Feather Pattern",
+            &["ordered", "scatter"],
+            "ordered",
+        ),
+        toggle("invert", "Invert Tones", false),
+        slider("cellSize", "Cell Size", 4.0, 96.0, 1.0, 14.0).px(),
+        slider("shapeSize", "Shape Size", 10.0, 200.0, 1.0, 100.0),
+        slider("toneScaling", "Tone Scaling", 0.0, 100.0, 1.0, 0.0),
+        dropdown("layout", "Layout", &["grid", "brick", "honeycomb"], "grid"),
+        dial("rotation", "Rotation", 0.0),
+        slider("rotationJitter", "Rotation Jitter", 0.0, 180.0, 1.0, 0.0),
+        slider("scatter", "Scatter", 0.0, 100.0, 1.0, 0.0),
+        dropdown("color", "Color", &["palette", "image", "mono"], "palette"),
+        dropdown(
+            "background",
+            "Background",
+            &["palette", "black", "white", "dimmed"],
+            "palette",
+        ),
+        slider("contrast", "Contrast", 20.0, 300.0, 1.0, 100.0),
+        toggle("smooth", "Smooth Edges", false),
+    ],
+};
+
+impl Effect for ToneShapes {
+    fn cell(&self, p: &ParamMap) -> Option<(u32, u32)> {
+        // Brick and honeycomb rows are shifted: not one grid.
+        let cell = p.num("cellSize").round().max(2.0) as u32;
+        (p.text("layout") == "grid").then_some((cell, cell))
+    }
+    fn meta(&self) -> &EffectMeta {
+        &TONE_META
+    }
+
+    fn apply(&self, img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image {
+        if img.width() == 0 || img.height() == 0 {
+            return img.clone();
+        }
+        let bands = gc_core::bands::parse(p.text("bands"));
+        let shapes = band_shapes(&bands, p.text("shapeSet"));
+        let cell = p.num("cellSize").round().max(2.0) as u32;
+        let layout = p.text("layout");
+        // Honeycomb rows sit closer, as hexagons do.
+        let row = if layout == "honeycomb" {
+            ((cell as f32 * 0.866).round() as u32).max(1)
+        } else {
+            cell
+        };
+        let (cols, rows, stats) = cell_stats(img, cell, row);
+        let pal = ctx.palette;
+        let (bg, bright_bg, bg_col) = background(p, pal);
+        let feather = (p.num("feather") / 100.0) as f32 * 80.0;
+        let scatter = p.text("featherPattern") == "scatter";
+        let cells = stats
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let (cx, cy) = (i as u32 % cols, i as u32 / cols);
+                let t = density(p, *c, bright_bg);
+                // Near a band boundary some cells take the neighbouring band.
+                let r = if scatter {
+                    hash(ctx.seed, cx, cy, 11) - 0.5
+                } else {
+                    (BAYER4[((cy % 4) * 4 + cx % 4) as usize] + 0.5) / 16.0 - 0.5
+                };
+                let band =
+                    gc_core::bands::band_at(&bands, (t * 255.0 + r * feather).clamp(0.0, 255.0));
+                Cell {
+                    ch: char::from(b'0' + band as u8),
+                    fg: ink(p, pal, *c, bright_bg, bg_col),
+                    density: t,
+                }
+            })
+            .collect();
+        let grid = Grid {
+            cols,
+            rows,
+            cell_w: cell,
+            cell_h: row,
+            glyph_w: cell,
+            glyph_h: cell,
+            cells,
+            bg,
+        };
+        let cf = cell as f32;
+        let mut lay = Layout::new(p, ctx.seed, (cell, row), (cf, cf));
+        lay.scale = (p.num("shapeSize") / 100.0).max(0.01) as f32;
+        lay.rot_rand = (p.num("rotationJitter") as f32).to_radians();
+        lay.off_rand = (p.num("scatter") / 100.0) as f32;
+        lay.row_shift = if layout == "grid" { 0.0 } else { 0.5 };
+        lay.grow = bands
+            .iter()
+            .map(|b| b.size / 100.0 * (b.width / 100.0).max(1.0))
+            .fold(0.01, f32::max);
+        let ts = (p.num("toneScaling") / 100.0) as f32;
+        let scale = lay.scale;
+        paint(img, &grid, p.flag("smooth"), &lay, &|c, u, v| {
+            let i = (c.ch as u32).wrapping_sub('0' as u32) as usize;
+            let (Some(b), Some(name)) = (bands.get(i), shapes.get(i)) else {
+                return 0.0;
+            };
+            if name == "none" {
+                return 0.0;
+            }
+            let k = 1.0 - ts + ts * (0.25 + 0.75 * c.density);
+            let hy = cf * 0.5 * b.size / 100.0 * k;
+            let hx = hy * b.width / 100.0;
+            if hy < 0.05 {
+                return 0.0;
+            }
+            // The distance in output pixels → anti-aliased coverage.
+            0.5 - shape_sd(name, u / hx, -v / hy) * hx.min(hy) * scale
         })
     }
 }
@@ -1690,6 +1943,136 @@ mod tests {
             .with("image", png.display().to_string().as_str());
         let out2 = ShapeGrid.apply(&grad(320, 32), &ctx, &p2);
         assert_ne!(out2, out);
+        // An SVG stamp: the same square drawn as a vector.
+        let svg = dir.join("sq.svg");
+        std::fs::write(
+            &svg,
+            r#"<svg viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8"/></svg>"#,
+        )
+        .unwrap();
+        let p3 = p2.clone().with("image", svg.display().to_string().as_str());
+        let out3 = ShapeGrid.apply(&grad(320, 32), &ctx, &p3);
+        assert_ne!(out3, out);
+        let diff = out3
+            .pixels()
+            .zip(out2.pixels())
+            .filter(|(a, b)| a[0].abs_diff(b[0]) > 64)
+            .count();
+        assert!(
+            diff < 320 * 32 / 20,
+            "the SVG square looks like the PNG one: {diff}"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn ascii_draws_own_svg_shapes_as_its_characters() {
+        let _one = crate::motion::shapes::TEST_USER_DIR
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("gc-ascii-own-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("full.svg"),
+            r#"<svg viewBox="0 0 2 2"><rect width="2" height="2"/></svg>"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("dot.svg"),
+            r#"<svg viewBox="0 0 8 8"><circle cx="4" cy="4" r="2.5"/></svg>"#,
+        )
+        .unwrap();
+        crate::motion::shapes::set_user_dir(Some(dir.clone()));
+        let pal = pal();
+        let p = defaults(ASCII_META.controls).with("charset", "my-shapes");
+        let g = ascii_grid(&grad(240, 48), &p, &pal);
+        let own: Vec<char> = (0..2)
+            .filter_map(|i| char::from_u32(OWN_GLYPH + i))
+            .collect();
+        assert!(g.cells.iter().all(|c| c.ch == ' ' || own.contains(&c.ch)));
+        let used: Vec<char> = g.cells.iter().map(|c| c.ch).collect();
+        assert!(
+            own.iter().all(|o| used.contains(o)),
+            "both are used: {used:?}"
+        );
+        // The cell of the full square is all ink; the dot's is mostly empty.
+        let font = builtin_mono().clone();
+        let full = ascii_cell(&font, own[1], 10, 16);
+        let dot = ascii_cell(&font, own[0], 10, 16);
+        let ink = |b: &Bitmap| b.data.iter().sum::<f32>();
+        assert!(
+            ink(&full) > 80.0 && ink(&dot) < 50.0,
+            "{} {}",
+            ink(&full),
+            ink(&dot)
+        );
+        // Without own shapes the set falls back to the standard characters.
+        crate::motion::shapes::set_user_dir(None);
+        let g = ascii_grid(&grad(240, 48), &p, &pal);
+        assert!(g.cells.iter().all(|c| CHARSETS[0].1.contains(c.ch)));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn tone_bands_pick_shapes_and_feathering_mixes_the_boundary() {
+        let pal = pal();
+        let ctx = EffectCtx {
+            palette: &pal,
+            seed: 5,
+            phase: 0.0,
+            accel: None,
+            scale: 1.0,
+            objects: None,
+            probe: None,
+        };
+        // Dark on the left, light on the right; the dark band is empty, the light one squares.
+        let img = Image::from_fn(160, 40, |x, _| {
+            let v = if x < 80 { 30 } else { 220 };
+            image::Rgba([v, v, v, 255])
+        });
+        let p = defaults(TONE_META.controls)
+            .with("bands", "0:none;128:square")
+            .with("background", "black")
+            .with("color", "mono")
+            .with("cellSize", 10.0)
+            .with("feather", 0.0);
+        let out = ToneShapes.apply(&img, &ctx, &p);
+        let lit = |x0: u32, x1: u32| {
+            (x0..x1)
+                .flat_map(|x| (0..40).map(move |y| (x, y)))
+                .filter(|&(x, y)| out.get_pixel(x, y)[0] > 128)
+                .count()
+        };
+        assert_eq!(lit(0, 80), 0, "the dark band stays empty");
+        assert_eq!(lit(80, 160), 80 * 40, "full squares tile the light half");
+        // Inverted tones swap the halves.
+        let inv = ToneShapes.apply(&img, &ctx, &p.clone().with("invert", true));
+        assert_eq!(inv.get_pixel(10, 10)[0], 255);
+        assert_eq!(inv.get_pixel(150, 10)[0], 0);
+        // A mid grey near the boundary: without feathering one band, with it both.
+        let grey = Image::from_pixel(160, 40, image::Rgba([120, 120, 120, 255]));
+        let filled = |p: &ParamMap| {
+            let o = ToneShapes.apply(&grey, &ctx, p);
+            o.pixels().filter(|px| px[0] > 128).count()
+        };
+        assert_eq!(filled(&p), 0);
+        let mixed = filled(&p.clone().with("feather", 100.0));
+        assert!(mixed > 0 && mixed < 160 * 40, "{mixed}");
+        // A shape set replaces the shapes but keeps empty bands empty.
+        let b = gc_core::bands::parse("0:none;50:circle;150:circle;200:circle");
+        assert_eq!(
+            band_shapes(&b, "stars"),
+            ["none", "sparkle", "star4", "star"]
+        );
+        assert_eq!(
+            band_shapes(&b, "custom"),
+            ["none", "circle", "circle", "circle"]
+        );
+        assert!(
+            TONE_SETS[1..]
+                .iter()
+                .flat_map(|s| tone_set(s).unwrap())
+                .all(|s| crate::motion::shapes::SHAPES.contains(s))
+        );
     }
 }

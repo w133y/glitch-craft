@@ -36,6 +36,42 @@ impl Default for EffectSettings {
     }
 }
 
+/// The parameters as the effect sees them (sanitized, sized for the work image), how many
+/// times the work image is reduced, and the effect's own scale.
+fn prepared(effect: &dyn Effect, s: &EffectSettings, params: &ParamMap) -> (ParamMap, u32, f32) {
+    let m = effect.meta();
+    let mut p = sanitize(m.controls, params);
+    let res = if s.res_scale.is_finite() && s.res_scale > 0.0 {
+        s.res_scale
+    } else {
+        1.0
+    };
+    let dpi = if m.features.dpi {
+        s.dpi_scale.clamp(1, 16)
+    } else {
+        1
+    };
+    // A "pixel" of several pixels grows with the image, so the effect itself sees
+    // about the same picture; a 1-pixel effect works on the larger image.
+    let scale = if dpi > 1 {
+        ((dpi as f32 * res).round() as u32).max(1)
+    } else {
+        1
+    };
+    let k = res * dpi as f32 / scale as f32;
+    params::rescale(m.controls, &mut p, k as f64);
+    (p, scale, k)
+}
+
+/// The cell the effect draws in on the full-size image (its symbols, blocks, or "pixels" of
+/// several pixels), on a grid from the top left corner; `None` — single pixels.
+pub fn cell_size(effect: &dyn Effect, s: &EffectSettings, params: &ParamMap) -> Option<(u32, u32)> {
+    let (p, scale, _) = prepared(effect, s, params);
+    let (w, h) = effect.cell(&p).unwrap_or((1, 1));
+    let (w, h) = (w.max(1) * scale, h.max(1) * scale);
+    (w > 1 || h > 1).then_some((w, h))
+}
+
 pub fn run(effect: &dyn Effect, src: &Image, s: &EffectSettings, params: &ParamMap) -> Image {
     run_with(effect, src, s, params, None)
 }
@@ -60,32 +96,13 @@ pub fn run_probed(
     accel: Option<&dyn crate::Accel>,
     probe: Option<&std::sync::Mutex<Vec<crate::ObjHit>>>,
 ) -> Image {
+    let (p, scale, k) = prepared(effect, s, params);
     let m = effect.meta();
-    let mut p = sanitize(m.controls, params);
     let pal = if m.features.depth {
         s.palette.reduced(s.color_depth.clamp(2, 256))
     } else {
         s.palette.clone()
     };
-    let res = if s.res_scale.is_finite() && s.res_scale > 0.0 {
-        s.res_scale
-    } else {
-        1.0
-    };
-    let dpi = if m.features.dpi {
-        s.dpi_scale.clamp(1, 16)
-    } else {
-        1
-    };
-    // A "pixel" of several pixels grows with the image, so the effect itself sees
-    // about the same picture; a 1-pixel effect works on the larger image.
-    let scale = if dpi > 1 {
-        ((dpi as f32 * res).round() as u32).max(1)
-    } else {
-        1
-    };
-    let k = res * dpi as f32 / scale as f32;
-    params::rescale(m.controls, &mut p, k as f64);
     let mut work = if scale > 1 {
         util::downscale_box(src, scale)
     } else {

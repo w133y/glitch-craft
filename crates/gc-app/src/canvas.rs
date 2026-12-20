@@ -94,8 +94,15 @@ impl View {
     }
 }
 
-pub fn checker_texture(ctx: &egui::Context) -> TextureHandle {
-    let (a, b) = (Color32::from_gray(0x9c), Color32::from_gray(0x6c));
+/// The checkerboard under transparency (`Plain` — the canvas colour `bg`).
+pub fn checker_texture(
+    ctx: &egui::Context,
+    style: crate::settings::Checker,
+    bg: Color32,
+) -> TextureHandle {
+    let (a, b) = style.grays().map_or((bg, bg), |(a, b)| {
+        (Color32::from_gray(a), Color32::from_gray(b))
+    });
     let img = egui::ColorImage::new([2, 2], vec![a, b, b, a]);
     ctx.load_texture(
         "checker",
@@ -131,6 +138,13 @@ pub struct CanvasInput<'a> {
     pub rotation: f32,
     /// A copy exactly the on-screen size (physical pixels) at zoom < 100 %.
     pub display: Option<&'a TextureHandle>,
+    /// Around the picture.
+    pub bg: Color32,
+    /// A checkerboard cell, points.
+    pub checker_cell: f32,
+    /// The wheel zooms (otherwise it scrolls, and Ctrl + wheel zooms); how fast.
+    pub wheel_zooms: bool,
+    pub zoom_speed: f32,
 }
 
 /// A texture in rectangle `rect`, rotated by `deg`° around its centre.
@@ -155,21 +169,32 @@ pub fn show(
 ) -> egui::Response {
     let (canvas, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
     let painter = ui.painter_at(canvas);
-    painter.rect_filled(canvas, 0.0, theme::CANVAS);
+    painter.rect_filled(canvas, 0.0, input.bg);
     let resized = view
         .fitted_to
         .is_some_and(|sz| (sz - canvas.size()).length() > 0.5);
     if (view.fit_pending || resized) && canvas.width() > 1.0 {
         view.fit(canvas, img_size);
     }
-    // Navigation: the wheel zooms to the cursor; dragging with the middle button or in hand mode pans.
+    // Navigation: the wheel zooms to the cursor (or scrolls, Ctrl + wheel zooming); dragging
+    // with the middle button or in hand mode pans.
     if resp.hovered() {
-        let (scroll, pointer) = ui.input(|i| (i.smooth_scroll_delta.y, i.pointer.hover_pos()));
-        if scroll != 0.0
-            && let Some(p) = pointer
-        {
-            let factor = (scroll / 200.0).exp();
-            view.zoom_at(view.zoom * factor, p, canvas);
+        let (scroll, zoom, pointer) =
+            ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta(), i.pointer.hover_pos()));
+        if let Some(p) = pointer {
+            // A touchpad pinch comes as Ctrl + wheel too: it always zooms.
+            let factor = if input.wheel_zooms {
+                (scroll.y / 200.0 * input.zoom_speed).exp() * zoom.powf(input.zoom_speed)
+            } else {
+                if scroll != Vec2::ZERO {
+                    view.pan += scroll;
+                    view.fitted_to = None;
+                }
+                zoom.powf(input.zoom_speed)
+            };
+            if factor != 1.0 {
+                view.zoom_at(view.zoom * factor, p, canvas);
+            }
         }
     }
     let middle = ui.input(|i| i.pointer.middle_down());
@@ -180,8 +205,8 @@ pub fn show(
         }
     }
     let r = view.image_rect(canvas, img_size);
-    // Checkerboard: an 8 screen pixel cell.
-    let uv = Rect::from_min_size(Pos2::ZERO, r.size() / 16.0);
+    // Checkerboard: two cells per texture repeat.
+    let uv = Rect::from_min_size(Pos2::ZERO, r.size() / (2.0 * input.checker_cell.max(1.0)));
     if input.rotation != 0.0 {
         rotated_image(&painter, checker.id(), r, uv, input.rotation);
         if let Some(t0) = textures.first() {
@@ -246,7 +271,7 @@ pub fn show(
         painter.text(
             knob,
             egui::Align2::CENTER_CENTER,
-            "⏴⏵",
+            crate::ui::icons::COMPARE_HANDLE,
             egui::FontId::proportional(11.0),
             Color32::WHITE,
         );

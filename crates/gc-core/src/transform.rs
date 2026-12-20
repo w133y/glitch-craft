@@ -402,6 +402,7 @@ fn layers(ls: &mut [Layer], t: Transform, w: u32, h: u32) {
     ];
     let flip = matches!(t, Transform::FlipH | Transform::FlipV);
     for l in ls {
+        layers(&mut l.filters, t, w, h);
         if let Some(m) = &mut l.mask {
             *m = mask(m, t, w, h);
         }
@@ -437,23 +438,32 @@ fn layers(ls: &mut [Layer], t: Transform, w: u32, h: u32) {
             **st = st.scaled(k);
         }
         match &mut l.kind {
-            LayerKind::Image(im) => match t {
-                Transform::Rotate { centi, .. } => {
-                    let r = Rot::new(w, h, centi as f32 / 100.0);
-                    let (img, x, y) = rotate_image(&im.image, im.x, im.y, &r);
-                    im.image = img.into();
-                    (im.x, im.y) = (x, y);
-                }
-                _ => {
-                    let (iw, ih) = im.image.dimensions();
-                    let (x, y) = t.position(im.x, im.y, iw, ih, w, h);
-                    // Crop and canvas do not cut an image layer: it only moves.
-                    if !matches!(t, Transform::Crop { .. } | Transform::Canvas { .. }) {
-                        im.image = (t.image(&im.image, w, h, filter)).into();
+            LayerKind::Image(im) => {
+                let outline = im.corners().map(|p| {
+                    let (x, y) = point(t, p[0], p[1], w, h);
+                    [x, y]
+                });
+                match t {
+                    Transform::Rotate { centi, .. } => {
+                        let r = Rot::new(w, h, centi as f32 / 100.0);
+                        let (img, x, y) = rotate_image(&im.image, im.x, im.y, &r);
+                        im.image = img.into();
+                        (im.x, im.y) = (x, y);
                     }
-                    (im.x, im.y) = (x, y);
+                    _ => {
+                        let (iw, ih) = im.image.dimensions();
+                        let (x, y) = t.position(im.x, im.y, iw, ih, w, h);
+                        // Crop and canvas do not cut an image layer: it only moves.
+                        if !matches!(t, Transform::Crop { .. } | Transform::Canvas { .. }) {
+                            im.image = (t.image(&im.image, w, h, filter)).into();
+                        }
+                        (im.x, im.y) = (x, y);
+                    }
                 }
-            },
+                // The corners keep their order from the picture's own top left, so a flip
+                // or a quarter turn shows in the outline as well.
+                im.set_corners(outline);
+            }
             LayerKind::Group { children, .. } => layers(children, t, w, h),
             LayerKind::Text(tx) => {
                 // Text stays readable: the centre moves, the rotation is added,
@@ -715,6 +725,8 @@ mod tests {
                 image: img.into(),
                 x: 1,
                 y: 2,
+                frame: None,
+                round: 0.0,
             }),
         );
         let mut m = Mask::filled(6, 4, 0);

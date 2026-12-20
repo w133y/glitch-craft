@@ -14,6 +14,7 @@ import subprocess
 import sys
 
 OUT = "THIRD-PARTY-LICENSES.txt"
+PHOSPHOR = "crates/gc-algos/assets/shapes/phosphor/LICENSE"
 MIT = """
 MIT License
 
@@ -106,6 +107,10 @@ def main():
         "FFmpeg, which Glitch Craft can call for video, is a separate program and is not",
         "included in this list.",
         "",
+        "The interface icons (the Phosphor icon font, crates/gc-app/assets/fonts) and most",
+        "of the picture shapes (crates/gc-algos/assets/shapes) come from the Phosphor icons",
+        "(https://phosphoricons.com), MIT License; its text is at the end.",
+        "",
         f"{len(crates)} crates:",
         "",
     ]
@@ -128,6 +133,8 @@ def main():
         lines += ["", MIT.strip()]
         if apache:
             lines += ["", apache]
+    with open(PHOSPHOR, encoding="utf-8") as f:
+        lines += ["", "-" * 78, "Phosphor icons (the interface icons and the picture shapes)", "-" * 78, "", f.read().strip()]
     with open(OUT, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
     print(f"{OUT}: {len(crates)} crates, {len(by_text)} distinct license texts, "

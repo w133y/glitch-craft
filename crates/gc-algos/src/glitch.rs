@@ -24,7 +24,7 @@ const fn meta(
     EffectMeta {
         id,
         name,
-        category: Category::LineDither,
+        category: Category::Dither,
         description,
         features,
         controls,

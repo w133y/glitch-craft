@@ -71,6 +71,7 @@ fn scale_mask(m: &Mask, s: f64) -> Mask {
 /// Rescale masks, styles, Image / Text / Path layers (together with positions) by `s` times.
 pub fn scale_layers(layers: &mut [Layer], s: f64) {
     for l in layers {
+        scale_layers(&mut l.filters, s);
         if let Some(m) = &mut l.mask {
             *m = scale_mask(m, s);
         }
@@ -80,9 +81,11 @@ pub fn scale_layers(layers: &mut [Layer], s: f64) {
         gc_algos::anim::scale_layer_tracks(l, s);
         match &mut l.kind {
             LayerKind::Image(il) => {
+                let outline = il.corners().map(|p| p.map(|v| (v as f64 * s) as f32));
                 il.image = scale_image(&il.image, s).into();
                 il.x = (il.x as f64 * s).round() as i32;
                 il.y = (il.y as f64 * s).round() as i32;
+                il.set_corners(outline);
             }
             LayerKind::Group { children, .. } => scale_layers(children, s),
             LayerKind::Text(t) => {
@@ -161,6 +164,7 @@ pub fn enlarged_scale(doc: &Document, w: u32) -> f64 {
 
 fn fit_masks(layers: &mut [Layer], w: u32, h: u32) {
     for l in layers {
+        fit_masks(&mut l.filters, w, h);
         if let Some(m) = &mut l.mask
             && (m.width, m.height) != (w, h)
             && let Some(gray) = image::GrayImage::from_raw(m.width, m.height, (*m.data).clone())
@@ -193,6 +197,8 @@ mod tests {
                 image: Image::new(400, 200).into(),
                 x: 1000,
                 y: -500,
+                frame: None,
+                round: 0.0,
             }),
         );
         l.mask = Some(Mask::filled(4000, 3000, 255));
@@ -223,6 +229,8 @@ mod tests {
                 image: Image::new(10, 5).into(),
                 x: 3,
                 y: -2,
+                frame: None,
+                round: 0.0,
             }),
         );
         l.mask = Some(Mask::filled(30, 20, 255));

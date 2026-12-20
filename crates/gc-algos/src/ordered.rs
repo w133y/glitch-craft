@@ -191,7 +191,7 @@ const fn meta(
     EffectMeta {
         id,
         name,
-        category: Category::Ordered,
+        category: Category::Dither,
         description,
         features: Features::ALL,
         controls,
@@ -282,6 +282,10 @@ static MOSAIC_META: EffectMeta = meta(
 impl Effect for Mosaic {
     fn meta(&self) -> &EffectMeta {
         &MOSAIC_META
+    }
+    fn cell(&self, p: &ParamMap) -> Option<(u32, u32)> {
+        let bs = (p.num("blockSize").round() as u32).max(1);
+        Some((bs, bs))
     }
     fn apply(&self, img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image {
         let bs = (p.num("blockSize").round() as u32).max(1);

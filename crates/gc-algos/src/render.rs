@@ -233,6 +233,17 @@ pub struct RenderStats {
     /// How many times a layer output was actually computed (effect / adjustment).
     pub layer_runs: u64,
     pub cache_hits: u64,
+    /// Of `layer_runs`: effects run again on only the part of the frame that changed.
+    pub partial_runs: u64,
+}
+
+/// An effect layer's last run: its settings (and how it ran), input and output — for running
+/// it again on only what changed (see [`crate::partial`]).
+struct LastRun {
+    key: Key,
+    input: Arc<Image>,
+    output: Arc<Image>,
+    tick: u64,
 }
 
 pub struct Rendered {
@@ -275,6 +286,71 @@ fn stamp_alpha(m: &mut Mask, img: &Image, x: i32, y: i32) {
             m.data[i] = m.data[i].max(p.0[3]);
         }
     }
+}
+
+/// The cell an effect layer keeps whole at the edges of a picture or mask, when it is set to,
+/// and whether whole cells are opaque. A moved result is off the grid: then none.
+pub fn whole_cells(e: &EffectInstance, k: f32) -> Option<((u32, u32), bool)> {
+    let solid = match e.cell_edges {
+        gc_core::CellEdges::Cut => return None,
+        gc_core::CellEdges::Soft => false,
+        gc_core::CellEdges::Solid => true,
+    };
+    e.place.is_identity().then_some(())?;
+    Some((effect_cell(e, k)?, solid))
+}
+
+/// The cell the effect draws in (its symbols, blocks or "pixels" of several pixels) on an
+/// image `k` times the size the layer was set up on; `None` — single pixels or free shapes.
+pub fn effect_cell(e: &EffectInstance, k: f32) -> Option<(u32, u32)> {
+    let effect = get(&e.algo_id)?;
+    if crate::motion::draws_over(&e.algo_id) {
+        return None;
+    }
+    let s = EffectSettings {
+        dpi_scale: e.dpi_scale,
+        res_scale: k,
+        ..EffectSettings::default()
+    };
+    crate::pipeline::cell_size(effect, &s, &e.params)
+}
+
+/// Each `cw`×`ch` cell (a grid from the top left corner) of a `w`×`h` plane of values — every
+/// `step`-th byte of `data` — made whole: all of it takes its strongest value (`solid`: fully
+/// opaque if it has any). A soft or slanted edge becomes steps along the cells, and a cell the
+/// picture reaches at all is drawn whole, covering the picture's own edge under it.
+fn snap_cells(data: &mut [u8], step: usize, w: u32, h: u32, ((cw, ch), solid): ((u32, u32), bool)) {
+    let (w, h, cw, ch) = (
+        w as usize,
+        h as usize,
+        cw.max(1) as usize,
+        ch.max(1) as usize,
+    );
+    data.par_chunks_mut(w * ch * step).for_each(|band| {
+        let rows = (band.len() / step).div_ceil(w).min(h);
+        for x0 in (0..w).step_by(cw) {
+            let x1 = (x0 + cw).min(w);
+            let at = |x: usize, y: usize| (y * w + x) * step;
+            let mut v = 0u8;
+            for y in 0..rows {
+                for x in x0..x1 {
+                    if let Some(&a) = band.get(at(x, y)) {
+                        v = v.max(a);
+                    }
+                }
+            }
+            if solid && v > 0 {
+                v = 255;
+            }
+            for y in 0..rows {
+                for x in x0..x1 {
+                    if let Some(d) = band.get_mut(at(x, y)) {
+                        *d = v;
+                    }
+                }
+            }
+        }
+    });
 }
 
 /// The product of two masks of the same size.
@@ -568,6 +644,9 @@ pub struct Renderer {
     shapes: HashMap<Key, Arc<Mask>>,
     text: TextCache,
     failures: HashMap<Key, String>,
+    /// The last run of each effect layer that can be run on a piece (a few: they hold
+    /// whole frames).
+    last_runs: HashMap<LayerId, LastRun>,
     limit: usize,
     used: usize,
     tick: u64,
@@ -592,6 +671,10 @@ fn content_key(l: &Layer) -> Key {
     let json = serde_json::to_vec(&l.kind).expect("layer serializes");
     let mut h = blake3::Hasher::new();
     h.update(&json);
+    // An own SVG shape is named in the parameters: an edited file has the same name.
+    if json.windows(5).any(|w| w == b"\"svg:") {
+        h.update(&crate::motion::shapes::user_generation().to_le_bytes());
+    }
     l.walk(&mut |sub| {
         if let LayerKind::Image(im) = &sub.kind {
             h.update(&[1]);
@@ -653,6 +736,7 @@ impl Renderer {
             shapes: HashMap::new(),
             text: HashMap::new(),
             failures: HashMap::new(),
+            last_runs: HashMap::new(),
             limit: limit_bytes,
             used: 0,
             tick: 0,
@@ -710,9 +794,11 @@ impl Renderer {
         self.cache.retain(|_, e| e.tick > tick);
         self.used = self.cache.values().map(|e| e.bytes).sum();
         self.shapes.clear();
+        self.last_runs.retain(|_, r| r.tick > tick);
     }
 
     pub fn clear(&mut self) {
+        self.last_runs.clear();
         self.cache.clear();
         self.shapes.clear();
         self.text.clear();
@@ -741,6 +827,17 @@ impl Renderer {
     /// Pixels of a layer with its own alpha (picture, text).
     fn placed<'a>(&mut self, l: &'a Layer, w: u32, h: u32) -> Option<Pix<'a>> {
         match &l.kind {
+            LayerKind::Image(im) if im.round > 0.0 => {
+                let k = hash_parts(&[&content_key(l), b"round"]);
+                if self.text.len() > 64 {
+                    self.text.clear();
+                }
+                self.text
+                    .entry(k)
+                    .or_insert_with(|| crate::path::round_image(im).map(Arc::new))
+                    .clone()
+                    .map(Pix::Text)
+            }
             LayerKind::Image(im) => Some(Pix::Image(im)),
             LayerKind::Text(t) => self.text_raster(l, t, w, h).map(Pix::Text),
             LayerKind::Path(p) => {
@@ -777,7 +874,7 @@ impl Renderer {
                     if !c.visible {
                         continue;
                     }
-                    if let Some(ch) = c.children() {
+                    if let (true, Some(ch)) = (c.is_group(), c.children()) {
                         stack.extend(ch.iter());
                     } else if let Some(p) = self.placed(c, w, h) {
                         let (img, x, y) = p.parts();
@@ -814,12 +911,45 @@ impl Renderer {
             return None;
         };
         self.stats.layer_runs += 1;
-        let res = catch_unwind(AssertUnwindSafe(|| self.run_effect(e, acc, iso)))
-            .unwrap_or_else(|p| Err(panic_text(p)));
+        // An effect that looks only nearby, run on this layer before with the same settings:
+        // only the part of the frame where its input changed.
+        let reach = (!iso)
+            .then(|| crate::partial::local_reach(e, self.res_scale))
+            .flatten();
+        let run_key = reach.map(|_| hash_parts(&[&content_key(l), &self.res_scale.to_le_bytes()]));
+        let piece = reach.zip(run_key).and_then(|((reach, align), key)| {
+            let last = self
+                .last_runs
+                .get(&l.id)
+                .filter(|r| r.key == key && r.input.dimensions() == acc.dimensions())?;
+            let (w, h) = acc.dimensions();
+            let Some(ch) = crate::partial::changed_rect(&last.input, acc) else {
+                return Some(Ok((*last.output).clone()));
+            };
+            // Most of the frame: as fast to run it on the whole.
+            let (p, _) = crate::partial::piece(ch, reach, align, w, h);
+            let area = (p[2] - p[0]) as u64 * (p[3] - p[1]) as u64;
+            (area * 10 <= w as u64 * h as u64 * 6).then(|| {
+                let run = |img: &Image| self.run_effect(e, img, iso);
+                crate::partial::recompute(&run, &last.output, acc, ch, reach, align)
+            })
+        });
+        let partial = piece.is_some();
+        let res = catch_unwind(AssertUnwindSafe(|| match piece {
+            Some(r) => r,
+            None => self.run_effect(e, acc, iso),
+        }))
+        .unwrap_or_else(|p| Err(panic_text(p)));
         match res {
             Ok(img) => {
                 let o = Arc::new(img);
                 self.store(out_key, &o);
+                if partial {
+                    self.stats.partial_runs += 1;
+                }
+                if let Some(key) = run_key {
+                    self.remember_run(l.id, key, acc, &o);
+                }
                 Some(o)
             }
             Err(msg) => {
@@ -832,17 +962,25 @@ impl Renderer {
 
     /// An effect on `acc`. Inside an isolated group particles have no photo to draw over, so they
     /// are drawn over black and over white and their own alpha is matted out.
+    /// With whole cells, the alpha the effect carries over from a picture on transparency
+    /// follows its cells.
     fn run_effect(&self, e: &EffectInstance, acc: &Image, iso: bool) -> Result<Image, String> {
         let (accel, k) = (self.accel.as_deref(), self.res_scale);
-        if iso && crate::motion::draws_over(&e.algo_id) {
+        let mut out = if iso && crate::motion::draws_over(&e.algo_id) {
             let on_black = apply_effect_instance_at(e, &over_bg(acc, 0), accel, k)?;
             let on_white = apply_effect_instance_at(e, &over_bg(acc, 255), accel, k)?;
-            Ok(matte(&on_black, &on_white))
+            matte(&on_black, &on_white)
         } else if iso {
-            apply_effect_instance_at(e, &bleed(acc), accel, k)
+            apply_effect_instance_at(e, &bleed(acc), accel, k)?
         } else {
-            apply_effect_instance_at(e, acc, accel, k)
+            apply_effect_instance_at(e, acc, accel, k)?
+        };
+        if let Some(c) = whole_cells(e, k) {
+            let (w, h) = out.dimensions();
+            let raw: &mut [u8] = &mut out;
+            snap_cells(&mut raw[3..], 4, w, h, c);
         }
+        Ok(out)
     }
 
     /// The layer shape for the style: picture / text — their alpha × mask (with clipping);
@@ -917,6 +1055,27 @@ impl Renderer {
         }
     }
 
+    /// Keep the effect layer's last run (the oldest of too many goes: each holds two frames).
+    fn remember_run(&mut self, id: LayerId, key: Key, input: &Arc<Image>, output: &Arc<Image>) {
+        const KEEP: usize = 8;
+        self.tick += 1;
+        self.last_runs.insert(
+            id,
+            LastRun {
+                key,
+                input: input.clone(),
+                output: output.clone(),
+                tick: self.tick,
+            },
+        );
+        while self.last_runs.len() > KEEP {
+            let Some(old) = self.last_runs.iter().min_by_key(|r| r.1.tick).map(|r| *r.0) else {
+                break;
+            };
+            self.last_runs.remove(&old);
+        }
+    }
+
     fn lookup(&mut self, k: &Key) -> Option<Arc<Image>> {
         self.tick += 1;
         let tick = self.tick;
@@ -987,6 +1146,9 @@ impl Renderer {
         errors: &mut Vec<(LayerId, String)>,
         cancel: &AtomicBool,
     ) -> Option<(Arc<Image>, Key)> {
+        // A picture with its own effects renders as an isolated group of it and them.
+        let expanded = gc_core::expand_filters(layers);
+        let layers = expanded.as_deref().unwrap_or(layers);
         let (w, h) = (input.width(), input.height());
         let clear = clear_key(w, h);
         // Forward pass: the keys after each layer.
@@ -1115,11 +1277,17 @@ impl Renderer {
                 .filter(|&j| shaped[j])
                 .and_then(shape_key)
                 .and_then(|s| self.shapes.get(&s).cloned());
-            let Some(mask) = self.layer_mask(layers, i, w, h, drawn.as_deref()) else {
+            let Some(mut mask) = self.layer_mask(layers, i, w, h, drawn.as_deref()) else {
                 acc_key = next_key;
                 self.store(acc_key, &acc);
                 continue;
             };
+            // Whole cells: the edge of the picture or mask follows the effect's cells.
+            if let (LayerKind::Effect(e), Some(m)) = (&l.kind, &mut mask)
+                && let Some(c) = whole_cells(e, self.res_scale)
+            {
+                snap_cells(&mut m.to_mut().data, 1, w, h, c);
+            }
             // Style: the layer shape; outer components go under the content.
             let style = l.style.as_deref().filter(|s| s.is_active());
             // An effect that draws over the photo, with a style or blend mode: the output first,
@@ -1227,16 +1395,24 @@ impl Renderer {
                             self.render_list(children, acc.clone(), acc_key, iso, errors, cancel)?;
                         self.store(out_key, &o);
                         o
+                    } else if let LayerKind::Effect(_) = kind {
+                        // An effect — on a piece of the frame when it can be.
+                        match self.effect_out(l, &acc, out_key, iso, errors) {
+                            Some(o) => o,
+                            None => {
+                                acc_key = next_key;
+                                continue;
+                            }
+                        }
                     } else {
                         self.stats.layer_runs += 1;
                         let (accel, k) = (self.accel.as_deref(), self.res_scale);
                         let res = catch_unwind(AssertUnwindSafe(|| match kind {
-                            LayerKind::Effect(e) => self.run_effect(e, &acc, iso),
                             LayerKind::Adjustment(a) if iso => {
                                 Ok(apply_adjustments_at(&bleed(&acc), a, accel, k))
                             }
                             LayerKind::Adjustment(a) => Ok(apply_adjustments_at(&acc, a, accel, k)),
-                            _ => unreachable!("image, text and group handled above"),
+                            _ => unreachable!("image, text, group and effect handled above"),
                         }))
                         .unwrap_or_else(|p| Err(panic_text(p)));
                         match res {
@@ -1640,6 +1816,8 @@ mod tests {
                 image: im.into(),
                 x: 8,
                 y: 6,
+                frame: None,
+                round: 0.0,
             }),
         )
     }
@@ -1678,6 +1856,33 @@ mod tests {
         d4.layers.insert(0, adj(5, |a| a.hue = 40.0));
         r.render(&d4);
         assert_eq!(r.stats().layer_runs, runs + 1, "only the new layer runs");
+    }
+
+    #[test]
+    fn a_pictures_filters_act_on_it_alone() {
+        let inv = || adj(2, |a| a.invert = true);
+        let s = src();
+        let mut pic = red_patch(1);
+        pic.filters.push(inv());
+        pic.opacity = 0.5;
+        let mut r = Renderer::new(1 << 30);
+        let d = doc(vec![pic.clone()]);
+        let img = r.render(&d).image;
+        // The photo around the picture is untouched; the picture is inverted.
+        assert_eq!(img.get_pixel(0, 0), s.get_pixel(0, 0));
+        assert_eq!(img.get_pixel(40, 30), s.get_pixel(40, 30));
+        // The same as an isolated group of the picture and its filter with the picture's opacity.
+        let mut g = group(1, vec![red_patch(7), inv()], true);
+        g.opacity = 0.5;
+        assert_eq!(Renderer::new(1 << 30).render(&doc(vec![g])).image, img);
+        // A change of the filter is seen, also inside a group.
+        let mut d2 = doc(vec![group(3, vec![pic], false)]);
+        let before = r.render(&d2).image;
+        let LayerKind::Group { children, .. } = &mut d2.layers[0].kind else {
+            unreachable!()
+        };
+        children[0].filters[0] = adj(2, |a| a.hue = 120.0);
+        assert_ne!(r.render(&d2).image, before);
     }
 
     #[test]
@@ -2038,11 +2243,22 @@ mod tests {
                 image: im.into(),
                 x: 10,
                 y: 5,
+                frame: None,
+                round: 0.0,
             }),
         ));
         let out = r.render(&d).image;
         assert_eq!(out.get_pixel(11, 6).0, [255, 0, 0, 255]);
         assert_eq!(out.get_pixel(0, 0), d.source.get_pixel(0, 0));
+        // Rounded corners: the corner pixel shows what is under the picture, the middle does not.
+        let LayerKind::Image(im) = &mut d.layers.last_mut().unwrap().kind else {
+            unreachable!()
+        };
+        im.image = Image::from_pixel(20, 20, Rgba([255, 0, 0, 255])).into();
+        im.round = 1.0;
+        let out = r.render(&d).image;
+        assert_eq!(out.get_pixel(10, 5), d.source.get_pixel(10, 5));
+        assert_eq!(out.get_pixel(20, 15).0, [255, 0, 0, 255]);
     }
 
     #[test]
@@ -2056,6 +2272,116 @@ mod tests {
         assert_eq!(res.image, Renderer::new(1 << 30).render(&only_invert).image);
         // The error is reported even with a fully cached render.
         assert_eq!(r.render(&d).errors.len(), 1);
+    }
+
+    #[test]
+    fn cells_follow_pixel_size_blocks_and_symbols() {
+        let mut e = EffectInstance::new("floyd-steinberg");
+        assert_eq!(effect_cell(&e, 1.0), None);
+        e.dpi_scale = 3;
+        assert_eq!(effect_cell(&e, 1.0), Some((3, 3)));
+        assert_eq!(effect_cell(&e, 2.0), Some((6, 6)));
+        let mut m = EffectInstance::new("mosaic");
+        m.params.set("blockSize", 4.0);
+        m.dpi_scale = 2;
+        assert_eq!(effect_cell(&m, 1.0), Some((8, 8)));
+        let mut a = EffectInstance::new("ascii");
+        a.params.set("cellSize", 12.0);
+        let (cw, ch) = effect_cell(&a, 1.0).expect("symbols");
+        assert_eq!(ch, 12);
+        assert!(cw > 2 && cw < 12);
+        // Off: not asked for, or the result is moved off the grid.
+        assert_eq!(whole_cells(&m, 1.0), None);
+        m.cell_edges = gc_core::CellEdges::Soft;
+        assert_eq!(whole_cells(&m, 1.0), Some(((8, 8), false)));
+        m.cell_edges = gc_core::CellEdges::Solid;
+        assert_eq!(whole_cells(&m, 1.0), Some(((8, 8), true)));
+        m.place.x = 0.1;
+        assert_eq!(whole_cells(&m, 1.0), None);
+    }
+
+    #[test]
+    fn whole_cells_end_a_picture_on_the_grid() {
+        use gc_core::CellEdges;
+        // A picture with a soft, slanted edge, a dozen pixels wide, on transparency.
+        let pic = || {
+            let im = Image::from_fn(64, 64, |x, y| {
+                let a = ((50.0 - x as f32 - y as f32 * 0.4) * 20.0).clamp(0.0, 255.0);
+                Rgba([200, 60, 40, a as u8])
+            });
+            Layer::new(
+                1,
+                "pic",
+                LayerKind::Image(ImageLayer {
+                    image: im.into(),
+                    x: 0,
+                    y: 0,
+                    frame: None,
+                    round: 0.0,
+                }),
+            )
+        };
+        let mosaic = |edges: CellEdges| {
+            let mut l = fx(2, "mosaic");
+            if let LayerKind::Effect(e) = &mut l.kind {
+                e.params.set("blockSize", 8.0);
+                e.cell_edges = edges;
+            }
+            l
+        };
+        let render = |layers: Vec<Layer>| {
+            let mut d = Document::new(Image::from_pixel(64, 64, Rgba([0; 4])));
+            d.layers = layers;
+            d.next_id = 100;
+            Renderer::new(1 << 28).render(&d).image
+        };
+        // The alphas found in each 8×8 cell.
+        let cells = |img: &Image| {
+            (0..64u32)
+                .map(|c| {
+                    let mut a: Vec<u8> = (0..64)
+                        .map(|i| img.get_pixel(c % 8 * 8 + i % 8, c / 8 * 8 + i / 8).0[3])
+                        .collect();
+                    a.sort_unstable();
+                    a.dedup();
+                    a
+                })
+                .collect::<Vec<_>>()
+        };
+        let whole = |img: &Image| cells(img).iter().all(|a| a.len() == 1);
+        let opaque = |img: &Image| cells(img).iter().all(|a| a == &[0] || a == &[255]);
+        let see_through = |img: &Image| cells(img).iter().any(|a| a[0] > 0 && a[0] < 255);
+        let own = |edges| {
+            let mut p = pic();
+            p.filters.push(mosaic(edges));
+            render(vec![p])
+        };
+        let clipped = |edges| {
+            let mut m = mosaic(edges);
+            m.clip = true;
+            render(vec![pic(), m])
+        };
+        // Cut: the picture's soft edge runs through the cells.
+        assert!(!whole(&own(CellEdges::Cut)));
+        // Whole and see-through: each cell covered as much as its most covered spot (the
+        // picture's own edge shows through it), never less than when cut.
+        let (soft, cut) = (own(CellEdges::Soft), own(CellEdges::Cut));
+        assert!(see_through(&soft) && !opaque(&soft));
+        assert!(
+            soft.pixels()
+                .zip(cut.pixels())
+                .all(|(s, c)| s.0[3] >= c.0[3])
+        );
+        assert!(
+            soft.pixels()
+                .zip(cut.pixels())
+                .any(|(s, c)| s.0[3] > c.0[3])
+        );
+        // Whole and solid: every cell the picture reaches is opaque, also over the picture's
+        // own edge when the effect is a layer clipped to it.
+        assert!(opaque(&own(CellEdges::Solid)));
+        assert!(opaque(&clipped(CellEdges::Solid)));
+        assert!(!opaque(&clipped(CellEdges::Soft)));
     }
 
     #[test]

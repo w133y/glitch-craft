@@ -30,11 +30,7 @@ const SETS: &[&str] = &[
     "pixel",
 ];
 /// Shapes for floating particles (without the font symbol).
-pub const FLOAT_SHAPES: &[&str] = &[
-    "circle", "ring", "square", "rounded", "diamond", "triangle", "hexagon", "star", "sparkle",
-    "heart", "plus", "cross", "moon", "drop", "flower", "arrow", "bat", "pumpkin", "ghost",
-    "skull", "cat", "smiley",
-];
+pub const FLOAT_SHAPES: &[&str] = super::shapes::VECTOR_SHAPES;
 
 // ---------- Engine ----------
 
@@ -1059,13 +1055,6 @@ impl Effect for FloatingShapes {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::motion::shapes::SHAPES;
-
-    #[test]
-    fn float_shapes_are_vector_shapes() {
-        assert!(FLOAT_SHAPES.iter().all(|s| SHAPES.contains(s)));
-        assert_eq!(FLOAT_SHAPES.len(), SHAPES.len() - 1);
-    }
 
     #[test]
     fn shape_control_hides_for_themed_sets() {

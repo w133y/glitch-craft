@@ -1,4 +1,5 @@
 //! The "Blend" section in Properties and the ready lens tools.
+use super::icons;
 use super::widgets::{self, grid};
 use crate::i18n::I18n;
 use crate::theme;
@@ -284,7 +285,7 @@ fn ramp(ui: &mut egui::Ui, t: &I18n, r: &mut ColorRamp) {
     grid(ui, "fo-ramp", |ui| {
         for (i, (pos, col)) in r.stops.iter_mut().enumerate() {
             let mut a = [col.0, col.1, col.2];
-            if ui.color_edit_button_srgb(&mut a).changed() {
+            if super::color_picker::edit_srgb(ui, &mut a).changed() {
                 *col = Rgb(a[0], a[1], a[2]);
             }
             ui.horizontal(|ui| {
@@ -301,7 +302,7 @@ fn ramp(ui: &mut egui::Ui, t: &I18n, r: &mut ColorRamp) {
                 }
                 if count > 2
                     && ui
-                        .small_button("🗑")
+                        .small_button(icons::TRASH)
                         .on_hover_text(t.tr("fo-stop-remove"))
                         .clicked()
                 {

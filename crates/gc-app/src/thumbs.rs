@@ -26,6 +26,34 @@ pub struct ThumbWorker {
     pending: HashSet<String>,
 }
 
+/// The document as it looks, reduced, for library thumbnails to be drawn over.
+#[derive(Default)]
+pub struct Base {
+    /// Grows with every new image (thumbnail keys carry it).
+    pub serial: u64,
+    pub image: Option<Arc<Image>>,
+    /// The document edit generation the image shows.
+    pub edits: Option<u64>,
+    /// The edit generation being rendered now.
+    pub asked: Option<u64>,
+}
+
+impl Base {
+    /// The key of its background job.
+    pub fn key(uid: u64, size: [u32; 2], edits: u64) -> String {
+        format!("base/{uid}/{}x{}/{edits}", size[0], size[1])
+    }
+
+    /// (tab, size, edits) from a job key made by [`Base::key`].
+    pub fn parse(key: &str) -> Option<(u64, [u32; 2], u64)> {
+        let mut it = key.strip_prefix("base/")?.split('/');
+        let uid = it.next()?.parse().ok()?;
+        let (w, h) = it.next()?.split_once('x')?;
+        let edits = it.next()?.parse().ok()?;
+        Some((uid, [w.parse().ok()?, h.parse().ok()?], edits))
+    }
+}
+
 /// Reduce the source to fit in `max_w`×`max_h` (no upscaling).
 pub fn thumb_source(src: &Image, max_w: u32, max_h: u32) -> Image {
     let s = (max_w as f32 / src.width() as f32)

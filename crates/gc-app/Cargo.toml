@@ -15,6 +15,7 @@ gc-algos.workspace = true
 gc-gpu.workspace = true
 gc-video.workspace = true
 image.workspace = true
+zip.workspace = true
 blake3.workspace = true
 eframe.workspace = true
 egui.workspace = true

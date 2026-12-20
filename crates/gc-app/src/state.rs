@@ -60,6 +60,18 @@ pub struct DocTab {
     pub selection: Option<Selection>,
     /// A mask brush stroke in progress: (layer, stroke, mask created by this stroke — a snapshot of the layer without it).
     stroke: Option<(LayerId, Stroke, Option<Layer>)>,
+    /// An eraser stroke on a picture layer's own pixels.
+    pixel: Option<crate::edit_ops::PixelStroke>,
+    /// A brush or pencil stroke in colour.
+    pub(crate) paint: Option<crate::paint::PaintStroke>,
+    /// The last stroke, shown over the picture until the render with it arrives.
+    pub(crate) paint_overlay: Option<crate::paint::PaintOverlay>,
+    /// The last picture or effect selected: the pencil follows its big pixels (`None` — the
+    /// document's own picture).
+    pub pencil_from: Option<gc_core::LayerId>,
+    /// Layers the brush, the pencil or "New empty layer" made: selecting them keeps the grid
+    /// the pencil follows.
+    pub(crate) paint_made: std::collections::HashSet<gc_core::LayerId>,
     /// A video source: `doc.source` is the current frame.
     pub video: Option<crate::video::VideoTab>,
     /// A reduced playback frame (proxy) that replaces `doc.source` in rendering.
@@ -89,6 +101,11 @@ impl DocTab {
             edit: EditSession::default(),
             selection: None,
             stroke: None,
+            pixel: None,
+            paint: None,
+            paint_overlay: None,
+            pencil_from: None,
+            paint_made: Default::default(),
             video: None,
             proxy: None,
             anim: Default::default(),
@@ -200,6 +217,7 @@ impl DocTab {
 
     pub fn undo(&mut self) {
         self.commit_edit();
+        self.paint_overlay = None;
         let dims = (self.doc.width, self.doc.height);
         let src = self.doc.source.clone();
         if self.history.undo(&mut self.doc).unwrap_or(false) {
@@ -212,6 +230,7 @@ impl DocTab {
 
     pub fn redo(&mut self) {
         self.commit_edit();
+        self.paint_overlay = None;
         let dims = (self.doc.width, self.doc.height);
         let src = self.doc.source.clone();
         if self.history.redo(&mut self.doc).unwrap_or(false) {
@@ -299,6 +318,8 @@ impl DocTab {
                 image: src.clone(),
                 x: 0,
                 y: 0,
+                frame: None,
+                round: 0.0,
             }),
         );
         doc.layers.insert(0, layer);
@@ -375,8 +396,13 @@ impl DocTab {
     }
 
     /// The parent group and position for inserting a new layer: above the selected one or at the top.
-    pub(crate) fn insert_point(&self) -> (Option<LayerId>, usize) {
+    /// Above a picture's filter only another `filter` goes; anything else goes above the picture.
+    pub(crate) fn insert_point(&self, filter: bool) -> (Option<LayerId>, usize) {
         match self.selected.and_then(|id| self.doc.locate(id)) {
+            Some((Some(p), _)) if !filter && self.doc.find(p).is_some_and(|l| !l.is_group()) => {
+                let (pp, pi) = self.doc.locate(p).expect("the picture is in the document");
+                (pp, pi + 1)
+            }
             Some((parent, i)) => (parent, i + 1),
             None => (None, self.doc.layers.len()),
         }
@@ -394,8 +420,8 @@ impl DocTab {
         mask: Option<gc_core::Mask>,
     ) -> LayerId {
         let id = self.doc.alloc_id();
-        let (parent, index) = self.insert_point();
         let mut layer = Layer::new(id, name, kind);
+        let (parent, index) = self.insert_point(layer.is_filter());
         layer.mask = mask;
         self.push(Box::new(AddLayer::new(parent, index, layer)));
         self.selected = Some(id);
@@ -436,7 +462,7 @@ impl DocTab {
         }
         let layer = make_addition(a, self.selection.as_ref(), &mut self.doc);
         let id = layer.id;
-        let (parent, index) = self.insert_point();
+        let (parent, index) = self.insert_point(layer.is_filter());
         self.push(Box::new(AddLayer::new(parent, index, layer)));
         self.selected = Some(id);
         self.selection = None;
@@ -453,7 +479,7 @@ impl DocTab {
             return doc;
         }
         let layer = make_addition(a, self.selection.as_ref(), &mut doc);
-        let (parent, index) = self.insert_point();
+        let (parent, index) = self.insert_point(layer.is_filter());
         let _ = AddLayer::new(parent, index, layer).apply(&mut doc);
         doc
     }
@@ -531,6 +557,11 @@ impl DocTab {
         if self.check_locked(id) {
             return false;
         }
+        // The eraser on a picture takes its pixels away (a mask hides anything else).
+        if !reveal && let Some(ps) = self.begin_pixel_stroke(brush) {
+            self.pixel = Some(ps);
+            return true;
+        }
         let (w, h) = (self.doc.width, self.doc.height);
         let Some(layer) = self.doc.find_mut(id) else {
             return false;
@@ -551,6 +582,11 @@ impl DocTab {
     }
 
     pub fn stroke_to(&mut self, p: [f32; 2]) {
+        if let Some(mut ps) = self.pixel.take() {
+            self.pixel_stroke_to(&mut ps, p);
+            self.pixel = Some(ps);
+            return;
+        }
         let Some((id, stroke, _)) = &mut self.stroke else {
             return;
         };
@@ -561,11 +597,15 @@ impl DocTab {
     }
 
     pub fn stroking(&self) -> bool {
-        self.stroke.is_some()
+        self.stroke.is_some() || self.pixel.is_some() || self.paint.is_some()
     }
 
     /// Finish a stroke: one history step.
     pub fn end_stroke(&mut self) {
+        self.end_paint();
+        if let Some(ps) = self.pixel.take() {
+            self.end_pixel_stroke(ps);
+        }
         let Some((id, stroke, created)) = self.stroke.take() else {
             return;
         };
@@ -588,7 +628,7 @@ impl DocTab {
     pub fn add_lens_tool(&mut self, tool: crate::ui::falloff::LensTool, name: &str) -> LayerId {
         let (adj, falloff) = tool.layer();
         let id = self.doc.alloc_id();
-        let (parent, index) = self.insert_point();
+        let (parent, index) = self.insert_point(true);
         let mut layer = Layer::new(id, name, LayerKind::Adjustment(adj));
         layer.falloff = Some(falloff);
         self.push(Box::new(AddLayer::new(parent, index, layer)));
@@ -657,6 +697,8 @@ pub struct OpenError(pub String);
 #[derive(Clone, Debug, PartialEq)]
 pub enum Addition {
     Effect(String),
+    /// A ready layer (an own effect from the resources folder).
+    Layer(Box<Layer>),
     Group {
         name: String,
         layers: Vec<Layer>,
@@ -674,6 +716,16 @@ fn make_addition(a: &Addition, selection: Option<&Selection>, doc: &mut Document
             let mut inst = EffectInstance::new(algo);
             inst.params = default_params(algo);
             Layer::new(id, name, LayerKind::Effect(Box::new(inst)))
+        }
+        Addition::Layer(l) => {
+            let mut layers = vec![(**l).clone()];
+            let mut next = doc.next_id;
+            reassign_ids(&mut layers, &mut || {
+                next += 1;
+                next - 1
+            });
+            doc.next_id = next;
+            layers.remove(0)
         }
         Addition::Group { name, layers } => {
             let mut layers = layers.clone();
@@ -713,6 +765,18 @@ pub fn open_path(path: &Path) -> Result<(DocTab, Vec<String>), OpenError> {
         warnings.extend(gc_algos::sanitize_layers(&mut doc.layers));
         let mut tab = DocTab::new(doc, &title);
         tab.path = Some(path.to_path_buf());
+        tab.selected = tab.doc.layers.last().map(|l| l.id);
+        Ok((tab, warnings))
+    } else if gc_core::psd::is_psd_path(path) || gc_core::ora::is_ora_path(path) {
+        // A Photoshop or OpenRaster document opens with its layers; saving makes a .gcraft
+        // project of it.
+        let (mut doc, mut warnings) = if gc_core::ora::is_ora_path(path) {
+            gc_core::ora::open(path).map_err(|e| OpenError(e.to_string()))?
+        } else {
+            gc_core::psd::open(path).map_err(|e| OpenError(e.to_string()))?
+        };
+        warnings.extend(gc_algos::sanitize_layers(&mut doc.layers));
+        let mut tab = DocTab::new(doc, &title);
         tab.selected = tab.doc.layers.last().map(|l| l.id);
         Ok((tab, warnings))
     } else {

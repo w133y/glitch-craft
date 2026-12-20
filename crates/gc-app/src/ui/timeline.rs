@@ -1,4 +1,5 @@
 //! The video timeline: playback buttons, speed, a scale with trim (in / out) and the playhead.
+use super::icons;
 use crate::Shell;
 use crate::theme;
 use crate::video::VideoTab;
@@ -97,7 +98,22 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     }
 }
 
-/// The photo animation timeline: playback, frame, duration, frame rate, export.
+/// The width of the layer name column of the animation tracks.
+const NAME_W: f32 = 150.0;
+const SPEEDS_PREVIEW: [f32; 5] = [0.25, 0.5, 1.0, 1.5, 2.0];
+
+/// A row of the animation timeline: a layer that moves.
+struct Lane {
+    id: gc_core::LayerId,
+    name: String,
+    keys: Vec<u32>,
+    /// The effect moves by itself (not only by keys).
+    natural: bool,
+    selected: bool,
+}
+
+/// The photo animation timeline: playback and its preview settings, the time ruler, and a
+/// track per moving layer with its keys.
 fn anim_bar(ui: &mut egui::Ui, s: &mut Shell, l: &Labels) {
     let Some(t) = s.tab() else {
         ui.add_space(6.0);
@@ -107,25 +123,45 @@ fn anim_bar(ui: &mut egui::Ui, s: &mut Shell, l: &Labels) {
     let animated = t.is_animated();
     let a = t.doc.anim;
     let (frame, frames, playing) = (t.anim.frame, a.frames(), t.anim.playing());
-    let texts = (
-        s.i18n.tr_args(
-            "tl-frame",
-            &[("n", (frame + 1).into()), ("total", frames.into())],
-        ),
-        s.tr("tl-anim-duration"),
-        s.tr("tl-anim-fps"),
-        s.tr("tl-anim-export"),
-        s.tr("tl-anim-hint"),
-        s.tr("tl-anim-title"),
+    let (speed, pingpong, range) = (t.anim.speed, t.anim.pingpong, t.anim.range);
+    let tr = |k: &str| s.tr(k);
+    let frame_text = s.i18n.tr_args(
+        "tl-frame",
+        &[("n", (frame + 1).into()), ("total", frames.into())],
     );
     // The keyframes of the selected effect layer, as frames (shown as diamonds on the bar).
     let keys = super::keys::key_frames(t);
+    let mut lanes = Vec::new();
+    for top in &t.doc.layers {
+        top.walk(&mut |x| {
+            let lk = super::keys::layer_key_frames(x, frames);
+            // A moving effect, or one with motion turned on (not only keys).
+            let natural = matches!(&x.kind, gc_core::LayerKind::Effect(e)
+                if gc_algos::get(&e.algo_id).is_some_and(|m| m.meta().animated())
+                    || (gc_algos::anim::effect_animated(e) && lk.is_empty()));
+            if !lk.is_empty() || natural {
+                lanes.push(Lane {
+                    id: x.id,
+                    name: x.name.clone(),
+                    keys: lk,
+                    natural,
+                    selected: t.selected == Some(x.id),
+                });
+            }
+        });
+    }
     let mut seek: Option<u32> = None;
     let mut toggle = false;
     let mut new_anim = a;
+    let mut new_speed = speed;
+    let mut new_pp = pingpong;
+    let mut loop_edit: Option<Option<(u32, bool)>> = None;
+    let mut select: Option<gc_core::LayerId> = None;
     let mut export = false;
+    let mut goto = frame + 1;
+    // Row 1: playback, keys, where we are; the export on the right.
     ui.horizontal(|ui| {
-        ui.label(RichText::new(&texts.5).strong());
+        ui.label(RichText::new(tr("tl-anim-title")).strong());
         ui.separator();
         ui.add_enabled_ui(animated, |ui| {
             let b = |ui: &mut egui::Ui, icon: &str, tip: &str| {
@@ -136,23 +172,65 @@ fn anim_bar(ui: &mut egui::Ui, s: &mut Shell, l: &Labels) {
                 .on_hover_text(tip)
                 .clicked()
             };
-            if b(ui, "⏮", &l.to_in) {
-                seek = Some(0);
+            if b(ui, icons::SKIP_BACK, &l.to_in) {
+                seek = Some(t.anim.bounds(&a).0);
             }
-            if b(ui, "⏴", &l.prev) {
+            if b(ui, icons::CARET_LEFT, &l.prev) {
                 seek = Some((frame + frames - 1) % frames);
             }
             let (icon, tip) = if playing {
-                ("⏸", &l.pause)
+                (icons::PAUSE, &l.pause)
             } else {
-                ("▶", &l.play)
+                (icons::PLAY, &l.play)
             };
             if b(ui, icon, tip) {
                 toggle = true;
             }
-            if b(ui, "⏵", &l.next) {
+            if b(ui, icons::CARET_RIGHT, &l.next) {
                 seek = Some((frame + 1) % frames);
             }
+            ui.add_space(4.0);
+            let has_keys = !keys.is_empty();
+            // An arrow and a painted key diamond (the fonts have no diamond glyph).
+            let kb = |ui: &mut egui::Ui, forward: bool, tip: &str| {
+                let text = if forward {
+                    format!("     {}", icons::CARET_RIGHT)
+                } else {
+                    format!("{}     ", icons::CARET_LEFT)
+                };
+                let r = ui
+                    .add_enabled(
+                        has_keys,
+                        egui::Button::new(text).min_size(Vec2::new(34.0, 22.0)),
+                    )
+                    .on_hover_text(tip)
+                    .on_disabled_hover_text(tr("tl-key-none"));
+                let x = if forward {
+                    r.rect.left() + 11.0
+                } else {
+                    r.rect.right() - 11.0
+                };
+                let fill = if has_keys {
+                    theme::ACCENT
+                } else {
+                    theme::TEXT_DIM
+                };
+                super::keys::diamond(
+                    ui.painter(),
+                    Pos2::new(x, r.rect.center().y),
+                    4.5,
+                    Some(fill),
+                    Stroke::new(1.0, Color32::BLACK),
+                );
+                r.clicked()
+            };
+            if kb(ui, false, &tr("tl-key-prev")) {
+                seek = super::keys::jump(&keys, frame, frames, false);
+            }
+            if kb(ui, true, &tr("tl-key-next")) {
+                seek = super::keys::jump(&keys, frame, frames, true);
+            }
+            ui.separator();
             ui.label(
                 RichText::new(format!(
                     "{:.2} / {:.2} s",
@@ -161,10 +239,22 @@ fn anim_bar(ui: &mut egui::Ui, s: &mut Shell, l: &Labels) {
                 ))
                 .monospace(),
             );
-            ui.label(RichText::new(&texts.0).color(theme::TEXT_DIM));
+            ui.add(
+                egui::DragValue::new(&mut goto)
+                    .range(1..=frames)
+                    .prefix(format!("{} ", tr("tl-frame-short"))),
+            )
+            .on_hover_text(&frame_text);
         });
-        ui.separator();
-        ui.label(&texts.1);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            export = ui
+                .add_enabled(animated, egui::Button::new(tr("tl-anim-export")))
+                .clicked();
+        });
+    });
+    // Row 2: the document's timing, then the preview's.
+    ui.horizontal(|ui| {
+        ui.label(tr("tl-anim-duration"));
         ui.add(
             egui::DragValue::new(&mut new_anim.duration)
                 .range(0.5..=60.0)
@@ -172,7 +262,7 @@ fn anim_bar(ui: &mut egui::Ui, s: &mut Shell, l: &Labels) {
                 .fixed_decimals(1)
                 .suffix(" s"),
         );
-        ui.label(&texts.2);
+        ui.label(tr("tl-anim-fps"));
         egui::ComboBox::from_id_salt("anim-fps")
             .width(56.0)
             .selected_text(format!("{}", a.fps()))
@@ -181,62 +271,267 @@ fn anim_bar(ui: &mut egui::Ui, s: &mut Shell, l: &Labels) {
                     ui.selectable_value(&mut new_anim.fps, f, f.to_string());
                 }
             });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            export = ui
-                .add_enabled(animated, egui::Button::new(&texts.3))
-                .clicked();
+        ui.separator();
+        ui.add_enabled_ui(animated, |ui| {
+            ui.label(tr("tl-preview"))
+                .on_hover_text(tr("tl-preview-tip"));
+            egui::ComboBox::from_id_salt("anim-speed")
+                .width(58.0)
+                .selected_text(format!("{speed}×"))
+                .show_ui(ui, |ui| {
+                    for v in SPEEDS_PREVIEW {
+                        ui.selectable_value(&mut new_speed, v, format!("{v}×"));
+                    }
+                })
+                .response
+                .on_hover_text(&l.speed);
+            ui.toggle_value(
+                &mut new_pp,
+                format!("{} {}", icons::REPEAT, tr("tl-pingpong")),
+            )
+            .on_hover_text(tr("tl-pingpong-tip"));
+            ui.label(&l.looping);
+            if ui
+                .button(tr("tl-loop-in"))
+                .on_hover_text(tr("tl-loop-in-tip"))
+                .clicked()
+            {
+                loop_edit = Some(Some((frame, false)));
+            }
+            if ui
+                .button(tr("tl-loop-out"))
+                .on_hover_text(tr("tl-loop-out-tip"))
+                .clicked()
+            {
+                loop_edit = Some(Some((frame, true)));
+            }
+            if range.is_some()
+                && ui
+                    .small_button(icons::CLOSE)
+                    .on_hover_text(tr("tl-loop-clear"))
+                    .clicked()
+            {
+                loop_edit = Some(None);
+            }
         });
     });
     if animated {
+        let (lo, hi) = t.anim.bounds(&a);
+        // The ruler and the playhead bar, then a row per moving layer; all share one scale.
         let (rect, resp) = ui.allocate_exact_size(
-            Vec2::new(ui.available_width(), 26.0),
+            Vec2::new(ui.available_width(), 34.0),
             Sense::click_and_drag(),
         );
-        let bar = rect.shrink2(Vec2::new(8.0, 0.0));
+        let bar = Rect::from_min_max(
+            Pos2::new(rect.left() + NAME_W, rect.top()),
+            Pos2::new(rect.right() - 8.0, rect.bottom()),
+        );
+        let at = |k: u32| bar.left() + bar.width() * ((k as f32 + 0.5) / frames as f32);
+        let frame_at =
+            |x: f32| (((x - bar.left()) / bar.width()).clamp(0.0, 0.9999) * frames as f32) as u32;
         if (resp.dragged() || resp.clicked())
             && let Some(p) = resp.interact_pointer_pos()
         {
-            let f = ((p.x - bar.left()) / bar.width()).clamp(0.0, 0.9999);
-            seek = Some((f * frames as f32) as u32);
+            seek = Some(frame_at(p.x));
         }
         let painter = ui.painter_at(rect);
-        let track =
-            Rect::from_x_y_ranges(bar.x_range(), rect.center().y - 5.0..=rect.center().y + 5.0);
-        painter.rect_filled(track, 3.0, theme::ACCENT.gamma_multiply(0.35));
-        let at = |k: u32| bar.left() + bar.width() * ((k as f32 + 0.5) / frames as f32);
+        painter.text(
+            Pos2::new(rect.left() + 6.0, rect.top() + 11.0),
+            egui::Align2::LEFT_CENTER,
+            tr("tl-time"),
+            egui::FontId::proportional(11.0),
+            theme::TEXT_DIM,
+        );
+        // Seconds (and their halves when there is room), with labels.
+        let px_per_s = bar.width() / a.duration().max(0.01);
+        let step = if px_per_s > 90.0 {
+            0.5
+        } else if px_per_s > 30.0 {
+            1.0
+        } else {
+            5.0
+        };
+        let mut sec = 0.0f32;
+        while sec <= a.duration() + 1e-3 {
+            let x = bar.left() + sec * px_per_s;
+            let whole = (sec.fract()).abs() < 1e-3;
+            painter.line_segment(
+                [
+                    Pos2::new(x, rect.top() + if whole { 2.0 } else { 8.0 }),
+                    Pos2::new(x, rect.top() + 14.0),
+                ],
+                Stroke::new(1.0, theme::TEXT_DIM),
+            );
+            if whole {
+                painter.text(
+                    Pos2::new(x + 3.0, rect.top() + 7.0),
+                    egui::Align2::LEFT_CENTER,
+                    format!("{sec:.0}s"),
+                    egui::FontId::proportional(10.0),
+                    theme::TEXT_DIM,
+                );
+            }
+            sec += step;
+        }
+        let track = Rect::from_x_y_ranges(bar.x_range(), rect.top() + 18.0..=rect.top() + 28.0);
+        painter.rect_filled(track, 3.0, theme::ACCENT.gamma_multiply(0.2));
+        // The looped part of the preview.
+        if range.is_some() {
+            let part = Rect::from_x_y_ranges(
+                at(lo) - bar.width() / frames as f32 / 2.0
+                    ..=at(hi) + bar.width() / frames as f32 / 2.0,
+                track.y_range(),
+            );
+            painter.rect_filled(part, 3.0, theme::ACCENT.gamma_multiply(0.55));
+        }
         for &k in &keys {
             // A key on the last frame (phase 1) sits at the very end.
             let x = if k >= frames { bar.right() } else { at(k) };
-            let on = k % frames == frame;
             super::keys::diamond(
                 &painter,
-                Pos2::new(x, rect.center().y),
+                Pos2::new(x, track.center().y),
                 5.0,
-                Some(if on { theme::WARN } else { theme::ACCENT }),
+                Some(if k % frames == frame {
+                    theme::WARN
+                } else {
+                    theme::ACCENT
+                }),
                 Stroke::new(1.0, Color32::BLACK),
             );
         }
-        let x = bar.left() + bar.width() * ((frame as f32 + 0.5) / frames as f32);
+        let lanes_h = (lanes.len() as f32 * 20.0).min(ui.available_height().max(0.0));
+        let head_x = at(frame);
+        if !lanes.is_empty() {
+            egui::ScrollArea::vertical()
+                .id_salt("anim-lanes")
+                .max_height(lanes_h.max(20.0))
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    for lane in &lanes {
+                        let (r, resp) = ui.allocate_exact_size(
+                            Vec2::new(ui.available_width(), 20.0),
+                            Sense::click_and_drag(),
+                        );
+                        let resp = resp.on_hover_text(if lane.natural {
+                            format!("{}\n{}", tr("tl-lane-tip"), tr("tl-lane-natural"))
+                        } else {
+                            tr("tl-lane-tip")
+                        });
+                        let p = ui.painter_at(r);
+                        if lane.selected {
+                            p.rect_filled(r, 2.0, theme::ACCENT.gamma_multiply(0.18));
+                        }
+                        let name = Rect::from_min_max(
+                            r.min,
+                            Pos2::new(r.left() + NAME_W - 6.0, r.bottom()),
+                        );
+                        p.with_clip_rect(name).text(
+                            Pos2::new(r.left() + 6.0, r.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            &lane.name,
+                            egui::FontId::proportional(12.0),
+                            if lane.selected {
+                                theme::TEXT
+                            } else {
+                                theme::TEXT_DIM
+                            },
+                        );
+                        let lane_bar = Rect::from_x_y_ranges(
+                            bar.x_range(),
+                            r.center().y - 3.0..=r.center().y + 3.0,
+                        );
+                        if lane.natural {
+                            // Moves by itself the whole time.
+                            p.rect_filled(lane_bar, 3.0, theme::TEXT_DIM.gamma_multiply(0.35));
+                        } else if let (Some(&f), Some(&l2)) = (lane.keys.first(), lane.keys.last())
+                        {
+                            // Between the first and the last key it changes.
+                            let span = Rect::from_x_y_ranges(
+                                at(f.min(frames - 1))..=at(l2.min(frames - 1)),
+                                lane_bar.y_range(),
+                            );
+                            p.rect_filled(span, 3.0, theme::ACCENT.gamma_multiply(0.4));
+                        }
+                        for &k in &lane.keys {
+                            let x = if k >= frames { bar.right() } else { at(k) };
+                            super::keys::diamond(
+                                &p,
+                                Pos2::new(x, r.center().y),
+                                4.5,
+                                Some(if k % frames == frame {
+                                    theme::WARN
+                                } else {
+                                    theme::ACCENT
+                                }),
+                                Stroke::new(1.0, Color32::BLACK),
+                            );
+                        }
+                        p.line_segment(
+                            [Pos2::new(head_x, r.top()), Pos2::new(head_x, r.bottom())],
+                            Stroke::new(1.0, Color32::WHITE.gamma_multiply(0.6)),
+                        );
+                        if (resp.clicked() || resp.dragged())
+                            && let Some(pos) = resp.interact_pointer_pos()
+                        {
+                            select = Some(lane.id);
+                            if pos.x >= bar.left() {
+                                // A click near a key lands on it.
+                                let near = lane.keys.iter().copied().find(|&k| {
+                                    let x = if k >= frames { bar.right() } else { at(k) };
+                                    (x - pos.x).abs() <= 6.0
+                                });
+                                seek = Some(near.map_or_else(|| frame_at(pos.x), |k| k % frames));
+                            }
+                        }
+                    }
+                });
+        }
+        let head = Stroke::new(2.0, Color32::WHITE);
         painter.line_segment(
             [
-                Pos2::new(x, rect.top() + 2.0),
-                Pos2::new(x, rect.bottom() - 2.0),
+                Pos2::new(head_x, rect.top() + 14.0),
+                Pos2::new(head_x, rect.bottom()),
             ],
-            Stroke::new(2.0, Color32::WHITE),
+            head,
         );
-        painter.circle_filled(Pos2::new(x, rect.top() + 4.0), 3.5, Color32::WHITE);
+        painter.circle_filled(Pos2::new(head_x, rect.top() + 16.0), 3.5, Color32::WHITE);
     } else {
-        ui.label(RichText::new(&texts.4).color(theme::TEXT_DIM));
+        ui.label(RichText::new(tr("tl-anim-hint")).color(theme::TEXT_DIM));
     }
+    if goto != frame + 1 && seek.is_none() {
+        seek = Some(goto.clamp(1, frames) - 1);
+    }
+    let mut pp_changed = None;
     let Some(t) = s.tab_mut() else { return };
     if new_anim != a {
         t.set_animation(new_anim);
+    }
+    if new_speed != speed {
+        t.anim.set_speed(new_speed);
+    }
+    if new_pp != pingpong {
+        t.anim.pingpong = new_pp;
+        pp_changed = Some(new_pp);
+    }
+    if let Some(e) = loop_edit {
+        let a = t.doc.anim;
+        match e {
+            Some((k, end)) => t.anim.set_range(&a, k, end),
+            None => t.anim.range = None,
+        }
+    }
+    if let Some(id) = select {
+        t.selected = Some(id);
     }
     if toggle {
         t.anim.toggle();
     }
     if let Some(k) = seek {
         t.seek_anim(k);
+    }
+    // The exported file plays the same way as the preview.
+    if let Some(pp) = pp_changed {
+        s.export.pingpong = pp;
     }
     if export {
         s.export.anim = true;
@@ -250,29 +545,29 @@ fn buttons(ui: &mut egui::Ui, v: &mut VideoTab, l: &Labels) {
             .on_hover_text(tip)
             .clicked()
     };
-    if b(ui, "⏮", &l.to_in) {
+    if b(ui, icons::SKIP_BACK, &l.to_in) {
         v.seek(v.in_point);
     }
-    if b(ui, "⏴", &l.prev) {
+    if b(ui, icons::CARET_LEFT, &l.prev) {
         v.step(-1);
     }
     let (icon, tip) = if v.playing() {
-        ("⏸", &l.pause)
+        (icons::PAUSE, &l.pause)
     } else {
-        ("▶", &l.play)
+        (icons::PLAY, &l.play)
     };
     if b(ui, icon, tip) {
         v.toggle();
     }
-    if b(ui, "⏵", &l.next) {
+    if b(ui, icons::CARET_RIGHT, &l.next) {
         v.step(1);
     }
-    if b(ui, "⏭", &l.to_out) {
+    if b(ui, icons::SKIP_FORWARD, &l.to_out) {
         v.seek(v.out_point);
     }
     let looping = ui
         .add(
-            egui::Button::new(RichText::new("🔁").size(15.0))
+            egui::Button::new(RichText::new(icons::REPEAT).size(15.0))
                 .selected(v.looping)
                 .min_size(Vec2::new(28.0, 22.0)),
         )

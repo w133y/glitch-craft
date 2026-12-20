@@ -1,6 +1,6 @@
 //! The "Image" menu and its windows: new document, image size, canvas size,
 //! rotate by angle, trim borders. The actions are shared by the menu, the command palette and shortcuts.
-use crate::state::DocTab;
+use super::icons;
 use crate::{Shell, Tool, theme};
 use eframe::egui::{self, RichText};
 use gc_core::transform::{Fill, Resample, RotateFit, Transform};
@@ -95,59 +95,6 @@ pub struct RotateDialog {
     pub crop: bool,
 }
 
-/// The new document's background.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Background {
-    White,
-    Black,
-    Transparent,
-    Color,
-}
-
-/// The "New document" window is open.
-pub struct NewDialog {
-    pub w: u32,
-    pub h: u32,
-    pub bg: Background,
-    pub color: egui::Color32,
-}
-
-impl Default for NewDialog {
-    fn default() -> Self {
-        Self {
-            w: 1080,
-            h: 1080,
-            bg: Background::White,
-            color: egui::Color32::from_rgb(0x20, 0x20, 0x28),
-        }
-    }
-}
-
-/// New document templates: (translation key, width, height).
-pub const NEW_PRESETS: [(&str, u32, u32); 8] = [
-    ("new-p-square", 1080, 1080),
-    ("new-p-portrait", 1080, 1350),
-    ("new-p-story", 1080, 1920),
-    ("new-p-hd", 1920, 1080),
-    ("new-p-4k", 3840, 2160),
-    ("new-p-a4", 2480, 3508),
-    ("new-p-wallpaper", 2560, 1440),
-    ("new-p-pixel", 256, 256),
-];
-
-impl NewDialog {
-    /// The new document's background picture.
-    pub fn image(&self) -> gc_core::Image {
-        let c = match self.bg {
-            Background::White => [255, 255, 255, 255],
-            Background::Black => [0, 0, 0, 255],
-            Background::Transparent => [0, 0, 0, 0],
-            Background::Color => self.color.to_srgba_unmultiplied(),
-        };
-        gc_core::Image::from_pixel(self.w.max(1), self.h.max(1), image::Rgba(c))
-    }
-}
-
 /// "Image" menu actions (and "File ⏵ New").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImgAct {
@@ -208,7 +155,12 @@ pub fn run(s: &mut Shell, a: ImgAct) {
     }
     let dims = s.tab().map(|t| (t.doc.width, t.doc.height));
     match (a, dims) {
-        (ImgAct::New, _) => s.new_dialog = Some(NewDialog::default()),
+        (ImgAct::New, _) => {
+            s.new_dialog = Some(super::new_doc::NewDialog::opened(
+                !s.recent_docs.items().is_empty(),
+                s.prefs.new_doc.as_ref(),
+            ))
+        }
         (ImgAct::ImageSize, Some((w, h))) => s.resize_dialog = Some(ResizeDialog::new(w, h)),
         (ImgAct::CanvasSize, Some((w, h))) => s.canvas_dialog = Some(CanvasDialog::new(w, h)),
         (ImgAct::RotateAngle, Some(_)) => {
@@ -355,11 +307,7 @@ pub fn windows(ctx: &egui::Context, s: &mut Shell) {
     resize_window(ctx, s);
     canvas_window(ctx, s);
     rotate_window(ctx, s);
-    new_window(ctx, s);
-}
-
-fn px(v: &mut u32) -> egui::DragValue<'_> {
-    egui::DragValue::new(v).range(1..=16384).suffix(" px")
+    super::new_doc::window(ctx, s);
 }
 
 pub fn resize_window(ctx: &egui::Context, s: &mut Shell) {
@@ -487,7 +435,15 @@ pub fn resample_key(f: Resample) -> &'static str {
 
 /// A 3×3 anchor grid: the selected cell is a dot, the rest are arrows away from it.
 fn anchor_grid(ui: &mut egui::Ui, anchor: &mut (u8, u8)) {
-    const ARROWS: [[&str; 3]; 3] = [["↖", "⬆", "↗"], ["⬅", "", "➡"], ["↙", "⬇", "↘"]];
+    const ARROWS: [[&str; 3]; 3] = [
+        [icons::ARROW_UP_LEFT, icons::ARROW_UP, icons::ARROW_UP_RIGHT],
+        [icons::ARROW_LEFT, "", icons::ARROW_RIGHT],
+        [
+            icons::ARROW_DOWN_LEFT,
+            icons::ARROW_DOWN,
+            icons::ARROW_DOWN_RIGHT,
+        ],
+    ];
     egui::Grid::new("anchor-grid")
         .spacing([2.0, 2.0])
         .show(ui, |ui| {
@@ -495,7 +451,7 @@ fn anchor_grid(ui: &mut egui::Ui, anchor: &mut (u8, u8)) {
                 for x in 0..3u8 {
                     let (dx, dy) = (x as i32 - anchor.0 as i32, y as i32 - anchor.1 as i32);
                     let text = if (dx, dy) == (0, 0) {
-                        "▣"
+                        icons::ANCHOR
                     } else if dx.abs() <= 1 && dy.abs() <= 1 {
                         ARROWS[(dy + 1) as usize][(dx + 1) as usize]
                     } else {
@@ -671,90 +627,6 @@ fn rotate_window(ctx: &egui::Context, s: &mut Shell) {
     }
 }
 
-fn new_window(ctx: &egui::Context, s: &mut Shell) {
-    if s.new_dialog.is_none() {
-        return;
-    }
-    let tr = |k: &str| s.i18n.tr(k);
-    let presets: Vec<(String, u32, u32)> = NEW_PRESETS
-        .iter()
-        .map(|&(k, w, h)| (format!("{} — {w}×{h}", tr(k)), w, h))
-        .collect();
-    let bgs = [
-        (Background::White, tr("bg-white")),
-        (Background::Black, tr("bg-black")),
-        (Background::Transparent, tr("bg-transparent")),
-        (Background::Color, tr("fill-color")),
-    ];
-    let (tw, th, tpreset, tbg, tswap, tcustom) = (
-        tr("resize-width"),
-        tr("resize-height"),
-        tr("new-preset"),
-        tr("new-bg"),
-        tr("new-swap"),
-        tr("new-custom"),
-    );
-    let (tok, tcancel, title) = (tr("new-create"), tr("exp-cancel"), tr("new-title"));
-    let d = s.new_dialog.as_mut().expect("open");
-    let mut open = true;
-    let (mut apply, mut cancel) = (false, false);
-    dialog(title).open(&mut open).show(ctx, |ui| {
-        egui::Grid::new("new-grid")
-            .num_columns(2)
-            .spacing([12.0, 8.0])
-            .show(ui, |ui| {
-                ui.label(tpreset);
-                let cur = presets
-                    .iter()
-                    .find(|p| (p.1, p.2) == (d.w, d.h) || (p.2, p.1) == (d.w, d.h))
-                    .map_or(tcustom, |p| p.0.clone());
-                egui::ComboBox::from_id_salt("new-preset")
-                    .width(240.0)
-                    .selected_text(cur)
-                    .show_ui(ui, |ui| {
-                        for (n, w, h) in &presets {
-                            if ui.selectable_label((d.w, d.h) == (*w, *h), n).clicked() {
-                                (d.w, d.h) = (*w, *h);
-                            }
-                        }
-                    });
-                ui.end_row();
-                ui.label(tw);
-                ui.horizontal(|ui| {
-                    ui.add(px(&mut d.w));
-                    if ui.small_button("🔃").on_hover_text(tswap).clicked() {
-                        (d.w, d.h) = (d.h, d.w);
-                    }
-                });
-                ui.end_row();
-                ui.label(th);
-                ui.add(px(&mut d.h));
-                ui.end_row();
-                ui.label(tbg);
-                ui.vertical(|ui| {
-                    for (k, n) in &bgs {
-                        ui.radio_value(&mut d.bg, *k, n);
-                    }
-                    if d.bg == Background::Color {
-                        ui.color_edit_button_srgba(&mut d.color);
-                    }
-                });
-                ui.end_row();
-            });
-        (apply, cancel) = buttons(ui, tok, tcancel);
-    });
-    let (enter, esc) = keys(ctx);
-    if apply || enter {
-        let img = d.image();
-        s.new_dialog = None;
-        s.untitled += 1;
-        let title = format!("{} {}.png", s.tr("new-untitled"), s.untitled);
-        s.add_tab(DocTab::new(gc_core::Document::new(img), &title));
-    } else if !open || cancel || esc {
-        s.new_dialog = None;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -782,18 +654,5 @@ mod tests {
             panic!()
         };
         assert_eq!((w, h, x, y), (80, 50, 0, 0));
-    }
-
-    #[test]
-    fn new_dialog_backgrounds() {
-        let mut d = NewDialog {
-            w: 4,
-            h: 3,
-            ..Default::default()
-        };
-        assert_eq!(d.image().get_pixel(0, 0).0, [255; 4]);
-        d.bg = Background::Transparent;
-        assert_eq!(d.image().get_pixel(3, 2).0[3], 0);
-        assert_eq!(d.image().dimensions(), (4, 3));
     }
 }

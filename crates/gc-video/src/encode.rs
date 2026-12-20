@@ -23,6 +23,18 @@ impl Format {
     }
 }
 
+/// How a GIF's few colours stand in for the rest.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GifDither {
+    /// Nearest colours only: pixel art and dithered pictures stay exact.
+    #[default]
+    None,
+    /// An ordered pattern: steady from frame to frame.
+    Bayer,
+    /// Error diffusion: smoother gradients, livelier noise.
+    Diffusion,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExportOptions {
     pub format: Format,
@@ -35,6 +47,11 @@ pub struct ExportOptions {
     pub audio: bool,
     /// The fps cap for GIF.
     pub gif_fps: f32,
+    /// GIF palette size, 2–256.
+    pub gif_colors: u32,
+    pub gif_dither: GifDither,
+    /// GIF: play forever (`false` — once).
+    pub gif_loop: bool,
 }
 
 impl Default for ExportOptions {
@@ -46,6 +63,9 @@ impl Default for ExportOptions {
             speed: 1.0,
             audio: true,
             gif_fps: 15.0,
+            gif_colors: 256,
+            gif_dither: GifDither::None,
+            gif_loop: true,
         }
     }
 }
@@ -127,11 +147,18 @@ impl Encoder {
             Format::Gif => {
                 let fps = opts.gif_fps.clamp(1.0, 50.0);
                 vf.push(format!("fps={fps:.3}"));
+                let colors = opts.gif_colors.clamp(2, 256);
+                let dither = match opts.gif_dither {
+                    GifDither::None => "none",
+                    GifDither::Bayer => "bayer:bayer_scale=3",
+                    GifDither::Diffusion => "sierra2_4a",
+                };
                 let chain = format!(
-                    "{},split[a][b];[a]palettegen=max_colors=256:stats_mode=full[p];[b][p]paletteuse=dither=none",
+                    "{},split[a][b];[a]palettegen=max_colors={colors}:stats_mode=full[p];[b][p]paletteuse=dither={dither}",
                     vf.join(",")
                 );
-                cmd.args(["-filter_complex", &chain, "-loop", "0"]);
+                let repeat = if opts.gif_loop { "0" } else { "-1" };
+                cmd.args(["-filter_complex", &chain, "-loop", repeat]);
             }
         }
         match opts.format {

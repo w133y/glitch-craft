@@ -66,6 +66,8 @@ pub struct Autosave {
     saved: HashMap<u64, Saved>,
     writing: Vec<JoinHandle<()>>,
     pub interval: Duration,
+    /// Turned off in the settings: nothing is written (what was found at start stays).
+    pub paused: bool,
     /// Documents left by a session that did not close (found at start).
     pub crashed: Vec<Entry>,
 }
@@ -92,6 +94,7 @@ impl Autosave {
             saved: HashMap::new(),
             writing: Vec::new(),
             interval: INTERVAL,
+            paused: false,
             crashed: Vec::new(),
         }
     }
@@ -145,6 +148,11 @@ impl Autosave {
 
     pub fn enabled(&self) -> bool {
         self.dir.is_some()
+    }
+
+    /// It writes: there is a folder and the settings did not turn it off.
+    pub fn active(&self) -> bool {
+        self.enabled() && !self.paused
     }
 
     fn stem(&self, uid: u64) -> String {
@@ -241,6 +249,10 @@ impl Autosave {
                     self.wait();
                     self.remove_stem(&stem);
                 }
+                continue;
+            }
+            // Off in the settings: no copies while working (closing a tab still keeps one).
+            if self.paused {
                 continue;
             }
             let due = entry.is_none_or(|s| s.edits != t.edits() && s.at.elapsed() >= self.interval);

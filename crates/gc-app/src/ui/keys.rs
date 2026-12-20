@@ -94,6 +94,11 @@ pub fn key_frames(t: &crate::state::DocTab) -> Vec<u32> {
     let Some(l) = t.selected.and_then(|id| t.doc.find(id)) else {
         return Vec::new();
     };
+    layer_key_frames(l, frames)
+}
+
+/// The keyframes of layer `l` as frames (see [`key_frames`]).
+pub fn layer_key_frames(l: &gc_core::Layer, frames: u32) -> Vec<u32> {
     let fx: &[Track] = match &l.kind {
         gc_core::LayerKind::Effect(e) => &e.motion.tracks,
         _ => &[],
@@ -131,7 +136,7 @@ pub fn set_opacity_key(l: &mut gc_core::Layer, v: f64, kc: &KeyCtx) -> bool {
         .find(|tr| tr.target == "opacity" && !tr.keys.is_empty())
     {
         Some(tr) => {
-            tr.set_key(kc.snap(kc.phase), v.clamp(0.0, 1.0), kc.eps());
+            tr.set_value(kc.snap(kc.phase), v.clamp(0.0, 1.0), kc.eps());
             true
         }
         None => false,
@@ -574,6 +579,15 @@ mod tests {
         let mut fx = Layer::new(2, "fx", LayerKind::Effect(Box::new(e)));
         assert!(set_opacity_key(&mut fx, 0.6, &kc(0.0)));
         assert_eq!(opacity_track(&fx).unwrap().keys[0].v, 0.6);
+        // Between two keys the curve bends: no key is added.
+        l.tracks = vec![Track::new(
+            "opacity",
+            vec![Key::new(0.0, 1.0), Key::new(1.0, 0.0)],
+        )];
+        assert!(set_opacity_key(&mut l, 0.8, &kc(0.3)));
+        let tr = opacity_track(&l).unwrap();
+        assert_eq!(tr.keys.len(), 2);
+        assert!((tr.value(0.3).unwrap() - 0.8).abs() < 1e-3);
     }
 
     #[test]

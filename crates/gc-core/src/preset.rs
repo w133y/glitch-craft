@@ -105,6 +105,8 @@ mod tests {
                 image: Image::new(1, 1).into(),
                 x: 0,
                 y: 0,
+                frame: None,
+                round: 0.0,
             }),
         );
         let grp = Layer::new(

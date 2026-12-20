@@ -275,6 +275,8 @@ pub struct Editor {
     pub extract_n: usize,
     /// The next click on the canvas picks a colour.
     pub eyedropper: bool,
+    /// The colour being edited in a custom palette.
+    pub color: usize,
     /// A custom palette was changed but not written yet (written when the mouse button is released).
     pub unsaved: bool,
 }
@@ -286,6 +288,7 @@ impl Default for Editor {
             sel: Sel::Builtin(0),
             extract_n: 8,
             eyedropper: false,
+            color: 0,
             unsaved: false,
         }
     }

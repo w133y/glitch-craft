@@ -95,7 +95,7 @@ impl DocTab {
     }
 
     /// The unlocked ones of `ids` (with an explanation if something was dropped).
-    fn unlocked(&mut self, ids: Vec<LayerId>) -> Vec<LayerId> {
+    pub(crate) fn unlocked(&mut self, ids: Vec<LayerId>) -> Vec<LayerId> {
         let n = ids.len();
         let ids: Vec<_> = ids.into_iter().filter(|&id| !self.is_locked(id)).collect();
         if ids.len() < n {
@@ -132,7 +132,13 @@ impl DocTab {
     fn siblings_len(&self, parent: Option<LayerId>) -> Option<usize> {
         match parent {
             None => Some(self.doc.layers.len()),
-            Some(p) => self.doc.find(p)?.children().map(Vec::len),
+            Some(p) => {
+                let l = self.doc.find(p)?;
+                // A picture without filters yet takes them.
+                l.children()
+                    .map(Vec::len)
+                    .or(l.takes_filters().then_some(0))
+            }
         }
     }
 
@@ -153,6 +159,14 @@ impl DocTab {
                 return false;
             }
             if self.check_locked(p) {
+                return false;
+            }
+            // A picture's filters are effects and adjustments only.
+            if self.doc.find(p).is_some_and(|l| !l.is_group())
+                && !ids
+                    .iter()
+                    .all(|&id| self.doc.find(id).is_some_and(Layer::is_filter))
+            {
                 return false;
             }
         }
@@ -214,6 +228,10 @@ impl DocTab {
     pub fn group_targets(&mut self, name: &str) {
         let targets = self.targets();
         let ids = self.unlocked(targets);
+        // A picture's filters stay a flat list of effects.
+        if ids.iter().any(|&id| self.in_picture(id)) {
+            return;
+        }
         let locs = self.locs(&ids);
         let Some(&(parent, top)) = locs.last() else {
             return;
@@ -252,7 +270,7 @@ impl DocTab {
         let groups: Vec<_> = self
             .unlocked(targets)
             .into_iter()
-            .filter(|&id| self.doc.find(id).is_some_and(|l| l.children().is_some()))
+            .filter(|&id| self.doc.find(id).is_some_and(Layer::is_group))
             .collect();
         let locs = self.locs(&groups);
         let mut cmds: Vec<Box<dyn Command>> = Vec::new();
@@ -323,7 +341,7 @@ impl DocTab {
 
     /// Paste layers above the selected one (with new ids) in one step; the selection goes to the pasted ones.
     pub fn paste_layers(&mut self, layers: &[Layer]) -> bool {
-        let (parent, index) = self.insert_point();
+        let (parent, index) = self.insert_point(layers.iter().all(Layer::is_filter));
         let mut cmds: Vec<Box<dyn Command>> = Vec::new();
         let mut ids = Vec::new();
         for (k, l) in layers.iter().enumerate() {
@@ -489,7 +507,7 @@ impl DocTab {
         let x = (self.doc.width as i32 - image.width() as i32) / 2;
         let y = (self.doc.height as i32 - image.height() as i32) / 2;
         let id = self.doc.alloc_id();
-        let (parent, index) = self.insert_point();
+        let (parent, index) = self.insert_point(false);
         let layer = Layer::new(
             id,
             name,
@@ -497,6 +515,8 @@ impl DocTab {
                 image: image.into(),
                 x,
                 y,
+                frame: None,
+                round: 0.0,
             }),
         );
         if self.push(Box::new(Batch {
@@ -627,7 +647,63 @@ impl DocTab {
 
     /// Whether a layer can be rasterised (visible, not locked).
     pub fn can_rasterize(&self, id: LayerId) -> bool {
-        self.doc.find(id).is_some_and(|l| l.visible) && !self.is_locked(id)
+        self.doc.find(id).is_some_and(|l| l.visible) && !self.is_locked(id) && !self.in_picture(id)
+    }
+
+    /// For an effect or adjustment outside pictures: the nearest picture below it among its
+    /// siblings, which it can become a filter of.
+    pub fn picture_below(&self, id: LayerId) -> Option<LayerId> {
+        if !self.doc.find(id).is_some_and(Layer::is_filter) || self.in_picture(id) {
+            return None;
+        }
+        let (parent, i) = self.doc.locate(id)?;
+        self.siblings(parent)[..i]
+            .iter()
+            .rev()
+            .find(|l| l.takes_filters())
+            .map(|l| l.id)
+    }
+
+    /// The selected effects act only on the picture below (they go on top of its filters).
+    pub fn attach_down(&mut self) -> bool {
+        let Some(pic) = self.selected.and_then(|id| self.picture_below(id)) else {
+            return false;
+        };
+        let ids: Vec<_> = self
+            .targets()
+            .into_iter()
+            .filter(|&id| self.picture_below(id) == Some(pic))
+            .collect();
+        let n = self.doc.find(pic).map_or(0, |p| p.filters.len());
+        self.move_layers(&ids, Some(pic), n)
+    }
+
+    /// The selected filters act on everything below again: they go right above their picture.
+    pub fn detach(&mut self) -> bool {
+        let Some(pic) = self
+            .selected
+            .filter(|&id| self.in_picture(id))
+            .and_then(|id| self.doc.locate(id)?.0)
+        else {
+            return false;
+        };
+        let ids: Vec<_> = self
+            .targets()
+            .into_iter()
+            .filter(|&id| self.doc.locate(id).is_some_and(|(p, _)| p == Some(pic)))
+            .collect();
+        let Some((parent, i)) = self.doc.locate(pic) else {
+            return false;
+        };
+        self.move_layers(&ids, parent, i + 1)
+    }
+
+    /// One of a picture's filters.
+    pub fn in_picture(&self, id: LayerId) -> bool {
+        self.doc
+            .locate(id)
+            .and_then(|(p, _)| self.doc.find(p?))
+            .is_some_and(|p| !p.is_group())
     }
 
     /// An image layer from a full-document raster in place of `old` (the same id).
@@ -639,6 +715,8 @@ impl DocTab {
                 image: raster.into(),
                 x: 0,
                 y: 0,
+                frame: None,
+                round: 0.0,
             }),
         )
     }
@@ -700,6 +778,8 @@ impl DocTab {
             image: image.into(),
             x,
             y,
+            frame: None,
+            round: 0.0,
         });
         let valid = gc_algos::anim::layer_targets(&layer.kind);
         layer
@@ -773,6 +853,8 @@ impl DocTab {
                 image: raster.into(),
                 x: 0,
                 y: 0,
+                frame: None,
+                round: 0.0,
             }),
         );
         cmds.push(Box::new(AddLayer::new(None, 0, flat)));
@@ -865,6 +947,41 @@ mod tests {
         t.redo();
         assert_eq!(t.doc.layers, after);
         (t.selected, t.extra) = sel;
+    }
+
+    #[test]
+    fn effects_dropped_on_a_picture_become_its_own() {
+        let mut t = tab();
+        let pic = t.place_image(Image::new(4, 4), "pic");
+        let fx = t.add_effect("atkinson");
+        let adj = t.add_adjustment("adj");
+        // A picture takes effects (one step, undoable), on top of the ones it has.
+        one_step(&mut t, |t| assert!(t.move_layers(&[fx], Some(pic), 0)));
+        assert!(t.move_layers(&[adj], Some(pic), 1));
+        assert_eq!(ids(&t.doc.layers), [pic]);
+        assert_eq!(ids(&t.doc.find(pic).unwrap().filters), [fx, adj]);
+        assert!(t.in_picture(fx) && !t.in_picture(pic));
+        // Not pictures, not groups, not into an effect.
+        let other = t.place_image(Image::new(2, 2), "other");
+        assert!(!t.move_layers(&[other], Some(pic), 0));
+        assert!(!t.move_layers(&[pic], Some(fx), 0));
+        // With a filter selected: a new effect goes with it, a new picture above the picture.
+        t.select_only(fx);
+        let fx2 = t.add_effect("bayer-matrix");
+        assert!(t.in_picture(fx2));
+        let img = t.place_image(Image::new(2, 2), "img");
+        assert_eq!(t.doc.locate(img).unwrap().0, None);
+        // Filters cannot be grouped or rasterized; ungrouping leaves a picture alone.
+        t.select_only(fx);
+        t.group_targets("g");
+        assert!(t.in_picture(fx) && !t.can_rasterize(fx));
+        t.select_only(pic);
+        t.ungroup();
+        assert!(t.doc.find(pic).unwrap().filters.len() >= 2);
+        // Dragged back out, an effect acts on everything below again.
+        let n = t.doc.layers.len();
+        assert!(t.move_layers(&[fx], None, n));
+        assert!(!t.in_picture(fx));
     }
 
     #[test]

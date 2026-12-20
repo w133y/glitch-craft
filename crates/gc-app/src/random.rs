@@ -61,7 +61,7 @@ fn value(c: &ControlDef, rng: &mut Rng) -> Option<ParamValue> {
         Control::Toggle { .. } => ParamValue::Bool(rng.chance(0.5)),
         Control::Dropdown { options, .. } => ParamValue::Text((*rng.pick(options)).into()),
         Control::Dial { .. } => ParamValue::Num((rng.f64() * 360.0).round()),
-        Control::Text { .. } | Control::File { .. } => return None,
+        Control::Text { .. } | Control::File { .. } | Control::Bands { .. } => return None,
     })
 }
 
@@ -167,6 +167,7 @@ pub fn random_style(seed: u64) -> Vec<Layer> {
 /// Variation: new random parameters for all effects in the layers (recursively).
 pub fn vary_layers(layers: &mut [Layer], rng: &mut Rng) {
     for l in layers {
+        vary_layers(&mut l.filters, rng);
         match &mut l.kind {
             LayerKind::Effect(e) => randomize_effect(e, rng),
             LayerKind::Group { children, .. } => vary_layers(children, rng),

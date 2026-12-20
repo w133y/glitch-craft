@@ -351,6 +351,8 @@ fn demo_doc() -> gc_core::Document {
             image: Image::from_pixel(20, 20, image::Rgba([255, 255, 0, 140])).into(),
             x: 10,
             y: 10,
+            frame: None,
+            round: 0.0,
         }),
     );
     d.layers = vec![base, ord, grp, pic];

@@ -75,7 +75,7 @@ effect!(DottedLines, DOTTED_META, |img, ctx, p| {
 
 // A dither, listed with the threshold-based ones.
 static NOISE_META: EffectMeta = EffectMeta {
-    category: Category::Ordered,
+    category: Category::Dither,
     ..meta(
         "noise",
         "Noise Dither",

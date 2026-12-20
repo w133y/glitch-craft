@@ -1,7 +1,7 @@
 //! The window "chrome": menu, options bar, toolbar, status bar, document tabs and canvas.
+use super::icons;
 use super::widgets::{CATEGORIES, category_key, effects_in, section_starting};
 use crate::canvas::{self, CanvasInput};
-use crate::i18n::Lang;
 use crate::state::DocTab;
 use crate::{Shell, Tool, theme};
 use eframe::egui::{self, RichText};
@@ -13,9 +13,8 @@ fn item(ui: &mut egui::Ui, text: String, shortcut: &str, enabled: bool) -> bool 
 
 pub fn menu(ui: &mut egui::Ui, s: &mut Shell) {
     let has_doc = s.tab().is_some();
-    let (can_undo, can_redo) = s.tab().map_or((false, false), |t| {
-        (t.history.can_undo(), t.history.can_redo())
-    });
+    let can_undo = s.can_undo();
+    let can_redo = s.tab().is_some_and(|t| t.history.can_redo());
     egui::MenuBar::new().ui(ui, |ui| {
         ui.menu_button(s.tr("menu-file"), |ui| {
             if item(ui, s.tr("file-new"), "Ctrl+N", true) {
@@ -50,6 +49,17 @@ pub fn menu(ui: &mut egui::Ui, s: &mut Shell) {
             if item(ui, s.tr("menu-export"), "Ctrl+Alt+E", has_doc) {
                 s.open_export();
             }
+            let tip = s.tr("file-export-ora-tip");
+            if ui
+                .add_enabled(has_doc, egui::Button::new(s.tr("file-export-ora")))
+                .on_hover_text(&tip)
+                .clicked()
+            {
+                s.export_ora();
+            }
+            if item(ui, s.tr("file-print"), "Ctrl+P", has_doc) {
+                s.open_print();
+            }
             let tip = s.tr("file-export-ascii-tip");
             if ui
                 .add_enabled(
@@ -81,7 +91,7 @@ pub fn menu(ui: &mut egui::Ui, s: &mut Shell) {
         });
         ui.menu_button(s.tr("menu-edit"), |ui| {
             if item(ui, s.tr("edit-undo"), "Ctrl+Z", can_undo) {
-                s.with_tab(DocTab::undo);
+                s.undo();
             }
             if item(ui, s.tr("edit-redo"), "Ctrl+Y", can_redo) {
                 s.with_tab(DocTab::redo);
@@ -103,12 +113,26 @@ pub fn menu(ui: &mut egui::Ui, s: &mut Shell) {
                 s.paste();
             }
             ui.separator();
+            let sel = s.tab().is_some_and(|t| t.selection.is_some());
+            if item(ui, s.tr("sel-clear"), "Delete", sel) {
+                super::select_menu::clear(s);
+            }
+            if item(ui, s.tr("sel-fill"), "Shift+F5", has_doc) {
+                s.fill_selection();
+            }
+            ui.add_enabled_ui(has_doc, |ui| {
+                ui.menu_button(s.tr("edit-transform"), |ui| {
+                    super::select_menu::transform_items(ui, s);
+                });
+            });
+            ui.separator();
             if item(ui, s.tr("settings-menu"), "Ctrl+,", true) {
                 s.show_settings = true;
             }
         });
         ui.menu_button(s.tr("menu-image"), |ui| super::image_menu::menu(ui, s));
         ui.menu_button(s.tr("menu-layer"), |ui| layer_menu(ui, s));
+        ui.menu_button(s.tr("menu-select"), |ui| super::select_menu::menu(ui, s));
         ui.menu_button(s.tr("menu-effects"), |ui| {
             if item(ui, s.tr("menu-library"), "A", has_doc) {
                 s.open_library(super::library::LibTab::Effects);
@@ -153,6 +177,8 @@ pub fn menu(ui: &mut egui::Ui, s: &mut Shell) {
                 .changed()
             {
                 s.set_use_gpu(gpu, ui.ctx());
+                s.prefs.gpu = gpu;
+                s.save_prefs();
             }
             if ui.button(s.tr("mem-menu")).clicked() {
                 s.show_memory = true;
@@ -206,10 +232,12 @@ fn layer_menu(ui: &mut egui::Ui, s: &mut Shell) {
         s,
         &[
             &[
+                Act::NewEmpty,
                 Act::PlaceImage,
                 Act::NewEffect,
                 Act::NewAdjust,
                 Act::NewText,
+                Act::NewColor,
             ],
             &[Act::Group, Act::Ungroup, Act::Duplicate, Act::Delete],
             &[Act::Up, Act::Down],
@@ -255,11 +283,16 @@ pub(super) fn tool_key(t: Tool) -> &'static str {
         Tool::EllipseSelect => "tool-ellipse",
         Tool::Lasso => "tool-lasso",
         Tool::Brush => "tool-brush",
+        Tool::Paint => "tool-paint",
+        Tool::Pencil => "tool-pencil",
         Tool::Eraser => "tool-eraser",
         Tool::Text => "tool-text",
         Tool::Pen => "tool-pen",
         Tool::MagicWand => "tool-wand",
         Tool::Crop => "tool-crop",
+        Tool::Shape => "tool-shape",
+        Tool::Bucket => "tool-bucket",
+        Tool::Eyedropper => "tool-picker",
     }
 }
 
@@ -291,7 +324,7 @@ pub fn options(ui: &mut egui::Ui, s: &mut Shell) {
         };
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
-                .button(word("🔍", s.tr("cmd-open")))
+                .button(word(icons::SEARCH, s.tr("cmd-open")))
                 .on_hover_text(s.tr("cmd-open-tip"))
                 .clicked()
             {
@@ -301,7 +334,7 @@ pub fn options(ui: &mut egui::Ui, s: &mut Shell) {
             let lib = ui
                 .add_enabled(
                     s.tab().is_some(),
-                    egui::Button::new(word("⊞", s.tr("lib-open"))).selected(open),
+                    egui::Button::new(word(icons::LIBRARY, s.tr("lib-open"))).selected(open),
                 )
                 .on_hover_text(s.tr("lib-open-tip"));
             super::tour::mark(s, super::tour::LIBRARY, lib.rect.expand(3.0));
@@ -335,13 +368,17 @@ fn zoom(ui: &mut egui::Ui, s: &mut Shell, compact: bool) {
         let actual = ui.button("100%").clicked();
         let fit = ui.button(s.tr("view-fit")).clicked();
         let mut step = None;
-        if ui.button("+").on_hover_text(s.tr("view-zoom-in")).clicked() {
+        if ui
+            .button(icons::PLUS)
+            .on_hover_text(s.tr("view-zoom-in"))
+            .clicked()
+        {
             step = Some(true);
         }
         let z = s.tab().map_or(1.0, |t| t.view.zoom);
         ui.label(format!("{:.0}%", z * 100.0));
         if ui
-            .button("−")
+            .button(icons::MINUS)
             .on_hover_text(s.tr("view-zoom-out"))
             .clicked()
         {
@@ -369,7 +406,7 @@ fn compare_and_random(ui: &mut egui::Ui, s: &mut Shell, word: &dyn Fn(&str, Stri
     if ui
         .add_enabled(
             s.tab().is_some(),
-            egui::Button::new(word("🔲", s.tr("opt-compare"))).selected(on),
+            egui::Button::new(word(icons::COMPARE, s.tr("opt-compare"))).selected(on),
         )
         .on_hover_text(s.tr("opt-compare-tip"))
         .clicked()
@@ -387,7 +424,7 @@ fn compare_and_random(ui: &mut egui::Ui, s: &mut Shell, word: &dyn Fn(&str, Stri
     if ui
         .add_enabled(
             can_random,
-            egui::Button::new(word("🎲", s.tr("opt-random"))),
+            egui::Button::new(word(icons::DICE, s.tr("opt-random"))),
         )
         .on_hover_text(s.tr("opt-random-tip"))
         .on_disabled_hover_text(s.tr("opt-random-tip"))
@@ -477,7 +514,15 @@ fn layer_options(ui: &mut egui::Ui, s: &mut Shell) {
     }
 }
 
-fn small_slider(
+/// The current colour: a swatch that opens a colour picker.
+fn color_button(ui: &mut egui::Ui, s: &mut Shell) {
+    let c = s.color;
+    let mut rgb = [c.0, c.1, c.2];
+    super::color_picker::edit_srgb(ui, &mut rgb).on_hover_text(s.tr("color-current"));
+    s.color = gc_palette::Rgb(rgb[0], rgb[1], rgb[2]);
+}
+
+pub(super) fn small_slider(
     ui: &mut egui::Ui,
     label: String,
     v: &mut f32,
@@ -525,7 +570,7 @@ fn text_options(ui: &mut egui::Ui, s: &mut Shell) {
         .on_hover_text(s.tr("text-size"));
         if let gc_core::Fill::Solid { color } = &mut tx.fill {
             let mut a = [color.0, color.1, color.2];
-            if ui.color_edit_button_srgb(&mut a).changed() {
+            if super::color_picker::edit_srgb(ui, &mut a).changed() {
                 *color = gc_palette::Rgb(a[0], a[1], a[2]);
             }
         }
@@ -549,6 +594,25 @@ fn tool_options(ui: &mut egui::Ui, s: &mut Shell) {
     match s.tool {
         Tool::Text => text_options(ui, s),
         Tool::Crop => super::crop::options(ui, s),
+        Tool::Shape => {
+            color_button(ui, s);
+            super::shapes::options(ui, s);
+        }
+        Tool::Bucket => {
+            color_button(ui, s);
+            let mut tol = s.bucket_tolerance;
+            small_slider(ui, s.tr("opt-tolerance"), &mut tol, 0.0..=255.0, "");
+            s.bucket_tolerance = tol;
+            let label = s.tr("opt-contiguous");
+            ui.checkbox(&mut s.bucket_contiguous, label);
+            super::widgets::info(ui, &s.tr("bucket-hint"));
+            ui.separator();
+        }
+        Tool::Eyedropper => {
+            color_button(ui, s);
+            super::widgets::info(ui, &s.tr("picker-hint"));
+            ui.separator();
+        }
         Tool::RectSelect | Tool::EllipseSelect | Tool::Lasso | Tool::Pen | Tool::MagicWand => {
             if s.tool == Tool::MagicWand {
                 let mut tol = s.wand_tolerance;
@@ -560,6 +624,12 @@ fn tool_options(ui: &mut egui::Ui, s: &mut Shell) {
                 ui.checkbox(&mut s.wand_result, label).on_hover_text(tip);
             }
             if s.tool != Tool::Pen {
+                // New / add / subtract / intersect, as in Photoshop (Shift / Alt still work).
+                for op in crate::selection::SelOp::ALL {
+                    if sel_mode_button(ui, op, s.sel_mode == op, &s.tr(op.button())).clicked() {
+                        s.sel_mode = op;
+                    }
+                }
                 super::widgets::info(ui, &s.tr("sel-hint"));
             }
             if s.tool == Tool::Pen {
@@ -600,14 +670,14 @@ fn tool_options(ui: &mut egui::Ui, s: &mut Shell) {
             let has_sel = s.tab().is_some_and(|t| t.selection.is_some());
             let has_layer = s.tab().is_some_and(|t| t.selected.is_some());
             if ui
-                .add_enabled(has_sel, egui::Button::new("✖"))
+                .add_enabled(has_sel, egui::Button::new(icons::CLOSE))
                 .on_hover_text(format!("{} (Ctrl+D)", s.tr("sel-deselect")))
                 .clicked()
             {
                 s.with_tab(|t| t.selection = None);
             }
             if ui
-                .add_enabled(has_sel, egui::Button::new("◑"))
+                .add_enabled(has_sel, egui::Button::new(icons::ADJUSTMENT))
                 .on_hover_text(format!("{} (Ctrl+Shift+I)", s.tr("sel-invert")))
                 .clicked()
             {
@@ -646,47 +716,362 @@ fn tool_options(ui: &mut egui::Ui, s: &mut Shell) {
             super::widgets::info(ui, &hint);
             ui.separator();
         }
+        Tool::Paint => {
+            let mut b = s.paint_brush;
+            small_slider(ui, s.tr("opt-size"), &mut b.size, 1.0..=500.0, " px");
+            let mut hard = b.hardness * 100.0;
+            small_slider(ui, s.tr("opt-hardness"), &mut hard, 0.0..=100.0, "%");
+            b.hardness = hard / 100.0;
+            paint_common(ui, s, &mut b);
+            s.paint_brush = b;
+            super::widgets::info(ui, &s.tr("paint-hint"));
+            ui.separator();
+        }
+        Tool::Pencil => {
+            // The grid of the last picture or effect selected.
+            let from = s.pencil_hover.as_ref().map(|g| g.1.clone());
+            let grid = s.pencil_hover.as_ref().map(|g| g.0.cell);
+            let on_grid = s.pencil_grid && grid.is_some();
+            let mut p = s.pencil;
+            let unit = if on_grid {
+                format!(" {}", s.tr("opt-cells"))
+            } else {
+                " px".into()
+            };
+            small_slider(ui, s.tr("opt-size"), &mut p.size, 1.0..=64.0, &unit);
+            p.size = p.size.round().max(1.0);
+            paint_common(ui, s, &mut p);
+            s.pencil = p;
+            let label = match (grid, from) {
+                (Some((w, h)), Some(from)) => {
+                    let from = if from.is_empty() {
+                        s.tr("pencil-grid-source")
+                    } else {
+                        from
+                    };
+                    s.i18n.tr_args(
+                        "pencil-grid",
+                        &[("size", format!("{w}×{h}").into()), ("layer", from.into())],
+                    )
+                }
+                _ => s.tr("pencil-grid-off"),
+            };
+            let mut snap = s.pencil_grid;
+            let tip = if grid.is_some() {
+                s.tr("pencil-grid-tip")
+            } else {
+                format!(
+                    "{}\n\n{}",
+                    s.tr("pencil-grid-tip"),
+                    s.tr("pencil-grid-none")
+                )
+            };
+            ui.checkbox(&mut snap, label).on_hover_text(&tip);
+            s.pencil_grid = snap;
+            super::widgets::info(ui, &s.tr("pencil-hint"));
+            ui.separator();
+        }
         _ => {}
     }
 }
 
+/// Scatter and opacity: shared by the brush and the pencil.
+fn paint_common(ui: &mut egui::Ui, s: &Shell, o: &mut crate::paint::PaintOpts) {
+    let mut scatter = o.scatter * 100.0;
+    small_slider(ui, s.tr("opt-scatter"), &mut scatter, 0.0..=200.0, "%");
+    o.scatter = scatter / 100.0;
+    let mut opacity = o.opacity * 100.0;
+    small_slider(ui, s.tr("opt-opacity"), &mut opacity, 1.0..=100.0, "%");
+    o.opacity = opacity / 100.0;
+}
+
+/// A selection mode button: two overlapping squares drawn the way the mode combines them.
+fn sel_mode_button(
+    ui: &mut egui::Ui,
+    op: crate::selection::SelOp,
+    on: bool,
+    tip: &str,
+) -> egui::Response {
+    use crate::selection::SelOp;
+    let resp = ui
+        .add(
+            egui::Button::new("")
+                .selected(on)
+                .min_size(egui::vec2(26.0, 22.0)),
+        )
+        .on_hover_text(tip);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
+    let p = ui.painter();
+    let c = resp.rect.center();
+    let fill = if on { theme::TEXT } else { theme::TEXT_DIM };
+    let bg = ui.visuals().widgets.style(&resp).weak_bg_fill;
+    let bg = if on {
+        ui.visuals().selection.bg_fill
+    } else {
+        bg
+    };
+    let a = egui::Rect::from_min_size(c + egui::vec2(-7.0, -6.0), egui::vec2(9.0, 8.0));
+    let b = a.translate(egui::vec2(5.0, 4.0));
+    let line = egui::Stroke::new(1.0, fill);
+    match op {
+        SelOp::Replace => {
+            p.rect_filled(a.translate(egui::vec2(2.5, 2.0)), 1.0, fill);
+        }
+        SelOp::Add => {
+            p.rect_filled(a, 1.0, fill);
+            p.rect_filled(b, 1.0, fill);
+        }
+        SelOp::Subtract => {
+            p.rect_filled(a, 1.0, fill);
+            p.rect_filled(b, 1.0, bg);
+            p.rect_stroke(b, 1.0, line, egui::StrokeKind::Inside);
+        }
+        SelOp::Intersect => {
+            p.rect_stroke(a, 1.0, line, egui::StrokeKind::Inside);
+            p.rect_stroke(b, 1.0, line, egui::StrokeKind::Inside);
+            p.rect_filled(a.intersect(b), 0.0, fill);
+        }
+    }
+    resp
+}
+
+/// A tool's icon on the panel.
+pub(super) fn tool_icon(t: Tool) -> &'static str {
+    match t {
+        Tool::Move => icons::MOVE,
+        Tool::Crop => icons::CROP,
+        Tool::Text => icons::TEXT,
+        Tool::Hand => icons::HAND,
+        Tool::Zoom => icons::SEARCH,
+        Tool::RectSelect => icons::RECT_SELECT,
+        Tool::EllipseSelect => icons::ELLIPSE_SELECT,
+        Tool::Lasso => icons::LASSO,
+        Tool::Pen => icons::PEN,
+        Tool::MagicWand => icons::MAGIC_WAND,
+        Tool::Paint => icons::BRUSH,
+        Tool::Pencil => icons::PENCIL,
+        Tool::Brush => icons::MASK_BRUSH,
+        Tool::Eraser => icons::ERASER,
+        Tool::Shape => icons::SHAPES,
+        Tool::Bucket => icons::BUCKET,
+        Tool::Eyedropper => icons::EYEDROPPER,
+    }
+}
+
+/// Where a tool dragged on the panel goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Drop {
+    /// Into the group of this button (block, slot).
+    Group(usize, usize),
+    /// On its own button at this place (block, index).
+    At(usize, usize),
+}
+
+/// The drop place for pointer `p` over buttons `rects` (block, slot, rect); `None` — away from
+/// the panel.
+fn drop_at(rects: &[(usize, usize, egui::Rect)], p: egui::Pos2) -> Option<Drop> {
+    let &(b, i, r) = rects.iter().min_by(|a, c| {
+        let d = |r: &egui::Rect| (r.center().y - p.y).abs();
+        d(&a.2).total_cmp(&d(&c.2))
+    })?;
+    if (p.x - r.center().x).abs() > r.width() * 1.5 {
+        return None;
+    }
+    let inner = r.shrink2(egui::vec2(0.0, r.height() * 0.25));
+    Some(if inner.y_range().contains(p.y) {
+        Drop::Group(b, i)
+    } else if p.y < r.center().y {
+        Drop::At(b, i)
+    } else {
+        Drop::At(b, i + 1)
+    })
+}
+
+/// How long a press on a tool button opens its group.
+const HOLD: f64 = 0.4;
+/// How far the pointer moves before a press becomes a drag.
+const DRAG_START: f32 = 6.0;
+
 pub fn toolbar(ui: &mut egui::Ui, s: &mut Shell) {
+    // The tool picked (a shortcut picks too) shows on its group's button.
+    if let Some((b, sl, i)) = s.toolbar.find(s.tool)
+        && s.toolbar.blocks[b][sl].face != i
+    {
+        s.toolbar.show(s.tool);
+        s.save_prefs();
+    }
+    let layout = s.toolbar.clone();
+    let mut rects = Vec::new();
+    let (press, now, moved) = ui.input(|i| {
+        let moved = match (i.pointer.press_origin(), i.pointer.latest_pos()) {
+            (Some(a), Some(b)) => a.distance(b),
+            _ => 0.0,
+        };
+        (i.pointer.press_start_time(), i.time, moved)
+    });
+    let hint = s.tr("tool-drag-tip");
     ui.vertical_centered(|ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
         let size = egui::vec2(30.0, 30.0);
-        let groups: [&[(Tool, &str)]; 3] = [
-            &[
-                (Tool::Move, "✚"),
-                (Tool::Crop, "✂"),
-                (Tool::Text, "Ｔ"),
-                (Tool::Hand, "✋"),
-                (Tool::Zoom, "🔍"),
-            ],
-            &[
-                (Tool::RectSelect, "☐"),
-                (Tool::EllipseSelect, "⭕"),
-                (Tool::Lasso, "➰"),
-                (Tool::Pen, "✒"),
-                (Tool::MagicWand, "✨"),
-            ],
-            &[(Tool::Brush, "🖊"), (Tool::Eraser, "💨")],
-        ];
-        for g in groups {
-            for &(tool, icon) in g {
-                let b = egui::Button::new(RichText::new(icon).size(16.0))
-                    .selected(s.tool == tool)
-                    .min_size(size);
-                if ui.add(b).on_hover_text(s.tr(tool_key(tool))).clicked() {
-                    s.tool = tool;
+        for (b, block) in layout.blocks.iter().enumerate() {
+            for (i, slot) in block.iter().enumerate() {
+                let t = slot.shown();
+                let b_ = egui::Button::new(RichText::new(tool_icon(t)).size(16.0))
+                    .selected(slot.tools.contains(&s.tool))
+                    .min_size(size)
+                    .sense(egui::Sense::click_and_drag());
+                let r = ui.add(b_);
+                if slot.tools.len() > 1 {
+                    // A group: a small triangle in the corner.
+                    let c = r.rect.right_bottom() + egui::vec2(-3.0, -3.0);
+                    ui.painter().add(egui::Shape::convex_polygon(
+                        vec![c, c + egui::vec2(-5.0, 0.0), c + egui::vec2(0.0, -5.0)],
+                        theme::TEXT_DIM,
+                        egui::Stroke::NONE,
+                    ));
                 }
+                let name = s.tr(tool_key(t));
+                let r = r.on_hover_ui(|ui| {
+                    ui.label(&name);
+                    ui.label(RichText::new(&hint).small().color(theme::TEXT_DIM));
+                });
+                if r.clicked() {
+                    s.tool = t;
+                }
+                let held = r.is_pointer_button_down_on()
+                    && moved < DRAG_START
+                    && press.is_some_and(|t0| now - t0 >= HOLD);
+                if r.is_pointer_button_down_on() && s.tool_drag.is_none() {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(50));
+                }
+                if r.secondary_clicked() || (held && s.tool_flyout.is_none()) {
+                    s.tool_flyout = Some((t, r.rect.right_top() + egui::vec2(4.0, 0.0)));
+                }
+                if r.dragged() && moved >= DRAG_START && s.tool_drag.is_none() {
+                    s.tool_drag = Some(t);
+                    s.tool_flyout = None;
+                }
+                rects.push((b, i, r.rect));
             }
             ui.separator();
         }
-        let soon = s.tr("tool-soon");
-        let b = egui::Button::new(RichText::new("💧").size(16.0)).min_size(size);
-        ui.add_enabled(false, b)
-            .on_disabled_hover_text(format!("{}\n{soon}", s.tr("tool-picker")));
+        color_button(ui, s);
     });
+    tool_drag(ui.ctx(), s, &rects);
+    tool_flyout(ui.ctx(), s);
+}
+
+/// A tool being dragged: where it would go, and putting it there on release.
+fn tool_drag(ctx: &egui::Context, s: &mut Shell, rects: &[(usize, usize, egui::Rect)]) {
+    let Some(t) = s.tool_drag else { return };
+    let (p, down) = ctx.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down()));
+    let target = p.and_then(|p| drop_at(rects, p));
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        egui::Id::unique("tool-drag"),
+    ));
+    let rect_of = |b: usize, i: usize| rects.iter().find(|r| r.0 == b && r.1 == i).map(|r| r.2);
+    match target {
+        Some(Drop::Group(b, i)) => {
+            if let Some(r) = rect_of(b, i) {
+                painter.rect_stroke(
+                    r.expand(2.0),
+                    4.0,
+                    egui::Stroke::new(2.0, theme::ACCENT),
+                    egui::StrokeKind::Outside,
+                );
+            }
+        }
+        Some(Drop::At(b, i)) => {
+            let line = match (rect_of(b, i), i.checked_sub(1).and_then(|j| rect_of(b, j))) {
+                (Some(r), _) => Some((r.x_range(), r.top() - 2.0)),
+                (None, Some(r)) => Some((r.x_range(), r.bottom() + 2.0)),
+                _ => None,
+            };
+            if let Some((x, y)) = line {
+                painter.hline(x, y, egui::Stroke::new(2.0, theme::ACCENT));
+            }
+        }
+        None => {}
+    }
+    if let Some(p) = p {
+        painter.text(
+            p + egui::vec2(10.0, 10.0),
+            egui::Align2::LEFT_TOP,
+            tool_icon(t),
+            egui::FontId::proportional(16.0),
+            theme::TEXT,
+        );
+    }
+    ctx.request_repaint();
+    if !down {
+        s.tool_drag = None;
+        let before = s.toolbar.clone();
+        match target {
+            Some(Drop::Group(b, i)) => {
+                let with = before.blocks[b][i].shown();
+                s.toolbar.group_with(t, with);
+            }
+            Some(Drop::At(b, i)) => s.toolbar.move_to(t, b, i),
+            None => {}
+        }
+        if s.toolbar != before {
+            s.tool = t;
+            s.toolbar.show(t);
+            s.save_prefs();
+        }
+    }
+}
+
+/// The tools of a group beside its button; taking one out of the group; resetting the panel.
+fn tool_flyout(ctx: &egui::Context, s: &mut Shell) {
+    let Some((t, at)) = s.tool_flyout else { return };
+    let Some((b, i, _)) = s.toolbar.find(t) else {
+        s.tool_flyout = None;
+        return;
+    };
+    let slot = s.toolbar.blocks[b][i].clone();
+    let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    let area = egui::Area::new(egui::Id::unique("tool-flyout"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(at)
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.set_min_width(160.0);
+                for &tool in &slot.tools {
+                    let text = format!("{}  {}", tool_icon(tool), s.tr(tool_key(tool)));
+                    if ui.selectable_label(s.tool == tool, text).clicked() {
+                        s.tool = tool;
+                        s.toolbar.show(tool);
+                        s.save_prefs();
+                        close = true;
+                    }
+                }
+                ui.separator();
+                let shown = slot.shown();
+                if slot.tools.len() > 1 && ui.button(s.tr("tool-ungroup")).clicked() {
+                    s.toolbar.ungroup(shown);
+                    s.save_prefs();
+                    close = true;
+                }
+                if ui.button(s.tr("tool-reset")).clicked() {
+                    s.toolbar = crate::toolbar::Layout::default();
+                    s.save_prefs();
+                    close = true;
+                }
+            });
+        });
+    // A press anywhere else closes it (not the release of the press that opened it).
+    let outside = ctx.input(|i| {
+        i.pointer.any_pressed()
+            && i.pointer
+                .interact_pos()
+                .is_some_and(|p| !area.response.rect.contains(p))
+    });
+    if close || outside {
+        s.tool_flyout = None;
+    }
 }
 
 pub fn status(ui: &mut egui::Ui, s: &mut Shell) {
@@ -731,7 +1116,7 @@ pub fn status(ui: &mut egui::Ui, s: &mut Shell) {
             ui.label(RichText::new(text).color(theme::TEXT_DIM));
             memory_indicator(ui, s);
             super::ai::indicator(ui, s);
-            if s.message.is_none() {
+            if s.message.is_none() && s.prefs.tips {
                 tip(ui, s);
             }
         });
@@ -746,7 +1131,7 @@ fn tip(ui: &mut egui::Ui, s: &mut Shell) {
     ui.separator();
     let t = ui.input(|i| i.time);
     let k = ((t / 25.0) as usize + s.tip_offset) % TIPS;
-    let text = format!("💡 {}", s.tr(&format!("tip-{}", k + 1)));
+    let text = format!("{} {}", icons::TIP, s.tr(&format!("tip-{}", k + 1)));
     let r = ui
         .add(
             egui::Label::new(RichText::new(text).color(theme::TEXT_DIM))
@@ -795,13 +1180,14 @@ fn start_screen(ui: &mut egui::Ui, s: &mut Shell) {
                 if ui.add(new).clicked() {
                     super::image_menu::run(s, super::image_menu::ImgAct::New);
                 }
-                let open = egui::Button::new(format!("🗁 {}", s.tr("file-open")))
-                    .shortcut_text(super::widgets::keys("Ctrl+O"))
-                    .min_size(egui::vec2(bw, 30.0));
+                let open =
+                    egui::Button::new(format!("{} {}", icons::FOLDER_OPEN, s.tr("file-open")))
+                        .shortcut_text(super::widgets::keys("Ctrl+O"))
+                        .min_size(egui::vec2(bw, 30.0));
                 if ui.add(open).clicked() {
                     s.open_dialog();
                 }
-                let paste = egui::Button::new(format!("📋 {}", s.tr("start-paste")))
+                let paste = egui::Button::new(format!("{} {}", icons::PASTE, s.tr("start-paste")))
                     .shortcut_text(super::widgets::keys("Ctrl+V"))
                     .min_size(egui::vec2(bw, 30.0));
                 if ui.add(paste).clicked() {
@@ -919,9 +1305,9 @@ fn recent_card(ui: &mut egui::Ui, s: &mut Shell, p: std::path::PathBuf) {
         }
         other => {
             let (icon, note) = if !exists {
-                ("⚠", s.tr("start-recent-missing"))
+                (icons::WARNING, s.tr("start-recent-missing"))
             } else if other.is_some() {
-                ("🎞", String::new())
+                (icons::FILM, String::new())
             } else {
                 ui.ctx()
                     .request_repaint_after(std::time::Duration::from_millis(200));
@@ -1094,6 +1480,8 @@ pub fn documents(ui: &mut egui::Ui, s: &mut Shell) {
     let rotation = super::crop::view_angle(s);
     let ppp = ui.ctx().pixels_per_point();
     let display_key = s.want_display(ppp);
+    let (bg, cell) = (s.prefs.canvas_bg, s.prefs.checker_cell as f32);
+    let (wheel_zooms, zoom_speed) = (s.prefs.wheel_zooms, s.prefs.zoom_speed);
     let Shell {
         tabs,
         active,
@@ -1121,6 +1509,10 @@ pub fn documents(ui: &mut egui::Ui, s: &mut Shell) {
             force_full: original.as_ref().filter(|_| hold),
             rotation,
             display,
+            bg: egui::Color32::from_rgb(bg[0], bg[1], bg[2]),
+            checker_cell: cell,
+            wheel_zooms,
+            zoom_speed,
         },
     );
     let rect = resp.rect;
@@ -1135,8 +1527,15 @@ pub fn documents(ui: &mut egui::Ui, s: &mut Shell) {
         let z = tab.view.step(!out);
         tab.view.zoom_at(z, p, rect);
     }
+    if rotation == 0.0 {
+        super::beyond::paint(ui, s, rect);
+    }
     super::guides::canvas_overlay(ui, s, rect);
     super::tools::canvas(ui, s, &resp, pan_mode);
+    // The right-click menu (not while drawing a pen path or cropping: they own the clicks).
+    if !pan_mode && s.pen.is_none() && s.tool != Tool::Crop {
+        resp.context_menu(|ui| super::select_menu::canvas_menu(ui, s));
+    }
     super::guides::rulers(ui, s, rect);
     rendering_badge(ui, s, rect);
     if s.library_open {
@@ -1181,49 +1580,8 @@ fn memory_indicator(ui: &mut egui::Ui, s: &mut Shell) {
         .request_repaint_after(std::time::Duration::from_secs(3));
 }
 
-/// The "Settings" window: the UI language (remembered) and a link to memory.
-pub fn settings_window(ctx: &egui::Context, s: &mut Shell) {
-    if !s.show_settings {
-        return;
-    }
-    let mut open = true;
-    egui::Window::new(s.tr("settings-title"))
-        .open(&mut open)
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-        .show(ctx, |ui| {
-            egui::Grid::new("settings-grid")
-                .num_columns(2)
-                .spacing([12.0, 8.0])
-                .show(ui, |ui| {
-                    ui.label(s.tr("menu-language"));
-                    let cur = s.i18n.lang();
-                    let mut pick = cur;
-                    egui::ComboBox::from_id_salt("settings-lang")
-                        .selected_text(cur.native_name())
-                        .show_ui(ui, |ui| {
-                            for l in Lang::ALL {
-                                ui.selectable_value(&mut pick, l, l.native_name());
-                            }
-                        });
-                    if pick != cur {
-                        s.choose_lang(pick);
-                    }
-                    ui.end_row();
-                    ui.label(s.tr("settings-memory"));
-                    if ui.button(s.tr("mem-menu")).clicked() {
-                        s.show_memory = true;
-                    }
-                    ui.end_row();
-                });
-        });
-    if !open {
-        s.show_settings = false;
-    }
-}
-
-/// "Unsaved changes" on quitting: which documents are not saved, close anyway or stay.
+/// "Unsaved changes" on quitting: which documents are not saved; save them (in place or
+/// somewhere else) and close, close anyway, or stay.
 pub fn quit_window(ctx: &egui::Context, s: &mut Shell) {
     if !s.quit_confirm {
         return;
@@ -1239,6 +1597,7 @@ pub fn quit_window(ctx: &egui::Context, s: &mut Shell) {
     let exporting = s.export.progress().is_some();
     let mut open = true;
     let (mut quit, mut stay) = (false, false);
+    let mut save: Option<bool> = None;
     egui::Window::new(s.tr("quit-title"))
         .open(&mut open)
         .collapsible(false)
@@ -1257,10 +1616,25 @@ pub fn quit_window(ctx: &egui::Context, s: &mut Shell) {
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
+                if !names.is_empty() {
+                    if ui
+                        .button(RichText::new(s.tr("quit-save")).strong())
+                        .clicked()
+                    {
+                        save = Some(false);
+                    }
+                    if ui.button(s.tr("quit-save-as")).clicked() {
+                        save = Some(true);
+                    }
+                }
                 quit = ui.button(s.tr("quit-discard")).clicked();
                 stay = ui.button(s.tr("exp-cancel")).clicked();
             });
         });
+    // Saved everything — close; a cancelled or failed save keeps the question open.
+    if let Some(save_as) = save {
+        quit = s.save_unsaved(save_as);
+    }
     if quit {
         s.quit_confirm = false;
         s.quit_ok = true;

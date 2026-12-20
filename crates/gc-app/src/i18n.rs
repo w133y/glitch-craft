@@ -89,9 +89,11 @@ mod tests {
     use std::collections::BTreeSet;
 
     fn keys(src: &str) -> BTreeSet<String> {
+        // Indented lines continue a message: an " = " in them is text, not a key.
         src.lines()
+            .filter(|l| !l.starts_with(char::is_whitespace))
             .filter_map(|l| l.split_once(" = ").map(|(k, _)| k.trim().to_string()))
-            .filter(|k| !k.starts_with('#') && !k.is_empty() && !k.starts_with(' '))
+            .filter(|k| !k.starts_with('#') && !k.is_empty())
             .collect()
     }
 

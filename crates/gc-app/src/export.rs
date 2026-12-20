@@ -45,13 +45,20 @@ pub struct ExportState {
     pub frame_shown: u64,
     /// Animation cycle repeats in the file.
     pub repeat: u32,
+    /// The animation's frames per second in the file (`None` — the document's).
+    pub anim_fps: Option<u32>,
+    /// Each cycle forwards, then back.
+    pub pingpong: bool,
+    /// Numbered PNG frames into a folder instead of a video.
+    pub png_frames: bool,
     /// The live preview in the image export window.
     pub preview: crate::export_preview::Preview,
 }
 
 /// A photo animation for export (the document is already at the needed scale).
 pub struct AnimRequest {
-    pub tools: Arc<Tools>,
+    /// FFmpeg (not needed for PNG frames).
+    pub tools: Option<Arc<Tools>>,
     pub doc: gc_core::Document,
     pub accel: Option<Arc<dyn Accel>>,
     pub out: PathBuf,
@@ -119,7 +126,8 @@ impl ExportState {
             self.opts.clone(),
             req.out.clone(),
         );
-        let repeat = self.repeat;
+        let (repeat, fps, pingpong, png) =
+            (self.repeat, self.anim_fps, self.pingpong, self.png_frames);
         std::thread::Builder::new()
             .name("gc-export-anim".into())
             .spawn(move || {
@@ -128,8 +136,14 @@ impl ExportState {
                     repeat,
                     opts: &opts,
                     out: &req.out,
+                    fps,
+                    pingpong,
                 };
-                let r = gc_video::export_animation(&req.tools, &job, req.accel, &p, &c);
+                let r = match (&req.tools, png) {
+                    (_, true) => gc_video::export_frames(&job, req.accel, &p, &c),
+                    (Some(t), false) => gc_video::export_animation(t, &job, req.accel, &p, &c),
+                    (None, false) => Err("FFmpeg".into()),
+                };
                 let _ = tx.send(r);
                 if let Some(ctx) = repaint {
                     ctx.request_repaint();
@@ -191,6 +205,9 @@ impl Default for ExportState {
             frame: 0,
             frame_shown: 0,
             repeat: 3,
+            anim_fps: None,
+            pingpong: false,
+            png_frames: false,
             preview: Default::default(),
         }
     }

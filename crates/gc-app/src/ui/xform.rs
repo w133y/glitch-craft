@@ -2,6 +2,7 @@
 //! or (without such a layer) the photo itself. Corners — proportional scale (Shift — without,
 //! Alt — from the centre), sides — along one axis, inside — move, outside the box — rotate
 //! (Shift — in 15° steps). Enter — apply (one history step), Esc — cancel.
+use super::icons;
 use crate::state::DocTab;
 use crate::{Shell, theme};
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, pos2};
@@ -58,12 +59,7 @@ pub fn target_layer(t: &DocTab) -> Option<LayerId> {
 /// The layer's initial box.
 fn layer_frame(l: &Layer) -> Option<Frame> {
     match &l.kind {
-        LayerKind::Image(im) => Some(Frame::rect(
-            im.x as f32,
-            im.y as f32,
-            im.image.width() as f32,
-            im.image.height() as f32,
-        )),
+        LayerKind::Image(im) => Some(Frame::from_corners(im.corners())),
         LayerKind::Text(tx) => {
             let c = gc_algos::typeset::corners(tx);
             let mid = |a: [f32; 2], b: [f32; 2]| [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
@@ -90,6 +86,16 @@ fn layer_frame(l: &Layer) -> Option<Frame> {
 pub fn begin(s: &mut Shell) {
     if s.xform.is_some() {
         return;
+    }
+    let Some(t) = s.tab() else { return };
+    // The photo itself becomes a layer first: transformed, it keeps what goes past the canvas.
+    if target_layer(t).is_none() && t.video.is_none() {
+        let name = s.tr("layer-photo");
+        let mut made = false;
+        s.with_tab(|t| made = t.background_to_layer(&name).is_some());
+        if !made {
+            return;
+        }
     }
     let Some(t) = s.tab() else { return };
     let uid = t.uid;
@@ -485,7 +491,7 @@ pub fn canvas(ui: &egui::Ui, s: &mut Shell, resp: &egui::Response, r: Rect, zoom
                 painter.text(
                     p + egui::vec2(12.0, 12.0),
                     egui::Align2::LEFT_TOP,
-                    "⟲",
+                    icons::RESET,
                     egui::FontId::proportional(16.0),
                     Color32::WHITE,
                 );
@@ -555,20 +561,20 @@ pub fn options(ui: &mut egui::Ui, s: &mut Shell) {
     if ch {
         f.half[1] = from.half[1] * k(ph);
     }
-    if ui.button("⬌").on_hover_text(tfh).clicked() {
+    if ui.button(icons::FLIP_H).on_hover_text(tfh).clicked() {
         f.half[0] = -f.half[0];
     }
-    if ui.button("⬍").on_hover_text(tfv).clicked() {
+    if ui.button(icons::FLIP_V).on_hover_text(tfv).clicked() {
         f.half[1] = -f.half[1];
     }
     if cw || ch || ca || f != x.frame {
         x.frame = f;
     }
     super::widgets::info(ui, &hint);
-    if ui.button(format!("✔ {tok}")).clicked() {
+    if ui.button(format!("{} {tok}", icons::CHECK)).clicked() {
         commit(s);
     }
-    if ui.button(format!("✖ {tcancel}")).clicked() {
+    if ui.button(format!("{} {tcancel}", icons::CLOSE)).clicked() {
         cancel(s);
     }
     ui.separator();

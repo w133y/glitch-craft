@@ -9,8 +9,10 @@ pub mod reader;
 
 pub use cache::{FrameCache, FxKey, fx_key};
 pub use disk::DiskCache;
-pub use encode::{Encoder, ExportOptions, Format};
-pub use export::{PrecacheJob, Progress, export_animation, export_video, precache};
+pub use encode::{Encoder, ExportOptions, Format, GifDither};
+pub use export::{
+    PrecacheJob, Progress, export_animation, export_frames, export_video, frame_order, precache,
+};
 pub use ffmpeg::{Tools, VideoInfo, probe};
 pub use reader::FrameReader;
 

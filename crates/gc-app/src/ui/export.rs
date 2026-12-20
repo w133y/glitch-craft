@@ -176,7 +176,8 @@ fn anim_window(ctx: &egui::Context, s: &mut Shell) {
     let Some((w, h, a)) = s.tab().map(|t| (t.doc.width, t.doc.height, t.doc.anim)) else {
         return;
     };
-    let webm = s.video_tools().is_some_and(|t| t.has_encoder("libvpx-vp9"));
+    let tools = s.video_tools();
+    let webm = tools.as_ref().is_some_and(|t| t.has_encoder("libvpx-vp9"));
     let progress = s.export.progress();
     let mut open = true;
     let mut start = false;
@@ -188,58 +189,30 @@ fn anim_window(ctx: &egui::Context, s: &mut Shell) {
         .show(ctx, |ui| {
             mode_switch(ui, s);
             ui.add_enabled_ui(progress.is_none(), |ui| {
-                let labels = (
-                    s.tr("exp-format"),
-                    s.tr("exp-quality"),
-                    s.tr("exp-scale"),
-                    s.tr("exp-repeat"),
-                );
-                let repeat = &mut s.export.repeat;
-                let o = &mut s.export.opts;
-                egui::Grid::new("export-anim-grid")
-                    .num_columns(2)
-                    .spacing([12.0, 8.0])
-                    .show(ui, |ui| {
-                        ui.label(&labels.0);
-                        ui.horizontal(|ui| {
-                            ui.selectable_value(&mut o.format, Format::Mp4, "MP4 (H.264)");
-                            ui.add_enabled_ui(webm, |ui| {
-                                ui.selectable_value(&mut o.format, Format::WebM, "WebM (VP9)");
-                            });
-                            ui.selectable_value(&mut o.format, Format::Gif, "GIF");
-                        });
-                        ui.end_row();
-                        if o.format != Format::Gif {
-                            ui.label(&labels.1);
-                            ui.add(egui::Slider::new(&mut o.quality, 1..=100));
-                            ui.end_row();
-                        }
-                        ui.label(&labels.2);
-                        ui.horizontal(|ui| {
-                            let mut pct = (o.scale * 100.0).round() as u32;
-                            ui.add(egui::Slider::new(&mut pct, 10..=100).suffix(" %"));
-                            o.scale = pct as f32 / 100.0;
-                            let (sw, sh) = (
-                                ((w as f32 * o.scale) as u32).max(2),
-                                ((h as f32 * o.scale) as u32).max(2),
-                            );
-                            ui.label(RichText::new(format!("{sw} × {sh}")).color(theme::TEXT_DIM));
-                        });
-                        ui.end_row();
-                        ui.label(&labels.3);
-                        ui.add(egui::Slider::new(repeat, 1..=20).suffix("×"));
-                        ui.end_row();
-                    });
+                anim_settings(ui, s, (w, h), a, webm);
             });
-            let secs = a.duration() * s.export.repeat as f32;
+            let mut timing = a;
+            if let Some(f) = s.export.anim_fps {
+                timing.fps = f;
+            }
+            let frames = gc_video::frame_order(timing.frames(), s.export.pingpong).len() as u32
+                * s.export.repeat;
+            let secs = frames as f32 / timing.fps() as f32;
             ui.label(s.i18n.tr_args(
                 "exp-anim-info",
                 &[
-                    ("frames", (a.frames() * s.export.repeat).into()),
-                    ("fps", a.fps().into()),
+                    ("frames", frames.into()),
+                    ("fps", timing.fps().into()),
                     ("secs", format!("{secs:.1}").into()),
                 ],
             ));
+            if tools.is_none() && !s.export.png_frames {
+                ui.label(
+                    RichText::new(s.tr("exp-anim-no-ffmpeg"))
+                        .small()
+                        .color(theme::WARN),
+                );
+            }
             ui.add_space(6.0);
             match progress {
                 Some((done, total)) => {
@@ -270,6 +243,155 @@ fn anim_window(ctx: &egui::Context, s: &mut Shell) {
     }
 }
 
+/// The animation export settings: format, quality, size, frame rate, playback, repeats and
+/// the GIF palette.
+fn anim_settings(
+    ui: &mut egui::Ui,
+    s: &mut Shell,
+    (w, h): (u32, u32),
+    a: gc_core::Animation,
+    webm: bool,
+) {
+    use gc_video::GifDither;
+    let tr = |k: &str| s.i18n.tr(k);
+    let (tformat, tquality, tscale, trepeat, tfps, tplay, tcolors, tdither, tgifloop) = (
+        tr("exp-format"),
+        tr("exp-quality"),
+        tr("exp-scale"),
+        tr("exp-repeat"),
+        tr("exp-anim-fps"),
+        tr("exp-anim-play"),
+        tr("exp-gif-colors"),
+        tr("exp-gif-dither"),
+        tr("exp-gif-loop"),
+    );
+    let (tframes, tframes_tip, tdoc, tloop, tping, tping_tip) = (
+        tr("exp-png-frames"),
+        tr("exp-png-frames-tip"),
+        s.i18n
+            .tr_args("exp-anim-fps-doc", &[("fps", a.fps().into())]),
+        tr("exp-anim-loop"),
+        tr("exp-anim-pingpong"),
+        tr("exp-anim-pingpong-tip"),
+    );
+    let dithers = [
+        (
+            GifDither::None,
+            tr("exp-dither-none"),
+            tr("exp-dither-none-tip"),
+        ),
+        (
+            GifDither::Bayer,
+            tr("exp-dither-bayer"),
+            tr("exp-dither-bayer-tip"),
+        ),
+        (
+            GifDither::Diffusion,
+            tr("exp-dither-diffusion"),
+            tr("exp-dither-diffusion-tip"),
+        ),
+    ];
+    let (tforever, tonce) = (tr("exp-gif-forever"), tr("exp-gif-once"));
+    let e = &mut s.export;
+    egui::Grid::new("export-anim-grid")
+        .num_columns(2)
+        .spacing([12.0, 8.0])
+        .show(ui, |ui| {
+            ui.label(&tformat);
+            ui.horizontal(|ui| {
+                let o = &mut e.opts;
+                let png = &mut e.png_frames;
+                let mut pick = |ui: &mut egui::Ui, f: Option<Format>, name: &str| {
+                    let on = match f {
+                        Some(f) => !*png && o.format == f,
+                        None => *png,
+                    };
+                    let r = ui.selectable_label(on, name);
+                    if r.clicked() {
+                        match f {
+                            Some(f) => {
+                                o.format = f;
+                                *png = false;
+                            }
+                            None => *png = true,
+                        }
+                    }
+                    r
+                };
+                pick(ui, Some(Format::Mp4), "MP4 (H.264)");
+                ui.add_enabled_ui(webm, |ui| pick(ui, Some(Format::WebM), "WebM (VP9)"));
+                pick(ui, Some(Format::Gif), "GIF");
+                pick(ui, None, &tframes).on_hover_text(&tframes_tip);
+            });
+            ui.end_row();
+            let gif = !e.png_frames && e.opts.format == Format::Gif;
+            let video = !e.png_frames && !gif;
+            if video {
+                ui.label(&tquality);
+                ui.add(egui::Slider::new(&mut e.opts.quality, 1..=100));
+                ui.end_row();
+            }
+            ui.label(&tscale);
+            ui.horizontal(|ui| {
+                let o = &mut e.opts;
+                let mut pct = (o.scale * 100.0).round() as u32;
+                ui.add(egui::Slider::new(&mut pct, 10..=100).suffix(" %"));
+                for p in [25, 50, 100] {
+                    if ui.selectable_label(pct == p, format!("{p}%")).clicked() {
+                        pct = p;
+                    }
+                }
+                o.scale = pct as f32 / 100.0;
+                let (sw, sh) = (
+                    ((w as f32 * o.scale) as u32).max(2),
+                    ((h as f32 * o.scale) as u32).max(2),
+                );
+                ui.label(RichText::new(format!("{sw} × {sh}")).color(theme::TEXT_DIM));
+            });
+            ui.end_row();
+            ui.label(&tfps);
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut e.anim_fps, None, &tdoc);
+                for f in [12, 15, 24, 30, 60] {
+                    if f != a.fps() {
+                        ui.selectable_value(&mut e.anim_fps, Some(f), f.to_string());
+                    }
+                }
+            });
+            ui.end_row();
+            ui.label(&tplay);
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut e.pingpong, false, &tloop);
+                ui.selectable_value(&mut e.pingpong, true, &tping)
+                    .on_hover_text(&tping_tip);
+            });
+            ui.end_row();
+            ui.label(&trepeat);
+            ui.add(egui::Slider::new(&mut e.repeat, 1..=20).suffix("×"));
+            ui.end_row();
+            if gif {
+                let o = &mut e.opts;
+                ui.label(&tcolors);
+                ui.add(egui::Slider::new(&mut o.gif_colors, 2..=256).logarithmic(true));
+                ui.end_row();
+                ui.label(&tdither);
+                ui.horizontal(|ui| {
+                    for (d, n, tip) in &dithers {
+                        ui.selectable_value(&mut o.gif_dither, *d, n)
+                            .on_hover_text(tip);
+                    }
+                });
+                ui.end_row();
+                ui.label(&tgifloop);
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut o.gif_loop, true, &tforever);
+                    ui.selectable_value(&mut o.gif_loop, false, &tonce);
+                });
+                ui.end_row();
+            }
+        });
+}
+
 /// The "Export image" window: a live preview with a 1:1 fragment, format cards, the size
 /// with presets, enlarging, quality, background, frame and the file size.
 fn image_window(ctx: &egui::Context, s: &mut Shell) {
@@ -291,6 +413,7 @@ fn image_window(ctx: &egui::Context, s: &mut Shell) {
     }
     let mut open = true;
     let mut save = false;
+    let mut all = None;
     egui::Window::new(s.tr("exp-image-title"))
         .open(&mut open)
         .collapsible(false)
@@ -319,7 +442,26 @@ fn image_window(ctx: &egui::Context, s: &mut Shell) {
                         .clicked();
                 });
             });
+            // Several documents open: each its own file, into a folder or one archive.
+            if s.tabs.len() > 1 {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(s.tr1("exp-all", "n", s.tabs.len())).color(theme::TEXT_DIM),
+                    );
+                    if ui.button(s.tr("exp-all-folder")).clicked() {
+                        all = Some(crate::image_export::Batch::Folder);
+                    }
+                    if ui.button(s.tr("exp-all-zip")).clicked() {
+                        all = Some(crate::image_export::Batch::Zip);
+                    }
+                });
+            }
         });
+    if let Some(to) = all
+        && s.export_all(to)
+    {
+        s.export.open = false;
+    }
     if save
         && let Some(out) = s.image_export_dialog()
         && s.export_image(&out)
@@ -350,7 +492,7 @@ fn preview_row(ui: &mut egui::Ui, s: &mut Shell, key: crate::export_preview::Key
     let pv = &mut s.export.preview;
     // Textures: reloaded when the result or the background changes.
     let tkey = (pv.version, flat);
-    if let Some(thumb) = pv.done.as_ref().map(|d| d.thumb.clone())
+    if let Some(thumb) = pv.done.as_ref().map(|d| d.shown().0)
         && pv.thumb_tex.as_ref().is_none_or(|t| t.0 != tkey)
     {
         let img = on_background(&thumb, flat);
@@ -361,17 +503,23 @@ fn preview_row(ui: &mut egui::Ui, s: &mut Shell, key: crate::export_preview::Key
         );
         pv.thumb_tex = Some((tkey, tex));
     }
-    let side = (FRAG_BOX * ppp).round() as u32;
+    let zoom = pv.zoom();
+    // Pixels of the file across the fragment box at its zoom.
+    let side = ((FRAG_BOX * ppp / zoom).round() as u32).max(1);
     let fkey = (pv.version, flat, pv.focus.map(f32::to_bits), side);
-    if let Some(img) = pv.done.as_ref().and_then(|d| d.image.clone())
+    if let Some(img) = pv.done.as_ref().and_then(|d| d.shown().1)
         && pv.frag_tex.as_ref().is_none_or(|t| t.0 != fkey)
     {
         let part = on_background(&fragment(&img, pv.focus, side, side), flat);
-        let tex = ui.ctx().load_texture(
-            "export-fragment",
-            crate::color_image(&part),
-            egui::TextureOptions::NEAREST,
-        );
+        // Zoomed in — sharp pixels; out — smoothed.
+        let filter = if zoom < 1.0 {
+            egui::TextureOptions::LINEAR
+        } else {
+            egui::TextureOptions::NEAREST
+        };
+        let tex = ui
+            .ctx()
+            .load_texture("export-fragment", crate::color_image(&part), filter);
         pv.frag_tex = Some((fkey, tex));
     }
     ui.horizontal_top(|ui| {
@@ -430,15 +578,41 @@ fn preview_row(ui: &mut egui::Ui, s: &mut Shell, key: crate::export_preview::Key
             );
         });
         ui.vertical(|ui| {
-            let (rect, _) =
-                ui.allocate_exact_size(egui::vec2(FRAG_BOX, FRAG_BOX), egui::Sense::hover());
+            let (rect, resp) =
+                ui.allocate_exact_size(egui::vec2(FRAG_BOX, FRAG_BOX), egui::Sense::click());
+            // The wheel zooms the fragment (not the window under it), a double click — 100 %.
+            let before = pv.zoom;
+            if resp.hovered() {
+                let notches: f32 = ui.input(|i| {
+                    i.events
+                        .iter()
+                        .map(|e| match e {
+                            egui::Event::MouseWheel { unit, delta, .. } => match unit {
+                                egui::MouseWheelUnit::Line => delta.y,
+                                egui::MouseWheelUnit::Point => delta.y / 50.0,
+                                egui::MouseWheelUnit::Page => delta.y.signum(),
+                            },
+                            _ => 0.0,
+                        })
+                        .sum()
+                });
+                pv.wheel(notches);
+                ui.input_mut(|i| i.smooth_scroll_delta = egui::Vec2::ZERO);
+            }
+            if resp.double_clicked() {
+                pv.zoom = 0;
+            }
+            if pv.zoom != before {
+                ui.ctx().request_repaint();
+            }
+            resp.on_hover_text(s.i18n.tr("exp-zoom-tip"));
             let painter = ui.painter_at(rect);
             painter.rect_filled(rect, 4.0, theme::CANVAS);
             let has_image = pv.done.as_ref().is_some_and(|d| d.image.is_some());
             match &pv.frag_tex {
                 Some((_, tex)) if has_image => {
-                    // One picture pixel — one screen pixel.
-                    let size = tex.resolution_vec2() / ppp;
+                    // At 100 % one pixel of the file — one pixel of the screen.
+                    let size = tex.resolution_vec2() * zoom / ppp;
                     let r = egui::Rect::from_center_size(rect.center(), size);
                     if flat.is_none() {
                         checker(&painter, r);
@@ -461,11 +635,13 @@ fn preview_row(ui: &mut egui::Ui, s: &mut Shell, key: crate::export_preview::Key
                 }
                 _ => {}
             }
-            ui.label(
-                RichText::new(s.i18n.tr("exp-actual"))
-                    .color(theme::TEXT_DIM)
-                    .small(),
-            );
+            let shown = if pv.zoom == 0 {
+                s.i18n.tr("exp-actual")
+            } else {
+                let pct = format!("{:.0}", zoom * 100.0);
+                s.i18n.tr_args("exp-zoom", &[("pct", pct.into())])
+            };
+            ui.label(RichText::new(shown).color(theme::TEXT_DIM).small());
         });
     });
 }
@@ -656,7 +832,7 @@ fn settings_grid(ui: &mut egui::Ui, s: &mut Shell, frames: u64) {
                             o.background = c;
                         }
                     }
-                    ui.color_edit_button_srgb(&mut o.background);
+                    super::color_picker::edit_srgb(ui, &mut o.background);
                 });
                 ui.end_row();
             }

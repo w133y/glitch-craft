@@ -12,6 +12,24 @@ pub const WARN: Color32 = Color32::from_rgb(0xe8, 0xa3, 0x3d);
 pub const SNAP: Color32 = Color32::from_rgb(0xff, 0x3d, 0xc8);
 
 pub fn apply(ctx: &egui::Context) {
+    // Interface icons (`ui::icons`): the Phosphor icon font after the text fonts.
+    let icons = egui::FontData::from_static(include_bytes!("../assets/fonts/Phosphor.ttf")).tweak(
+        egui::FontTweak {
+            y_offset_factor: 0.08,
+            ..Default::default()
+        },
+    );
+    ctx.add_font(egui::epaint::text::FontInsert::new(
+        "phosphor",
+        icons,
+        [egui::FontFamily::Proportional, egui::FontFamily::Monospace]
+            .into_iter()
+            .map(|family| egui::epaint::text::InsertFontFamily {
+                family,
+                priority: egui::epaint::text::FontPriority::Lowest,
+            })
+            .collect(),
+    ));
     // Ctrl+plus / minus / 0 zoom the canvas, not the whole UI.
     ctx.options_mut(|o| o.zoom_with_keyboard = false);
     let mut v = Visuals::dark();

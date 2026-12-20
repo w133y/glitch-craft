@@ -1,14 +1,19 @@
 //! The window layout: menu, options bar, toolbar, document tabs + canvas, dock panels, status.
 mod ai;
+mod bands;
+pub(crate) mod beyond;
 mod chrome;
+pub mod color_picker;
 pub mod command;
 pub mod crop;
 pub mod curves;
 mod export;
 pub mod falloff;
+pub mod formula;
 pub mod guides;
 mod help;
 pub mod history;
+pub mod icons;
 pub mod image_menu;
 mod inspector;
 pub mod keys;
@@ -16,11 +21,16 @@ mod layer_keys;
 pub mod layers;
 pub mod library;
 mod motion;
+pub mod new_doc;
 pub mod objects;
 mod palettes;
 pub mod pen;
 mod postfx;
+pub mod prefs;
+pub mod print;
 mod recovery;
+pub mod select_menu;
+pub mod shapes;
 pub mod snap;
 pub mod style;
 pub mod text;
@@ -164,7 +174,8 @@ pub fn ensure_panel(dock: &mut DockState<Panel>, p: Panel) {
     if p == Panel::Timeline {
         match canvas {
             Some(n) => {
-                s.split_below(n, 0.88, vec![p]);
+                // Room for the animation tracks under the controls.
+                s.split_below(n, 0.76, vec![p]);
             }
             None => s.push_to_first_leaf(p),
         }
@@ -296,11 +307,12 @@ pub fn show(ui: &mut egui::Ui, shell: &mut Shell, dock: &mut DockState<Panel>) {
                 .show_inside(ui, &mut Viewer { shell });
         });
     chrome::about(ui.ctx(), shell);
-    chrome::settings_window(ui.ctx(), shell);
+    prefs::window(ui.ctx(), shell);
     chrome::quit_window(ui.ctx(), shell);
     chrome::memory_window(ui.ctx(), shell);
     recovery::window(ui.ctx(), shell);
     export::window(ui.ctx(), shell);
+    print::window(ui.ctx(), shell);
     palettes::window(ui.ctx(), shell);
     style::window(ui.ctx(), shell);
     image_menu::windows(ui.ctx(), shell);

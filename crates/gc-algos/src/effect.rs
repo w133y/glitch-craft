@@ -4,14 +4,13 @@ use gc_palette::Palette;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Category {
     Basic,
-    ErrorDiffusion,
-    Ordered,
+    /// Dithering: error diffusion, ordered matrices and noise, line by line (1D diffusion,
+    /// scanline and wave modulation).
+    Dither,
     Patterned,
     Polygon,
     /// Glitches: corrupted data, sorted pixels, broken screens.
     Glitch,
-    /// Dithering that runs line by line (1D diffusion, scanline and wave modulation).
-    LineDither,
     Special,
     Halftone,
     /// Symbols and custom shapes (ASCII, Custom Shape).
@@ -263,4 +262,9 @@ pub trait Effect: Send + Sync {
     fn meta(&self) -> &EffectMeta;
     /// `p` has already passed `sanitize`. The output has the same size, alpha copied from the input.
     fn apply(&self, img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image;
+    /// The cell the effect draws in (width, height), on a grid from the top left corner, for
+    /// sanitized parameters `p`; `None` — it does not draw in cells.
+    fn cell(&self, _p: &ParamMap) -> Option<(u32, u32)> {
+        None
+    }
 }

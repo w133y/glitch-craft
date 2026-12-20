@@ -1,5 +1,6 @@
 //! Inspector sections for a text layer: "Text" (content, font, size, spacing, fill,
 //! position) and "Warp". They edit a copy of `TextLayer`; the write is in `inspector::show`.
+use super::icons;
 use super::widgets::{self, grid, section};
 use crate::i18n::I18n;
 use crate::theme;
@@ -36,7 +37,7 @@ pub fn font_picker(
         family.clone()
     };
     let id = ui.make_persistent_id(id);
-    let resp = ui.add(egui::Button::new(format!("{shown} ⏷")).truncate());
+    let resp = ui.add(egui::Button::new(format!("{shown} {}", icons::CARET_DOWN)).truncate());
     let mut changed = false;
     egui::Popup::menu(&resp)
         .id(id.with("popup"))
@@ -289,9 +290,9 @@ fn warp_params(ui: &mut egui::Ui, t: &I18n, w: &mut Warp) {
     }
 }
 
-fn color_button(ui: &mut egui::Ui, c: &mut Rgb) -> bool {
+pub(super) fn color_button(ui: &mut egui::Ui, c: &mut Rgb) -> bool {
     let mut a = [c.0, c.1, c.2];
-    let changed = ui.color_edit_button_srgb(&mut a).changed();
+    let changed = super::color_picker::edit_srgb(ui, &mut a).changed();
     if changed {
         *c = Rgb(a[0], a[1], a[2]);
     }
@@ -338,6 +339,18 @@ pub(super) fn fill_ui(
     else {
         return;
     };
+    gradient_ui(ui, t, id, stops, angle, radial);
+}
+
+/// The gradient stops, the preview strip, radial and the angle.
+pub(super) fn gradient_ui(
+    ui: &mut egui::Ui,
+    t: &I18n,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    stops: &mut Vec<(f32, Rgb)>,
+    angle: &mut f32,
+    radial: &mut bool,
+) {
     // The gradient preview strip.
     let (r, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 10.0), egui::Sense::hover());
@@ -363,7 +376,10 @@ pub(super) fn fill_ui(
             ui.add(egui::Slider::new(pos, 0.0..=1.0).fixed_decimals(2));
             if can_remove
                 && ui
-                    .add(egui::Button::new(RichText::new("✖").color(theme::TEXT_DIM)).frame(false))
+                    .add(
+                        egui::Button::new(RichText::new(icons::CLOSE).color(theme::TEXT_DIM))
+                            .frame(false),
+                    )
                     .clicked()
             {
                 remove = Some(i);

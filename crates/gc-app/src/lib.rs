@@ -9,20 +9,27 @@ pub mod canvas;
 mod clipboard;
 pub mod dirs;
 pub mod display;
+pub mod edit_ops;
 pub mod export;
 pub mod export_preview;
+pub mod fill;
 pub mod i18n;
 pub mod image_export;
 pub mod layer_ops;
 mod layer_thumbs;
 pub mod mask_paint;
 pub mod memory;
+pub mod ora_export;
+pub mod paint;
 pub mod palettes;
 pub mod presets;
 pub mod preview;
+pub mod print;
 pub mod random;
 pub mod recent;
+pub mod recent_docs;
 pub mod recent_thumbs;
+pub mod resources;
 pub mod samples;
 pub mod selection;
 pub mod settings;
@@ -30,6 +37,7 @@ pub mod state;
 pub mod styles;
 pub mod theme;
 pub mod thumbs;
+pub mod toolbar;
 pub mod ui;
 pub mod video;
 pub mod worker;
@@ -43,7 +51,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use worker::{Mode, PREVIEW_PX, RenderWorker};
+use worker::{Mode, RenderWorker};
 
 /// wgpu settings: the most powerful adapter with its maximum limits (large buffers for 4K+).
 pub fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
@@ -60,7 +68,7 @@ pub fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Tool {
     Move,
     Hand,
@@ -68,12 +76,41 @@ pub enum Tool {
     RectSelect,
     EllipseSelect,
     Lasso,
+    /// The mask brush (reveals the selected layer where it paints).
     Brush,
+    /// The brush that paints in colour (see `paint`).
+    Paint,
+    Pencil,
     Eraser,
     Text,
     Pen,
     MagicWand,
     Crop,
+    Shape,
+    Bucket,
+    Eyedropper,
+}
+
+impl Tool {
+    pub const ALL: [Tool; 17] = [
+        Tool::Move,
+        Tool::Hand,
+        Tool::Zoom,
+        Tool::RectSelect,
+        Tool::EllipseSelect,
+        Tool::Lasso,
+        Tool::Brush,
+        Tool::Paint,
+        Tool::Pencil,
+        Tool::Eraser,
+        Tool::Text,
+        Tool::Pen,
+        Tool::MagicWand,
+        Tool::Crop,
+        Tool::Shape,
+        Tool::Bucket,
+        Tool::Eyedropper,
+    ];
 }
 
 /// A video frame in the cache: (effect stack key, frame number).
@@ -155,6 +192,14 @@ pub struct Shell {
     /// Search and category in the preset gallery.
     pub presets_filter: String,
     pub presets_cat: Option<presets::PresetCat>,
+    /// The "Mine" category of the effects list is picked.
+    pub effects_mine: bool,
+    /// The "Mine" category of the presets is picked.
+    pub presets_mine: bool,
+    /// The window had the focus on the last frame.
+    pub window_focused: bool,
+    /// Own presets, effects and shapes from the `resources` folder.
+    pub resources: resources::Resources,
     pub space_down: bool,
     pub show_about: bool,
     /// The "Memory and cache" window.
@@ -176,6 +221,14 @@ pub struct Shell {
     pub quit_ok: bool,
     /// Where to save the app settings (`None` — nowhere, as in tests).
     pub settings_file: Option<PathBuf>,
+    /// The settings kept in `settings_file` (all of them are written together).
+    pub prefs: settings::Settings,
+    /// The tools panel: its groups and order.
+    pub toolbar: toolbar::Layout,
+    /// A tool being dragged on the tools panel.
+    pub tool_drag: Option<Tool>,
+    /// The group whose tools are shown beside its button: (a tool of it, where).
+    pub tool_flyout: Option<(Tool, egui::Pos2)>,
     /// Cache limits (saved in `memory.json`).
     pub memory: memory::MemoryPrefs,
     /// Where to save `memory` (`None` — nowhere, as in tests).
@@ -194,6 +247,8 @@ pub struct Shell {
     pub show_shortcuts: bool,
     /// Recent files (start screen).
     pub recent: recent::Recent,
+    /// Documents made lately ("Recent" in the "New document" window).
+    pub recent_docs: recent_docs::RecentDocs,
     /// Recent file thumbnails (a background thread).
     pub recent_thumbs: recent_thumbs::RecentThumbs,
     /// Sample thumbnails for the start screen (lazily).
@@ -209,7 +264,9 @@ pub struct Shell {
     /// The "Canvas size", "Rotate by angle", "New document" windows.
     pub canvas_dialog: Option<ui::image_menu::CanvasDialog>,
     pub rotate_dialog: Option<ui::image_menu::RotateDialog>,
-    pub new_dialog: Option<ui::image_menu::NewDialog>,
+    pub new_dialog: Option<ui::new_doc::NewDialog>,
+    /// The "Print" window.
+    pub print: Option<ui::print::PrintDialog>,
     /// How many "Untitled" documents have been created (for the next one's name).
     pub untitled: u32,
     /// Crop: the current tab's frame and the tool settings.
@@ -236,17 +293,47 @@ pub struct Shell {
     thumbs: thumbs::ThumbWorker,
     thumb_tex: HashMap<String, TextureHandle>,
     thumb_src: HashMap<(u64, [u32; 2]), Arc<Image>>,
+    /// What the library thumbnails are drawn over: the document as it looks (all its
+    /// layers), per tab and thumbnail size.
+    thumb_base: HashMap<(u64, [u32; 2]), thumbs::Base>,
+    /// The last texture of each library tile, shown while its new version renders.
+    thumb_last: HashMap<String, TextureHandle>,
     /// The mask brush (shared by the brush and the eraser).
     pub brush: mask_paint::Brush,
+    /// The colour brush and the pencil.
+    pub paint_brush: paint::PaintOpts,
+    pub pencil: paint::PaintOpts,
+    /// The pencil follows the big pixels of a dithered picture.
+    pub pencil_grid: bool,
+    /// The grid of big pixels under the pointer last seen with the pencil.
+    /// The grid the pencil follows now and the layer it is from (see
+    /// [`Shell::pencil_grid_now`]).
+    pub pencil_hover: Option<(paint::Grid, String)>,
+    /// The grid last seen in a picture's pixels (by the picture's address and size).
+    pencil_cache: Option<paint::SeenGrid>,
+    /// The textures of the stroke overlay's tiles (see [`paint::PaintOverlay`]) and the tab
+    /// they are of.
+    overlay_tex: (u64, HashMap<(i64, i64), TextureHandle>),
     /// Feathering of a new selection, document pixels.
     pub feather: f32,
     /// The points of the selection being dragged (document coordinates).
     pub sel_drag: Option<Vec<[f32; 2]>>,
     /// How to combine the selection being dragged with the existing one (Shift / Alt at the start).
     pub sel_op: selection::SelOp,
+    /// The selection mode chosen in the options bar (new / add / subtract / intersect).
+    pub sel_mode: selection::SelOp,
+    /// Select → Modify: by how many pixels.
+    pub sel_modify_px: f32,
     /// Magic wand: tolerance 0–255 and contiguous area only.
     pub wand_tolerance: f32,
     pub wand_contiguous: bool,
+    /// The current colour (see `fill`).
+    pub color: gc_palette::Rgb,
+    pub shape: ui::shapes::ShapeOpts,
+    /// The shape being dragged: from, to (document pixels).
+    pub shape_drag: Option<([f32; 2], [f32; 2])>,
+    pub bucket_tolerance: f32,
+    pub bucket_contiguous: bool,
     /// The wand takes the colour from the result (as seen on the canvas), not from the original photo.
     pub wand_result: bool,
     /// The path the Pen is drawing now, and what is being dragged with it.
@@ -271,6 +358,8 @@ pub struct Shell {
     /// A reduced source for layer thumbnails: (uid, source generation, scale, image).
     layer_src: Option<(u64, u64, u64, Arc<Image>)>,
     mask_thumbs: HashMap<(u64, LayerId), (u64, TextureHandle)>,
+    /// What picture layers have beyond the canvas, faintly around it.
+    beyond: ui::beyond::Cache,
     /// Renaming a layer in place (the "Layers" panel, F2).
     pub layer_rename: Option<ui::layers::Rename>,
     repaint: Option<egui::Context>,
@@ -294,6 +383,18 @@ pub struct Shell {
     pub layer_clip: Option<(String, Vec<gc_core::Layer>)>,
 }
 
+/// A folder `name` in `dir` that does not hold files yet (`name-2`, `name-3`… otherwise): frames
+/// of a new export never mix with those of an earlier one.
+fn fresh_folder(dir: &std::path::Path, name: &str) -> PathBuf {
+    (1..)
+        .map(|n| match n {
+            1 => dir.join(name),
+            n => dir.join(format!("{name}-{n}")),
+        })
+        .find(|p| std::fs::read_dir(p).map_or(true, |mut d| d.next().is_none()))
+        .expect("a free name")
+}
+
 impl Shell {
     pub fn new(gpu: Option<Arc<gc_gpu::Gpu>>, repaint: Option<egui::Context>) -> Self {
         let gpu_name = gpu.as_ref().map(|g| g.adapter_name().to_string());
@@ -315,6 +416,10 @@ impl Shell {
             command: None,
             presets_filter: String::new(),
             presets_cat: None,
+            effects_mine: false,
+            presets_mine: false,
+            window_focused: true,
+            resources: resources::Resources::default(),
             space_down: false,
             show_about: false,
             show_memory: false,
@@ -328,6 +433,10 @@ impl Shell {
             quit_confirm: false,
             quit_ok: false,
             settings_file: None,
+            prefs: settings::Settings::default(),
+            toolbar: toolbar::Layout::default(),
+            tool_drag: None,
+            tool_flyout: None,
             memory: memory::MemoryPrefs::default(),
             memory_file: None,
             frame_disk_dir: None,
@@ -337,6 +446,7 @@ impl Shell {
             tip_offset: 0,
             show_shortcuts: false,
             recent: recent::Recent::in_memory(),
+            recent_docs: recent_docs::RecentDocs::in_memory(),
             recent_thumbs: recent_thumbs::RecentThumbs::new(repaint.clone()),
             sample_tex: Vec::new(),
             histogram: None,
@@ -344,6 +454,7 @@ impl Shell {
             canvas_dialog: None,
             rotate_dialog: None,
             new_dialog: None,
+            print: None,
             untitled: 0,
             crop: None,
             crop_prefs: Default::default(),
@@ -356,12 +467,27 @@ impl Shell {
             thumbs: thumbs::ThumbWorker::new(repaint.clone()),
             thumb_tex: HashMap::new(),
             thumb_src: HashMap::new(),
+            thumb_base: HashMap::new(),
+            thumb_last: HashMap::new(),
             brush: mask_paint::Brush::default(),
+            paint_brush: paint::PaintOpts::BRUSH,
+            pencil: paint::PaintOpts::PENCIL,
+            pencil_grid: true,
+            pencil_hover: None,
+            pencil_cache: None,
+            overlay_tex: (0, HashMap::new()),
             feather: 0.0,
             sel_drag: None,
             sel_op: selection::SelOp::Replace,
+            sel_mode: selection::SelOp::Replace,
+            sel_modify_px: 5.0,
             wand_tolerance: 32.0,
             wand_contiguous: true,
+            color: gc_palette::Rgb(255, 255, 255),
+            shape: Default::default(),
+            shape_drag: None,
+            bucket_tolerance: 32.0,
+            bucket_contiguous: true,
             wand_result: true,
             pen: None,
             pen_drag: None,
@@ -375,6 +501,7 @@ impl Shell {
             layer_thumbs: HashMap::new(),
             layer_src: None,
             mask_thumbs: HashMap::new(),
+            beyond: HashMap::new(),
             layer_rename: None,
             worker: RenderWorker::new(accel.clone(), repaint.clone()),
             display: display::DisplayWorker::new(repaint.clone()),
@@ -415,10 +542,60 @@ impl Shell {
     /// Change the language and remember it in the settings.
     pub fn choose_lang(&mut self, lang: Lang) {
         self.set_lang(lang);
-        settings::Settings {
-            lang: lang.code().into(),
+        self.prefs.lang = lang.code().into();
+        self.save_prefs();
+    }
+
+    /// Write the settings (nowhere in tests).
+    pub fn save_prefs(&mut self) {
+        self.prefs.toolbar =
+            (self.toolbar != toolbar::Layout::default()).then(|| self.toolbar.clone());
+        self.prefs.save(self.settings_file.as_deref());
+    }
+
+    /// Put the settings in force (after loading them and after every change in the window).
+    pub fn apply_prefs(&mut self, ctx: &egui::Context) {
+        let p = &self.prefs;
+        if (ctx.zoom_factor() - p.ui_scale).abs() > 1e-3 {
+            ctx.set_zoom_factor(p.ui_scale);
         }
-        .save(self.settings_file.as_deref());
+        let (steps, gpu) = (p.undo_steps, p.gpu);
+        for t in &mut self.tabs {
+            t.history.set_limit(steps);
+        }
+        self.autosave.paused = !p.autosave;
+        self.autosave.interval = Duration::from_secs(p.autosave_secs.into());
+        let px = (p.preview_mpx as f64 * 1e6) as u64;
+        self.set_use_gpu(gpu, ctx);
+        if px != self.worker.preview_px {
+            self.worker.preview_px = px;
+            for r in self.renders.values_mut() {
+                r.requested = None;
+            }
+        }
+        self.checker = None;
+    }
+
+    /// How many pixels the quick preview has.
+    pub fn preview_px(&self) -> u64 {
+        self.worker.preview_px
+    }
+
+    /// A file dialog that opens in the folder from the settings.
+    pub fn file_dialog(&self) -> rfd::FileDialog {
+        let d = rfd::FileDialog::new();
+        match &self.prefs.folder {
+            Some(dir) => d.set_directory(dir),
+            None => d,
+        }
+    }
+
+    /// Where an export dialog opens: the last export folder, or the one from the settings.
+    fn export_dir(&self) -> Option<&std::path::Path> {
+        self.export
+            .last_dir
+            .as_deref()
+            .or(self.prefs.folder.as_deref())
     }
 
     pub fn has_gpu(&self) -> bool {
@@ -449,7 +626,9 @@ impl Shell {
         }
         self.use_gpu = on;
         let accel = if on { self.accel.clone() } else { None };
+        let px = self.worker.preview_px;
         self.worker = RenderWorker::new(accel, Some(ctx.clone()));
+        self.worker.preview_px = px;
         for r in self.renders.values_mut() {
             r.requested = None;
         }
@@ -471,7 +650,8 @@ impl Shell {
         });
     }
 
-    pub fn add_tab(&mut self, tab: DocTab) {
+    pub fn add_tab(&mut self, mut tab: DocTab) {
+        tab.history.set_limit(self.prefs.undo_steps);
         self.tabs.push(tab);
         self.active = self.tabs.len() - 1;
     }
@@ -497,7 +677,7 @@ impl Shell {
 
     pub fn close_tab(&mut self, i: usize) {
         if i < self.tabs.len() {
-            // Unsaved changes stay recoverable.
+            // Unsaved changes stay recoverable (also with autosave off: closing does not ask).
             let thumb = self
                 .renders
                 .get(&self.tabs[i].uid)
@@ -506,6 +686,7 @@ impl Shell {
             let t = self.tabs.remove(i);
             self.renders.remove(&t.uid);
             self.thumb_src.retain(|k, _| k.0 != t.uid);
+            self.thumb_base.retain(|k, _| k.0 != t.uid);
             self.layer_thumbs.retain(|k, _| k.0 != t.uid);
             self.mask_thumbs.retain(|k, _| k.0 != t.uid);
             if self.active >= self.tabs.len() {
@@ -622,15 +803,18 @@ impl Shell {
     }
 
     pub fn open_dialog(&mut self) {
-        let picked = rfd::FileDialog::new()
+        let picked = self
+            .file_dialog()
             .add_filter(
                 self.tr("dlg-supported"),
                 &[
-                    "png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff", "gcraft", "mp4",
-                    "mov", "m4v", "webm", "mkv", "avi",
+                    "png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff", "gcraft", "psd",
+                    "psb", "ora", "mp4", "mov", "m4v", "webm", "mkv", "avi",
                 ],
             )
             .add_filter(self.tr("dlg-project"), &["gcraft"])
+            .add_filter(self.tr("dlg-photoshop"), &["psd", "psb"])
+            .add_filter(self.tr("dlg-openraster"), &["ora"])
             .add_filter(self.tr("dlg-video"), gc_video::VIDEO_EXTENSIONS)
             .pick_file();
         if let Some(p) = picked {
@@ -639,8 +823,22 @@ impl Shell {
     }
 
     pub fn save(&mut self, save_as: bool) {
-        let Some(tab) = self.tabs.get(self.active) else {
-            return;
+        self.save_tab(self.active, save_as);
+    }
+
+    /// Save every document with unsaved changes (asking where for new ones, or for all with
+    /// `save_as`). `false` — one was not saved: its dialog was cancelled or writing failed.
+    pub fn save_unsaved(&mut self, save_as: bool) -> bool {
+        let dirty: Vec<usize> = (0..self.tabs.len())
+            .filter(|&i| self.tabs[i].dirty)
+            .collect();
+        dirty.into_iter().all(|i| self.save_tab(i, save_as))
+    }
+
+    /// Save document `i` as a project; `true` — saved.
+    pub fn save_tab(&mut self, i: usize, save_as: bool) -> bool {
+        let Some(tab) = self.tabs.get(i) else {
+            return false;
         };
         let path = match (&tab.path, save_as) {
             (Some(p), false) => Some(p.clone()),
@@ -648,22 +846,23 @@ impl Shell {
                 let stem = std::path::Path::new(&tab.title)
                     .file_stem()
                     .map_or_else(|| "untitled".into(), |s| s.to_string_lossy().to_string());
-                rfd::FileDialog::new()
+                self.file_dialog()
                     .add_filter(self.tr("dlg-project"), &["gcraft"])
                     .set_file_name(format!("{stem}.gcraft"))
                     .save_file()
             }
         };
-        let Some(path) = path else { return };
+        let Some(path) = path else { return false };
         let file = path
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().to_string());
-        let tab = &mut self.tabs[self.active];
+        let tab = &mut self.tabs[i];
         match state::save_project(tab, &path) {
             Ok(()) => {
                 self.recent.push(&path);
                 let t = self.tr1("msg-saved", "file", file);
                 self.notify(t, false);
+                true
             }
             Err(e) => {
                 let t = self.i18n.tr_args(
@@ -671,6 +870,7 @@ impl Shell {
                     &[("file", file.into()), ("err", e.into())],
                 );
                 self.notify(t, true);
+                false
             }
         }
     }
@@ -799,9 +999,9 @@ impl Shell {
         };
         // A playback proxy frame: the document is already at preview size.
         if let Some(p) = &tab.proxy
-            && p.dimensions() == preview::scaled_dims(d.width, d.height, PREVIEW_PX)
+            && p.dimensions() == preview::scaled_dims(d.width, d.height, self.worker.preview_px)
         {
-            let s = preview::preview_scale(d.width, d.height, PREVIEW_PX);
+            let s = preview::preview_scale(d.width, d.height, self.worker.preview_px);
             d = preview::scale_document_by(&d, s, Some(p));
         }
         // An animated photo is shown at the current frame (also during a try-on).
@@ -833,6 +1033,12 @@ impl Shell {
         if !self.wand_result {
             return Some(t.doc.source.arc());
         }
+        self.result_image()
+    }
+
+    /// The shown result of the active tab with all layers, at document size.
+    pub fn result_image(&self) -> Option<Arc<Image>> {
+        let t = self.tab()?;
         let size = (t.doc.width, t.doc.height);
         // The shown result — if it is final and of exactly this document state.
         if let Some(r) = self.renders.get(&t.uid)
@@ -861,6 +1067,7 @@ impl Shell {
         };
         if let Some(p) = self.palettes.custom.get_mut(i) {
             p.palette.colors.push(c);
+            self.palette_editor.color = p.palette.colors.len() - 1;
             self.palette_editor.unsaved = true;
         }
     }
@@ -881,6 +1088,13 @@ impl Shell {
 
     /// The "Export video" window (only for a video tab).
     /// The export window: for a video — video, for a photo — a picture.
+    /// The "Print" window for the active document.
+    pub fn open_print(&mut self) {
+        if self.tab().is_some() {
+            self.print = Some(ui::print::PrintDialog::new());
+        }
+    }
+
     pub fn open_export(&mut self) {
         if let Some(k) = self.shown_frame() {
             // The picture frame — the one shown now.
@@ -945,7 +1159,7 @@ impl Shell {
         let mut d = rfd::FileDialog::new()
             .add_filter(self.export.image.format.label(), &[ext])
             .set_file_name(format!("{stem}-glitch.{ext}"));
-        if let Some(dir) = &self.export.last_dir {
+        if let Some(dir) = self.export_dir() {
             d = d.set_directory(dir);
         }
         d.save_file()
@@ -982,6 +1196,118 @@ impl Shell {
         }
     }
 
+    /// Export every open document with the current image settings, each its own file: into a
+    /// folder or one ZIP archive (asks where). `true` — done.
+    /// Pick presets, effects or SVG shapes and copy them into the resources folder.
+    pub fn import_resources(&mut self) {
+        if self.resources.dir.is_none() {
+            let m = self.tr("res-no-folder");
+            self.notify(m, true);
+            return;
+        }
+        let Some(files) = self
+            .file_dialog()
+            .add_filter(self.tr("dlg-resources"), &["gcpreset", "gceffect", "svg"])
+            .pick_files()
+        else {
+            return;
+        };
+        self.import_resource_files(&files);
+    }
+
+    /// Copy `files` into the resources folder and read it again; tells what came in.
+    pub fn import_resource_files(&mut self, files: &[PathBuf]) -> usize {
+        let Some(dir) = self.resources.dir.clone() else {
+            return 0;
+        };
+        let mut done = 0;
+        let mut failed = Vec::new();
+        for f in files {
+            match resources::import(&dir, f) {
+                Ok(_) => done += 1,
+                Err(e) => failed.push(format!(
+                    "{}: {e}",
+                    f.file_name().unwrap_or_default().to_string_lossy()
+                )),
+            }
+        }
+        self.resources = resources::Resources::load(Some(dir));
+        if failed.is_empty() {
+            let m = self.tr1("msg-imported", "n", done);
+            self.notify(m, false);
+        } else {
+            let m = self.tr1("msg-imported", "n", done);
+            self.notify(format!("{m} {}", failed.join("; ")), true);
+        }
+        done
+    }
+
+    /// Read the resources folder again (after the user changed it by hand).
+    pub fn reload_resources(&mut self) {
+        self.resources = resources::Resources::load(self.resources.dir.clone());
+    }
+
+    pub fn export_all(&mut self, to: image_export::Batch) -> bool {
+        let mut d = rfd::FileDialog::new();
+        if let Some(dir) = self.export_dir() {
+            d = d.set_directory(dir);
+        }
+        let dest = match to {
+            image_export::Batch::Folder => d.pick_folder(),
+            image_export::Batch::Zip => d
+                .add_filter(self.tr("dlg-zip"), &["zip"])
+                .set_file_name("glitch-craft.zip")
+                .save_file(),
+        };
+        let Some(dest) = dest else { return false };
+        self.export_all_to(&dest, to)
+    }
+
+    /// [`Self::export_all`] into a chosen place.
+    pub fn export_all_to(&mut self, dest: &std::path::Path, to: image_export::Batch) -> bool {
+        let opts = self.export.image.clone();
+        let accel = self.accel_if_on();
+        let mut titles = Vec::new();
+        let mut files = Vec::new();
+        for t in &mut self.tabs {
+            t.commit_edit();
+            let img = image_export::render(&t.doc, &opts, accel.clone()).image;
+            match image_export::encoded(&img, &opts) {
+                Ok(b) => {
+                    titles.push(t.title.clone());
+                    files.push(b);
+                }
+                Err(e) => {
+                    let text = self.i18n.tr_args("msg-export-failed", &[("err", e.into())]);
+                    self.notify(text, true);
+                    return false;
+                }
+            }
+        }
+        self.export.last_dir = match to {
+            image_export::Batch::Folder => Some(dest.to_path_buf()),
+            image_export::Batch::Zip => dest.parent().map(|p| p.to_path_buf()),
+        };
+        let place = dest
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().to_string());
+        match image_export::write_batch(&titles, &files, opts.format.extension(), dest, to) {
+            Ok(names) => {
+                let text = self.i18n.tr_args(
+                    "msg-exported-all",
+                    &[("n", names.len().into()), ("place", place.into())],
+                );
+                self.notify(text, false);
+                true
+            }
+            Err(e) => {
+                let text = self.tr1("msg-export-failed", "err", e);
+                self.notify(text, true);
+                false
+            }
+        }
+    }
+
     /// The selected layer of the active tab, if it is ASCII.
     pub fn ascii_layer(&self) -> Option<gc_core::LayerId> {
         let t = self.tab()?;
@@ -1004,7 +1330,7 @@ impl Shell {
             .add_filter("HTML", &["html"])
             .add_filter(self.tr("dlg-text"), &["txt"])
             .set_file_name(format!("{stem}-ascii.html"));
-        if let Some(dir) = &self.export.last_dir {
+        if let Some(dir) = self.export_dir() {
             d = d.set_directory(dir);
         }
         let Some(out) = d.save_file() else { return };
@@ -1047,14 +1373,71 @@ impl Shell {
         }
     }
 
+    /// Save the document's layers as an OpenRaster file (for Krita, GIMP, PhotoCraft…).
+    pub fn export_ora(&mut self) {
+        let Some(t) = self.tab() else { return };
+        let stem = std::path::Path::new(&t.title)
+            .file_stem()
+            .map_or_else(String::new, |s| s.to_string_lossy().to_string());
+        let mut d = rfd::FileDialog::new()
+            .add_filter(self.tr("dlg-openraster"), &["ora"])
+            .set_file_name(format!("{stem}.ora"));
+        if let Some(dir) = self.export_dir() {
+            d = d.set_directory(dir);
+        }
+        let Some(out) = d.save_file() else { return };
+        self.write_ora(&out);
+    }
+
+    /// Write the active document (its current animation frame) as OpenRaster layers.
+    pub fn write_ora(&mut self, out: &std::path::Path) -> bool {
+        let Some(t) = self.tabs.get_mut(self.active) else {
+            return false;
+        };
+        t.commit_edit();
+        let doc = self.tabs[self.active].doc_now();
+        let mut r = gc_algos::Renderer::new(512 << 20);
+        r.set_accel(self.accel_if_on());
+        let mut render = |d: &gc_core::Document| (*r.render(d).image).clone();
+        self.export.last_dir = out.parent().map(|p| p.to_path_buf());
+        match ora_export::write(&doc, out, &mut render) {
+            Ok(baked) => {
+                let file = out
+                    .file_name()
+                    .map_or_else(String::new, |n| n.to_string_lossy().to_string());
+                let mut text = self.tr1("msg-exported", "file", file);
+                if baked > 0 {
+                    text = format!("{text}. {}", self.tr1("msg-ora-baked", "n", baked));
+                }
+                self.notify(text, false);
+                true
+            }
+            Err(e) => {
+                let text = self.tr1("msg-export-failed", "err", e);
+                self.notify(text, true);
+                false
+            }
+        }
+    }
+
     /// A save dialog with the chosen format's extension.
     pub fn export_dialog(&self) -> Option<PathBuf> {
         let t = self.tab()?;
+        // PNG frames: a new folder named after the document, in the chosen one.
+        if self.export.png_frames && self.export.anim && t.video.is_none() {
+            let stem = std::path::Path::new(&t.title)
+                .file_stem()
+                .map_or_else(|| "frames".into(), |s| s.to_string_lossy().to_string());
+            return self
+                .file_dialog()
+                .pick_folder()
+                .map(|d| fresh_folder(&d, &format!("{stem}-frames")));
+        }
         let ext = self.export.opts.format.extension();
         let stem = std::path::Path::new(&t.title)
             .file_stem()
             .map_or_else(|| "video".into(), |s| s.to_string_lossy().to_string());
-        rfd::FileDialog::new()
+        self.file_dialog()
             .add_filter(ext.to_uppercase(), &[ext])
             .set_file_name(format!("{stem}-glitch.{ext}"))
             .save_file()
@@ -1169,8 +1552,10 @@ impl Shell {
     }
 
     pub fn checker(&mut self, ctx: &egui::Context) -> TextureHandle {
+        let p = &self.prefs;
+        let bg = egui::Color32::from_rgb(p.canvas_bg[0], p.canvas_bg[1], p.canvas_bg[2]);
         self.checker
-            .get_or_insert_with(|| canvas::checker_texture(ctx))
+            .get_or_insert_with(|| canvas::checker_texture(ctx, p.checker, bg))
             .clone()
     }
 
@@ -1199,7 +1584,8 @@ impl Shell {
         // so a reduced copy of a photo would have a different pattern, and after release the picture
         // would "jump". Dragging on a photo computes the full resolution (the last value).
         // Downscaling only makes sense if the gain is noticeable (1080p is rendered fully).
-        let big = playing && tab.doc.width as u64 * tab.doc.height as u64 > PREVIEW_PX * 3 / 2;
+        let big = playing
+            && tab.doc.width as u64 * tab.doc.height as u64 > self.worker.preview_px * 3 / 2;
         let r = self.renders.entry(tab.uid).or_default();
         if let Some((g, fin)) = r.requested
             && g == tab.generation
@@ -1389,24 +1775,43 @@ impl Shell {
         r.errors = res.errors;
     }
 
-    /// A thumbnail by key; if it is not there yet — a request to the background thread (returns `None`).
-    /// `size_px` — size in physical pixels; the source is the active document.
+    /// A thumbnail by key; if it is not there yet — a request to the background thread (returns
+    /// the tile's previous texture, if any, meanwhile). `size_px` — size in physical pixels.
+    /// `layers` are drawn over the active document as it looks (`over_doc`) or over its photo alone.
     pub fn thumb(
         &mut self,
         key: &str,
         size_px: [u32; 2],
+        over_doc: bool,
         layers: impl FnOnce() -> Vec<gc_core::Layer>,
     ) -> Option<TextureHandle> {
-        if let Some(t) = self.thumb_tex.get(key) {
-            return Some(t.clone());
+        let (serial, src) = self.thumb_backdrop(size_px, over_doc)?;
+        let full = format!("{key}#{serial}");
+        if let Some(t) = self.thumb_tex.get(&full) {
+            let t = t.clone();
+            if self.thumb_last.len() > 2000 {
+                self.thumb_last.clear();
+            }
+            self.thumb_last.insert(key.to_string(), t.clone());
+            return Some(t);
         }
-        if self.thumbs.is_pending(key) {
-            return None;
+        if !self.thumbs.is_pending(&full) {
+            self.thumbs.request(&full, src, layers());
         }
+        self.thumb_last.get(key).cloned()
+    }
+
+    /// What library thumbnails of the active document are drawn over, with its version: the
+    /// reduced photo, or (`over_doc`, when the document has visible layers) the document as it
+    /// looks — rendered in the background again after edits (one at a time, so a slider drag
+    /// does not queue up renders; not during a brush stroke).
+    /// `None` — not ready yet.
+    fn thumb_backdrop(&mut self, size_px: [u32; 2], over_doc: bool) -> Option<(u64, Arc<Image>)> {
         let tab = self.tabs.get(self.active)?;
+        let uid = tab.uid;
         let src = self
             .thumb_src
-            .entry((tab.uid, size_px))
+            .entry((uid, size_px))
             .or_insert_with(|| {
                 Arc::new(thumbs::thumb_source(
                     &tab.doc.source,
@@ -1415,8 +1820,19 @@ impl Shell {
                 ))
             })
             .clone();
-        self.thumbs.request(key, src, layers());
-        None
+        if !over_doc || !tab.doc.layers.iter().any(|l| l.visible) {
+            return Some((0, src));
+        }
+        let (edits, busy) = (tab.edits(), tab.stroking());
+        let base = self.thumb_base.entry((uid, size_px)).or_default();
+        if base.edits != Some(edits) && base.asked.is_none() && !busy {
+            let scale = src.width() as f64 / tab.doc.width.max(1) as f64;
+            let key = thumbs::Base::key(uid, size_px, edits);
+            self.thumbs
+                .request_scaled(&key, src, tab.doc.layers.clone(), scale);
+            base.asked = Some(edits);
+        }
+        base.image.clone().map(|i| (base.serial, i))
     }
 
     fn receive_thumbs(&mut self, ctx: &egui::Context) {
@@ -1428,6 +1844,14 @@ impl Shell {
             self.thumb_tex.clear();
         }
         for (k, img) in done {
+            if let Some((uid, size, edits)) = thumbs::Base::parse(&k) {
+                let base = self.thumb_base.entry((uid, size)).or_default();
+                base.asked = None;
+                base.edits = Some(edits);
+                base.serial += 1;
+                base.image = Some(Arc::new(img));
+                continue;
+            }
             let t = ctx.load_texture(&k, color_image(&img), TextureOptions::NEAREST);
             self.thumb_tex.insert(k, t);
         }
@@ -1507,7 +1931,12 @@ impl Shell {
         {
             use ui::image_menu::{ImgAct, run};
             let cmd_alt = Modifiers::COMMAND | Modifiers::ALT;
-            if pressed(sc(cmd, Key::N)) {
+            // Before Ctrl+N: a shortcut with Shift would also match it.
+            if pressed(sc(cmd_shift, Key::N)) {
+                if ui::layers::enabled(self, ui::layers::Act::NewEmpty) {
+                    ui::layers::run(self, ui::layers::Act::NewEmpty);
+                }
+            } else if pressed(sc(cmd, Key::N)) {
                 run(self, ImgAct::New);
             }
             if !typing {
@@ -1533,6 +1962,9 @@ impl Shell {
         }
         if pressed(sc(Modifiers::COMMAND | Modifiers::ALT, Key::E)) {
             self.open_export();
+        }
+        if pressed(sc(cmd, Key::P)) {
+            self.open_print();
         }
         if pressed(sc(cmd_shift, Key::S)) {
             self.save(true);
@@ -1575,7 +2007,7 @@ impl Shell {
                 self.with_tab(DocTab::redo);
             }
             if pressed(sc(cmd, Key::Z)) {
-                self.with_tab(DocTab::undo);
+                self.undo();
             }
             self.photo_keys(ctx);
             if pressed(sc(cmd, Key::R)) {
@@ -1618,6 +2050,21 @@ impl Shell {
                 && (pressed(sc(del, Key::Delete)) || pressed(sc(del, Key::Backspace)))
             {
                 ui::objects::hide_picked(self);
+            }
+            // With a selection, as in Photoshop: Delete / Backspace clear the selected area,
+            // Ctrl+J / Ctrl+Shift+J make a layer of it (copied / cut out).
+            if self.tab().is_some_and(|t| t.selection.is_some()) && self.pen.is_none() {
+                if pressed(sc(del, Key::Delete)) || pressed(sc(del, Key::Backspace)) {
+                    ui::select_menu::clear(self);
+                }
+                if pressed(sc(cmd_shift, Key::J)) {
+                    self.layer_via(true);
+                } else if pressed(sc(cmd, Key::J)) {
+                    self.layer_via(false);
+                }
+            }
+            if pressed(sc(Modifiers::SHIFT, Key::F5)) {
+                self.fill_selection();
             }
             use ui::layers::{Act, run};
             // Longer combinations first: consume_shortcut does not check for extra Shift / Alt.
@@ -1683,14 +2130,7 @@ impl Shell {
                 self.deselect();
             }
             if pressed(sc(cmd, Key::A)) {
-                self.with_tab(|t| {
-                    let (w, h) = (t.doc.width as f32, t.doc.height as f32);
-                    let all = selection::Shape::Rect {
-                        a: [0.0, 0.0],
-                        b: [w, h],
-                    };
-                    t.selection = Some(selection::Selection::new(all, 0.0));
-                });
+                ui::select_menu::select_all(self);
             }
             let (tool, size) = ctx.input(|i| {
                 let mut tool = None;
@@ -1701,16 +2141,30 @@ impl Shell {
                         (Key::H, Tool::Hand),
                         (Key::Z, Tool::Zoom),
                         (Key::L, Tool::Lasso),
-                        (Key::B, Tool::Brush),
+                        (Key::N, Tool::Pencil),
                         (Key::E, Tool::Eraser),
                         (Key::T, Tool::Text),
                         (Key::P, Tool::Pen),
                         (Key::W, Tool::MagicWand),
                         (Key::C, Tool::Crop),
+                        (Key::U, Tool::Shape),
+                        (Key::G, Tool::Bucket),
                     ] {
                         if i.key_pressed(k) {
                             tool = Some(t);
                         }
+                    }
+                    // In a video I marks the in point.
+                    if i.key_pressed(Key::I) && self.tab().is_some_and(|t| t.video.is_none()) {
+                        tool = Some(Tool::Eyedropper);
+                    }
+                    if i.key_pressed(Key::B) {
+                        // Pressing B again toggles the colour brush ↔ the mask brush.
+                        tool = Some(if self.tool == Tool::Paint {
+                            Tool::Brush
+                        } else {
+                            Tool::Paint
+                        });
                     }
                     if i.key_pressed(Key::M) {
                         // Pressing M again toggles rectangle ↔ ellipse.
@@ -1739,7 +2193,23 @@ impl Shell {
                 self.sel_drag = None;
                 self.deselect();
             } else if size != 1.0 {
-                self.brush.radius = (self.brush.radius * size).clamp(1.0, 1000.0);
+                match self.tool {
+                    Tool::Paint => {
+                        let b = &mut self.paint_brush;
+                        b.size = (b.size * size).clamp(1.0, 1000.0);
+                    }
+                    Tool::Pencil => {
+                        // Whole pixels: always at least one step.
+                        let p = &mut self.pencil;
+                        let n = if size > 1.0 {
+                            p.size + 1.0
+                        } else {
+                            p.size - 1.0
+                        };
+                        p.size = n.clamp(1.0, 64.0);
+                    }
+                    _ => self.brush.radius = (self.brush.radius * size).clamp(1.0, 1000.0),
+                }
             }
         }
         self.space_down = !typing && ctx.input(|i| i.key_down(Key::Space));
@@ -1781,6 +2251,14 @@ impl Shell {
         if let Some(sel) = t.selection.take() {
             self.last_selection = Some((t.uid, sel));
         }
+    }
+
+    /// Whether there is a removed selection of this document to bring back.
+    pub fn can_reselect(&self) -> bool {
+        let uid = self.tab().map(|t| t.uid);
+        self.last_selection
+            .as_ref()
+            .is_some_and(|(u, _)| Some(*u) == uid)
     }
 
     /// Bring back the last removed selection (if it is from this document).
@@ -1835,11 +2313,7 @@ impl Shell {
         };
         // Longer combinations first: consume_shortcut does not check for an extra Shift.
         if pressed(shift, Key::I) {
-            self.with_tab(|t| {
-                if let Some(s) = &mut t.selection {
-                    s.inverted = !s.inverted;
-                }
-            });
+            ui::select_menu::invert(self);
         }
         if pressed(shift, Key::U) {
             adjust(self, |a| a.grayscale = true);
@@ -2065,17 +2539,18 @@ impl Shell {
             if !busy {
                 t.advance_anim(due);
             }
-            ctx.request_repaint_after(anim::AnimPlayer::frame_interval(&a));
+            ctx.request_repaint_after(t.anim.frame_interval(&a));
         }
     }
 
     /// Start exporting the active photo's animation to file `out`.
     pub fn start_anim_export(&mut self, out: PathBuf) {
-        let Some(tools) = self.video_tools() else {
+        let tools = self.video_tools();
+        if tools.is_none() && !self.export.png_frames {
             let text = self.tr("msg-no-ffmpeg");
             self.notify(text, true);
             return;
-        };
+        }
         let Some(t) = self.tabs.get_mut(self.active) else {
             return;
         };
@@ -2107,6 +2582,57 @@ impl Shell {
             let at = at.unwrap_or([t.doc.width as f32 / 2.0, t.doc.height as f32 / 2.0]);
             t.add_text(&name, &name, at);
         });
+    }
+
+    /// Undo: first the effect being tried on (it is not in the history yet, so the undo would
+    /// otherwise take back an older change and leave it on the canvas), then the history.
+    pub fn undo(&mut self) {
+        if self.try_on.is_some() {
+            self.cancel_try_on();
+        } else {
+            self.with_tab(DocTab::undo);
+        }
+    }
+
+    /// Something to undo: an effect being tried on, or the history.
+    pub fn can_undo(&self) -> bool {
+        self.try_on.is_some() || self.tab().is_some_and(|t| t.history.can_undo())
+    }
+
+    /// A new empty (transparent) layer over the whole picture, above the selected one, to
+    /// paint on: named "Layer 1", "Layer 2"…, and the brush is taken if no painting tool is.
+    pub fn add_empty_layer(&mut self) {
+        let Some(t) = self.tab() else { return };
+        let mut taken = std::collections::HashSet::new();
+        t.doc.walk(&mut |l| {
+            taken.insert(l.name.clone());
+        });
+        let name = (1..)
+            .map(|n| self.tr1("layer-name-empty", "n", n))
+            .find(|n| !taken.contains(n))
+            .unwrap_or_default();
+        self.with_tab(|t| {
+            let (w, h) = (t.doc.width, t.doc.height);
+            t.add_layer(
+                gc_core::LayerKind::Image(gc_core::ImageLayer {
+                    image: Image::new(w, h).into(),
+                    x: 0,
+                    y: 0,
+                    frame: None,
+                    round: 0.0,
+                }),
+                &name,
+            );
+            if let Some(id) = t.selected {
+                t.paint_made.insert(id);
+            }
+        });
+        if !matches!(
+            self.tool,
+            Tool::Paint | Tool::Pencil | Tool::Eraser | Tool::Bucket | Tool::Shape
+        ) {
+            self.tool = Tool::Paint;
+        }
     }
 
     pub fn with_tab(&mut self, f: impl FnOnce(&mut DocTab)) {
@@ -2144,6 +2670,18 @@ impl Shell {
         // An image dropped on an open document goes into it as a new layer; with Alt (or without
         // a document) — as a separate tab. Projects and videos always open separately.
         let alt = ctx.input(|i| i.modifiers.alt);
+        // Own presets, effects and SVG shapes go into the resources folder.
+        let (res, files): (Vec<PathBuf>, Vec<PathBuf>) = files.into_iter().partition(|p| {
+            self.resources.dir.is_some()
+                && p.extension().is_some_and(|e| {
+                    ["svg", "gceffect", "gcpreset"]
+                        .iter()
+                        .any(|x| e.eq_ignore_ascii_case(x))
+                })
+        });
+        if !res.is_empty() {
+            self.import_resource_files(&res);
+        }
         for p in files {
             if !alt && self.tab().is_some() && is_image_path(&p) {
                 self.place_image_path(&p);
@@ -2280,15 +2818,16 @@ impl Shell {
         }
     }
 
-    /// "Layer → Place image…".
+    /// "Layer → Place image…": one or several files, each a layer of its own.
     pub fn place_image_dialog(&mut self) {
         if self.tab().is_none() {
             return;
         }
-        let picked = rfd::FileDialog::new()
+        let picked = self
+            .file_dialog()
             .add_filter(self.tr("dlg-images"), IMAGE_EXTENSIONS)
-            .pick_file();
-        if let Some(p) = picked {
+            .pick_files();
+        for p in picked.unwrap_or_default() {
             self.place_image_path(&p);
         }
     }
@@ -2349,8 +2888,17 @@ impl Shell {
 
     /// Frame logic before drawing: files, keys, render results.
     pub fn update(&mut self, ctx: &egui::Context) {
+        // Back in the window: files may have been added to the resources folder by hand.
+        let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
+        if focused && !self.window_focused && self.resources.dir.is_some() {
+            self.reload_resources();
+        }
+        self.window_focused = focused;
         self.dropped_files(ctx);
         self.drop_stale_try_on();
+        if let Some(t) = self.tab_mut() {
+            t.note_pencil_source();
+        }
         self.hotkeys(ctx);
         self.receive_video(ctx);
         self.tick_anim(ctx);
@@ -2527,15 +3075,27 @@ impl GlitchApp {
         let mut app = Self::with_gpu(gpu, Some(cc.egui_ctx.clone()));
         app.shell.settings_file = settings::Settings::default_file();
         let prefs = settings::Settings::load(app.shell.settings_file.as_deref());
+        app.shell.toolbar = prefs.toolbar.clone().unwrap_or_default().normalized();
+        app.shell.prefs = prefs.clone();
+        app.shell.export.image.format = prefs.export_format;
+        app.shell.export.image.scale = prefs.export_scale;
         app.shell
             .set_lang(Lang::from_code(&prefs.lang).unwrap_or_default());
         app.shell.recent = recent::Recent::load(recent::Recent::default_file());
+        app.shell.recent_docs =
+            recent_docs::RecentDocs::load(recent_docs::RecentDocs::default_file());
         app.shell.memory_file = memory::MemoryPrefs::default_file();
         app.shell.frame_disk_dir = memory::disk_cache_dir();
         app.shell.memory = memory::MemoryPrefs::load(app.shell.memory_file.as_deref());
         app.shell.apply_memory();
         app.shell.autosave = autosave::Autosave::open(autosave::Autosave::default_dir());
         app.shell.show_recovery = !app.shell.autosave.crashed.is_empty();
+        app.shell.apply_prefs(&cc.egui_ctx);
+        let res = resources::create(
+            resources::beside_program(),
+            palettes::config_dir().map(|d| d.join("resources")),
+        );
+        app.shell.resources = resources::Resources::load(res);
         app.shell.tour_file = palettes::config_dir().map(|d| d.join("tour-done"));
         if app.shell.tour_file.as_ref().is_some_and(|f| !f.exists()) {
             ui::tour::start(&mut app.shell);
@@ -2624,5 +3184,50 @@ impl eframe::App for GlitchApp {
         let ctx = egui::Context::default();
         self.save_layout(&ctx, true);
         self.shell.finish_autosave();
+    }
+}
+
+#[cfg(test)]
+mod undo_tests {
+    use super::*;
+
+    #[test]
+    fn frames_go_to_a_folder_without_files() {
+        let d = std::env::temp_dir().join(format!("gc-frames-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!(fresh_folder(&d, "a-frames"), d.join("a-frames"));
+        std::fs::create_dir_all(d.join("a-frames")).unwrap();
+        assert_eq!(
+            fresh_folder(&d, "a-frames"),
+            d.join("a-frames"),
+            "empty is fine"
+        );
+        std::fs::write(d.join("a-frames").join("frame_0001.png"), b"x").unwrap();
+        assert_eq!(fresh_folder(&d, "a-frames"), d.join("a-frames-2"));
+        std::fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn undo_takes_back_the_effect_being_tried_on_first() {
+        let mut s = Shell::new(None, None);
+        let img = gc_core::Image::from_pixel(16, 12, image::Rgba([90, 120, 150, 255]));
+        let mut tab = DocTab::new(gc_core::Document::new(img), "x.png");
+        tab.add_effect("atkinson");
+        s.add_tab(tab);
+        let n = |s: &Shell| s.tab().unwrap().doc.layers.len();
+        let fx = || state::Addition::Effect("halftone".into());
+        s.set_try_on("fx/halftone", "Halftone".into(), fx());
+        assert!(s.can_undo());
+        s.undo();
+        assert!(s.try_on.is_none());
+        assert_eq!(n(&s), 1, "the older change stays");
+        s.set_try_on("fx/halftone", "Halftone".into(), fx());
+        s.apply_try_on();
+        assert_eq!(n(&s), 2);
+        s.undo();
+        assert_eq!(n(&s), 1, "an applied effect is undone like any change");
+        s.undo();
+        assert_eq!(n(&s), 0);
+        assert!(!s.can_undo());
     }
 }

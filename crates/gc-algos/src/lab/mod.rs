@@ -40,7 +40,7 @@ pub use matter::{
 };
 pub use print::{
     CarbonCopy, CopperEngraving, EdgeLines, Emboss, Guilloche, Impressionist, InkBleed, InkWash,
-    Lithograph, PaperTexture, Riso, StencilSpray, Woodblock, XeroxMelt,
+    Lithograph, PaperTexture, Riso, Smudge, StencilSpray, Woodblock, XeroxMelt,
 };
 
 pub(crate) use crate::motion::{Src, TAU, mix3, ramp, ramp_colors, render, smoothstep};

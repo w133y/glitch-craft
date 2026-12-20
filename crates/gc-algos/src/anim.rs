@@ -2,9 +2,11 @@
 use crate::get;
 use gc_core::{Animation, Document, EffectInstance, Layer, LayerKind, ParamValue};
 
-/// Whether an effect layer changes over time.
+/// Whether an effect layer changes over time (a formula — when its code reads `t`).
 pub fn effect_animated(e: &EffectInstance) -> bool {
-    !e.motion.is_off() || get(&e.algo_id).is_some_and(|f| f.meta().animated())
+    !e.motion.is_off()
+        || get(&e.algo_id).is_some_and(|f| f.meta().animated())
+        || (e.algo_id == crate::formula::ID && crate::formula::uses_time(e.params.text("code")))
 }
 
 /// Whether the document has at least one layer that changes over time.
@@ -383,6 +385,8 @@ mod tests {
                 image: Image::new(2, 2).into(),
                 x: 0,
                 y: 0,
+                frame: None,
+                round: 0.0,
             }),
         );
         im.tracks = vec![
@@ -469,6 +473,8 @@ mod tests {
                 image: Image::new(6, 4).into(),
                 x: 5,
                 y: 7,
+                frame: None,
+                round: 0.0,
             }),
         );
         im.tracks = vec![

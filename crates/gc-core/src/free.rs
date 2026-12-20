@@ -44,6 +44,25 @@ impl Frame {
         ]
     }
 
+    /// The box through four corners clockwise from the top left (a turned, scaled or flipped
+    /// rectangle; a slant is not kept).
+    pub fn from_corners(c: [[f32; 2]; 4]) -> Self {
+        let u = [c[1][0] - c[0][0], c[1][1] - c[0][1]];
+        let v = [c[3][0] - c[0][0], c[3][1] - c[0][1]];
+        let angle = u[1].atan2(u[0]);
+        let (s, co) = angle.sin_cos();
+        // Never a zero side: the transform divides by it.
+        let side = |a: f32| if a.abs() < 0.5 { 0.5f32.copysign(a) } else { a };
+        Self {
+            center: [(c[0][0] + c[2][0]) / 2.0, (c[0][1] + c[2][1]) / 2.0],
+            half: [
+                side(u[0].hypot(u[1]) / 2.0),
+                side((-v[0] * s + v[1] * co) / 2.0),
+            ],
+            angle: angle.to_degrees(),
+        }
+    }
+
     /// A document point → the box's own axes in pixels (without dividing by the half sides).
     pub fn local(&self, p: [f32; 2]) -> [f32; 2] {
         let (s, c) = self.angle.to_radians().sin_cos();
@@ -159,9 +178,11 @@ pub fn transform_layer(orig: &Layer, from: &Frame, to: &Frame) -> Layer {
     let k = (sx * sy).abs().sqrt();
     match &mut l.kind {
         LayerKind::Image(im) => {
+            let outline = im.corners().map(pt);
             let (img, x, y) = warp_image(&im.image, im.x, im.y, from, to, None);
             im.image = img.into();
             (im.x, im.y) = (x, y);
+            im.set_corners(outline);
         }
         LayerKind::Text(tx) => {
             [tx.x, tx.y] = pt([tx.x, tx.y]);
@@ -236,6 +257,8 @@ mod tests {
                 image: img.into(),
                 x,
                 y,
+                frame: None,
+                round: 0.0,
             }),
         )
     }
@@ -300,6 +323,53 @@ mod tests {
             ..from
         };
         assert_eq!(pos(&transform_layer(&l, &from, &to)), (40, 20, 0, 0));
+    }
+
+    #[test]
+    fn a_turned_picture_keeps_its_outline() {
+        let l = img_layer(40, 20, 0, 0);
+        let from = Frame::rect(0.0, 0.0, 40.0, 20.0);
+        let to = Frame {
+            angle: 30.0,
+            ..from
+        };
+        let out = transform_layer(&l, &from, &to);
+        let LayerKind::Image(im) = &out.kind else {
+            panic!()
+        };
+        assert!(im.frame.is_some());
+        let near =
+            |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 0.01 && (a[1] - b[1]).abs() < 0.01;
+        for (a, b) in im.corners().iter().zip(to.corners()) {
+            assert!(near(*a, b), "{a:?} vs {b:?}");
+        }
+        // The next transform starts from the turned box.
+        let back = Frame::from_corners(im.corners());
+        assert!((back.angle - 30.0).abs() < 0.01 && near(back.half, to.half));
+        assert!(near(back.center, to.center));
+        // Moving keeps the outline on the picture.
+        let mut moved = to;
+        moved.center[0] += 5.0;
+        let LayerKind::Image(m) = &transform_layer(&out, &back, &moved).kind else {
+            panic!()
+        };
+        assert!(near(
+            m.corners()[0],
+            [to.corners()[0][0] + 5.0, to.corners()[0][1]]
+        ));
+        // A flip of a plain picture is still a plain rectangle.
+        let flip = Frame {
+            half: [-20.0, 10.0],
+            ..from
+        };
+        let LayerKind::Image(f) = &transform_layer(&l, &from, &flip).kind else {
+            panic!()
+        };
+        assert_eq!(f.frame, None);
+        // A flipped, turned outline is read back with a negative side.
+        let c = to.corners();
+        let mirrored = Frame::from_corners([c[1], c[0], c[3], c[2]]);
+        assert!(mirrored.half[1] * mirrored.half[0] < 0.0);
     }
 
     #[test]

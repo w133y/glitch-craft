@@ -305,6 +305,67 @@ impl Track {
         self.keys.iter().position(|k| (k.t - t).abs() <= eps)
     }
 
+    /// Set the value at phase `t` as an edit does: on a key — that key; between two keys —
+    /// the curve between them bends to pass through `v` there (no key is added: changing a
+    /// value between keys shapes the curve, as dragging its handles does); before the first
+    /// or after the last key, or after a held key — a new key. The key's index, `None` — the
+    /// curve was bent.
+    pub fn set_value(&mut self, t: f32, v: f64, eps: f32) -> Option<usize> {
+        if self.key_at(t, eps).is_some() || self.keys.len() < 2 {
+            return Some(self.set_key(t, v, eps));
+        }
+        let inside =
+            self.keys.first().is_some_and(|k| k.t < t) && self.keys.last().is_some_and(|k| t < k.t);
+        let i = self.keys.partition_point(|k| k.t <= t).saturating_sub(1);
+        if inside && !self.keys[i].hold && self.bend(i, t, v) {
+            None
+        } else {
+            Some(self.set_key(t, v, eps))
+        }
+    }
+
+    /// Bend the segment from key `i` to pass through `v` at `t`: both handles move up or down
+    /// together (their times stay, so does every key and every other segment).
+    fn bend(&mut self, i: usize, t: f32, v: f64) -> bool {
+        let (p1, p2) = self.handles(i);
+        let (t0, t1) = (self.keys[i].t as f64, self.keys[i + 1].t as f64);
+        let dt = t1 - t0;
+        let Some(now) = self.value(t) else {
+            return false;
+        };
+        let bez = |p0: f64, p1: f64, p2: f64, p3: f64, s: f64| {
+            let u = 1.0 - s;
+            u * u * u * p0 + 3.0 * u * u * s * p1 + 3.0 * u * s * s * p2 + s * s * s * p3
+        };
+        let (mut lo, mut hi) = (0.0f64, 1.0f64);
+        for _ in 0..40 {
+            let mid = (lo + hi) * 0.5;
+            if bez(t0, p1[0], p2[0], t1, mid) < t as f64 {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        let s = (lo + hi) * 0.5;
+        // How much the value at `s` moves per unit both handles move.
+        let w = 3.0 * s * (1.0 - s);
+        let (x1, x2) = (p1[0] - t0, t1 - p2[0]);
+        if dt <= 0.0 || w < 1e-6 || x1 <= 0.0 || x2 <= 0.0 || !v.is_finite() {
+            return false;
+        }
+        let d = (v - now) / w;
+        let (a, b) = (self.keys[i].v, self.keys[i + 1].v);
+        self.keys[i].ease_out = Ease::Curve {
+            influence: (x1 / dt) as f32,
+            slope: (p1[1] + d - a) / x1,
+        };
+        self.keys[i + 1].ease_in = Ease::Curve {
+            influence: (x2 / dt) as f32,
+            slope: (b - (p2[1] + d)) / x2,
+        };
+        true
+    }
+
     /// Set the value at phase `t`: the key there changes, or a new one is added.
     /// Returns its index.
     pub fn set_key(&mut self, t: f32, v: f64, eps: f32) -> usize {
@@ -425,6 +486,47 @@ mod tests {
         tr.keys[0].hold = true;
         assert_eq!(tr.value(0.4), Some(10.0));
         assert_eq!(Track::default().value(0.3), None);
+    }
+
+    /// A change between two keys bends the curve there instead of adding a key; the keys,
+    /// the other segments and the curve's ends stay; many changes at different times still
+    /// leave the same keys.
+    #[test]
+    fn a_change_between_keys_bends_the_curve() {
+        let mut tr = Track::new(
+            "y",
+            vec![
+                Key::new(0.0, 0.0),
+                Key::new(0.5, 100.0),
+                Key::new(1.0, 40.0),
+            ],
+        );
+        let other = tr.value(0.75);
+        assert_eq!(tr.set_value(0.2, 70.0, 0.001), None, "no key added");
+        assert_eq!(tr.keys.len(), 3);
+        assert!(
+            (tr.value(0.2).unwrap() - 70.0).abs() < 1e-3,
+            "{:?}",
+            tr.value(0.2)
+        );
+        assert_eq!(tr.value(0.0), Some(0.0));
+        assert!((tr.value(0.5).unwrap() - 100.0).abs() < 1e-9);
+        assert_eq!(tr.value(0.75), other, "the next segment as it was");
+        // Dragging the value (many changes, then at other times): still three keys.
+        for k in 0..40 {
+            let t = 0.05 + k as f32 * 0.01;
+            tr.set_value(t, 20.0 + k as f64, 0.001);
+            assert!((tr.value(t).unwrap() - (20.0 + k as f64)).abs() < 1e-3);
+        }
+        assert_eq!(tr.keys.len(), 3);
+        // On a key — that key; past the last one — a new key; after a held key — a key too.
+        assert_eq!(tr.set_value(0.5, 90.0, 0.001), Some(1));
+        assert_eq!(tr.keys[1].v, 90.0);
+        let mut one = Track::new("y", vec![Key::new(0.2, 1.0)]);
+        assert_eq!(one.set_value(0.6, 2.0, 0.001), Some(1));
+        tr.keys[1].hold = true;
+        assert!(tr.set_value(0.7, 5.0, 0.001).is_some());
+        assert_eq!(tr.keys.len(), 4);
     }
 
     #[test]

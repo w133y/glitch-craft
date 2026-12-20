@@ -2,6 +2,7 @@
 //! the selected layer is picked on the canvas and dragged (Delete hides it); a cell is also
 //! resized by its handles. The Inspector edits its size, speed or fill and visibility. The
 //! effect keeps animating every object, edited ones included.
+use super::icons;
 use crate::i18n::I18n;
 use crate::state::DocTab;
 use crate::{Shell, theme};
@@ -544,7 +545,7 @@ fn color_row(ui: &mut egui::Ui, t: &I18n, e: &EffectInstance, ed: &mut ObjEdit) 
     ui.label(t.tr("obj-color"));
     ui.horizontal(|ui| match ed.color {
         Some(mut c) => {
-            if ui.color_edit_button_srgb(&mut c).changed() {
+            if super::color_picker::edit_srgb(ui, &mut c).changed() {
                 ed.color = Some(c);
             }
             if ui
@@ -700,7 +701,7 @@ pub fn section(
                         let n = if caps.speed { i } else { k as u32 + 1 };
                         let title = t.tr_args("obj-title", &[("n", n.into())]);
                         if ui
-                            .small_button(format!("👁 {n}"))
+                            .small_button(format!("{} {n}", icons::EYE))
                             .on_hover_text(t.tr_args("obj-unhide", &[("name", title.into())]))
                             .clicked()
                             && let Some(ed) = e.objects.edits.get_mut(&i)

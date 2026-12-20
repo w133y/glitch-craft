@@ -183,6 +183,102 @@ pub struct AnimJob<'a> {
     pub repeat: u32,
     pub opts: &'a ExportOptions,
     pub out: &'a Path,
+    /// Frames per second of the file (`None` — the document's); the cycle keeps its length.
+    pub fps: Option<u32>,
+    /// Each cycle forwards, then back.
+    pub pingpong: bool,
+}
+
+impl AnimJob<'_> {
+    /// The timing the frames are rendered at.
+    pub fn anim(&self) -> gc_core::Animation {
+        let mut a = self.doc.anim;
+        if let Some(f) = self.fps {
+            a.fps = f.clamp(1, 60);
+        }
+        a
+    }
+
+    /// The cycle frames in the order they are written (once).
+    pub fn order(&self) -> Vec<u32> {
+        frame_order(self.anim().frames(), self.pingpong)
+    }
+
+    /// How many frames the file holds.
+    pub fn total(&self) -> u64 {
+        self.order().len() as u64 * self.repeat.clamp(1, 100) as u64
+    }
+}
+
+/// Frames `0..n`; ping-pong adds the way back without repeating the ends.
+pub fn frame_order(n: u32, pingpong: bool) -> Vec<u32> {
+    let mut v: Vec<u32> = (0..n.max(1)).collect();
+    if pingpong && n > 2 {
+        v.extend((1..n - 1).rev());
+    }
+    v
+}
+
+/// Render the frames of `job` one by one into `sink`.
+fn render_frames(
+    job: &AnimJob,
+    accel: Option<Arc<dyn Accel>>,
+    progress: &Progress,
+    cancel: &AtomicBool,
+    mut sink: impl FnMut(u64, &gc_core::Image) -> Result<(), String>,
+) -> Result<(), String> {
+    let (doc, anim) = (job.doc, job.anim());
+    let order = job.order();
+    progress.total.store(job.total(), Ordering::Relaxed);
+    progress.done.store(0, Ordering::Relaxed);
+    let mut r = Renderer::new(512 << 20);
+    r.set_accel(accel);
+    let mut d = doc.clone();
+    let mut n = 0u64;
+    for _ in 0..job.repeat.clamp(1, 100) {
+        for &k in &order {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("cancelled".into());
+            }
+            d.layers.clone_from(&doc.layers);
+            gc_algos::anim::apply_frame(&mut d.layers, anim, k);
+            let Some(img) = r.render_cancellable(&d, cancel) else {
+                return Err("cancelled".into());
+            };
+            if !img.errors.is_empty() {
+                progress.frames_with_errors.fetch_add(1, Ordering::Relaxed);
+            }
+            sink(n, &img.image)?;
+            n += 1;
+            progress.done.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    Ok(())
+}
+
+/// The animation as numbered PNG frames in the folder `job.out` (no FFmpeg needed).
+pub fn export_frames(
+    job: &AnimJob,
+    accel: Option<Arc<dyn Accel>>,
+    progress: &Progress,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    std::fs::create_dir_all(job.out).map_err(|e| e.to_string())?;
+    let digits = job.total().max(1).to_string().len().max(4);
+    let s = job.opts.scale.clamp(0.05, 1.0);
+    render_frames(job, accel, progress, cancel, |n, img| {
+        let img = if s < 0.999 {
+            let (w, h) = (
+                ((img.width() as f32 * s) as u32).max(1),
+                ((img.height() as f32 * s) as u32).max(1),
+            );
+            image::imageops::resize(img, w, h, image::imageops::FilterType::Nearest)
+        } else {
+            img.clone()
+        };
+        img.save(job.out.join(format!("frame_{:0digits$}.png", n + 1)))
+            .map_err(|e| e.to_string())
+    })
 }
 
 /// Photo animation export: the document's cycle frames (`repeat` times in a row) → the encoder.
@@ -193,48 +289,72 @@ pub fn export_animation(
     progress: &Progress,
     cancel: &AtomicBool,
 ) -> Result<(), String> {
-    let (doc, repeat, out) = (job.doc, job.repeat, job.out);
-    let frames = doc.anim.frames();
-    let repeat = repeat.clamp(1, 100);
-    let total = frames as u64 * repeat as u64;
-    progress.total.store(total, Ordering::Relaxed);
-    progress.done.store(0, Ordering::Relaxed);
+    let (doc, out, anim) = (job.doc, job.out, job.anim());
     let mut opts = job.opts.clone();
     opts.audio = false;
     opts.speed = 1.0;
     if opts.format == crate::Format::Gif {
-        opts.gif_fps = doc.anim.fps() as f32;
+        opts.gif_fps = anim.fps() as f32;
     }
     let mut enc = Encoder::start(
         tools,
         out,
         doc.width,
         doc.height,
-        (doc.anim.fps(), 1),
+        (anim.fps(), 1),
         &opts,
         None,
     )?;
-    let mut r = Renderer::new(512 << 20);
-    r.set_accel(accel);
-    let mut d = doc.clone();
-    for _ in 0..repeat {
-        for k in 0..frames {
-            if cancel.load(Ordering::Relaxed) {
-                enc.abort();
-                return Err("cancelled".into());
-            }
-            d.layers.clone_from(&doc.layers);
-            gc_algos::anim::apply_frame(&mut d.layers, doc.anim, k);
-            let Some(img) = r.render_cancellable(&d, cancel) else {
-                enc.abort();
-                return Err("cancelled".into());
-            };
-            if !img.errors.is_empty() {
-                progress.frames_with_errors.fetch_add(1, Ordering::Relaxed);
-            }
-            enc.write_frame(&img.image)?;
-            progress.done.fetch_add(1, Ordering::Relaxed);
+    match render_frames(job, accel, progress, cancel, |_, img| enc.write_frame(img)) {
+        Ok(()) => enc.finish(),
+        Err(e) => {
+            enc.abort();
+            Err(e)
         }
     }
-    enc.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ping_pong_goes_back_without_repeating_the_ends() {
+        assert_eq!(frame_order(4, false), [0, 1, 2, 3]);
+        assert_eq!(frame_order(4, true), [0, 1, 2, 3, 2, 1]);
+        assert_eq!(frame_order(2, true), [0, 1]);
+        assert_eq!(frame_order(0, true), [0]);
+    }
+
+    #[test]
+    fn png_frames_need_no_ffmpeg() {
+        let dir = std::env::temp_dir().join(format!("gc-frames-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut doc = Document::new(gc_core::Image::from_pixel(
+            8,
+            6,
+            image::Rgba([9, 9, 9, 255]),
+        ));
+        (doc.anim.duration, doc.anim.fps) = (1.0, 4);
+        let opts = ExportOptions {
+            scale: 0.5,
+            ..Default::default()
+        };
+        let job = AnimJob {
+            doc: &doc,
+            repeat: 2,
+            opts: &opts,
+            out: &dir,
+            fps: Some(8),
+            pingpong: true,
+        };
+        // 8 frames a second for a second, there and back (14), twice.
+        assert_eq!(job.total(), 28);
+        export_frames(&job, None, &Progress::default(), &AtomicBool::new(false)).unwrap();
+        let n = std::fs::read_dir(&dir).unwrap().count();
+        assert_eq!(n, 28);
+        let first = image::open(dir.join("frame_0001.png")).unwrap();
+        assert_eq!((first.width(), first.height()), (4, 3));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

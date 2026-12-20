@@ -3,6 +3,7 @@
 //! The frame lives in the coordinates of the rotated canvas (of size `rotated_size`), like the result of
 //! `Transform::Rotate { fit: Expand }`, so applying it is a rotation, then a crop.
 //! Enter or a double click — apply, Esc — reset.
+use super::icons;
 use crate::Shell;
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, pos2, vec2};
 use gc_core::transform::{RotateFit, Transform, rotated_size};
@@ -598,7 +599,7 @@ pub fn canvas(ui: &egui::Ui, s: &mut Shell, resp: &egui::Response, r: Rect, zoom
                 painter.text(
                     p + vec2(12.0, 12.0),
                     egui::Align2::LEFT_TOP,
-                    "⟲",
+                    icons::RESET,
                     egui::FontId::proportional(16.0),
                     Color32::WHITE,
                 );
@@ -660,7 +661,7 @@ pub fn options(ui: &mut egui::Ui, s: &mut Shell) {
             c.set_ratio(r);
         }
     }
-    if ui.button("🔃").on_hover_text(tswap).clicked() {
+    if ui.button(icons::SWAP).on_hover_text(tswap).clicked() {
         // Fixed aspect ratios are swapped for flipped ones.
         if let Ratio::Fixed(a, b) = s.crop_prefs.ratio {
             s.crop_prefs.ratio = Ratio::Fixed(b, a);
@@ -701,7 +702,7 @@ pub fn options(ui: &mut egui::Ui, s: &mut Shell) {
         });
     if s.guides.crop == super::guides::Overlay::Spiral
         && ui
-            .button("⟳")
+            .button(icons::ROTATE_CW)
             .on_hover_text(format!("{} (O)", s.tr("guide-turn")))
             .clicked()
     {
@@ -719,14 +720,14 @@ pub fn options(ui: &mut egui::Ui, s: &mut Shell) {
     }
     super::widgets::info(ui, &hint);
     if ui
-        .button("✔")
+        .button(icons::CHECK)
         .on_hover_text(format!("{tok} (Enter)"))
         .clicked()
     {
         apply(s);
     }
     if ui
-        .button("↺")
+        .button(icons::RESET)
         .on_hover_text(format!("{treset} (Esc)"))
         .clicked()
     {

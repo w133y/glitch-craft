@@ -28,9 +28,12 @@ fn rgb3(c: [f32; 4]) -> [f32; 3] {
     [c[0], c[1], c[2]]
 }
 
-/// Grid size: `cells` cells per shorter side of the frame.
+/// Grid size: `cells` cells per shorter side of the frame — but no more cells in all than
+/// twice a square frame has (a thin strip or a panorama would make the grid, and the time
+/// it takes, many times larger: 3×200 pixels — 380×25 000 cells).
 fn grid_dims(w: u32, h: u32, cells: f32) -> (usize, usize) {
-    let s = cells / w.min(h) as f32;
+    let (wf, hf) = (w as f32, h as f32);
+    let s = (cells / wf.min(hf)).min((2.0 * cells * cells / (wf * hf)).sqrt());
     (
         ((w as f32 * s).round() as usize).max(8),
         ((h as f32 * s).round() as usize).max(8),
@@ -1075,6 +1078,20 @@ mod tests {
     use super::super::luma;
     use crate::{Category, EffectCtx, registry};
     use gc_core::Image;
+
+    /// Frames up to 2:1 keep `cells` across the shorter side (as always); a thin strip or a
+    /// panorama gets a grid no larger than twice a square frame's — not one that takes
+    /// minutes (3×200 pixels used to make 380×25 333 cells).
+    #[test]
+    fn the_simulation_grid_stays_small_on_thin_frames() {
+        assert_eq!(super::grid_dims(1920, 1080, 380.0), (676, 380));
+        assert_eq!(super::grid_dims(1000, 500, 100.0), (200, 100));
+        for (w, h) in [(3, 200), (200, 3), (4000, 300), (2, 2)] {
+            let (gw, gh) = super::grid_dims(w, h, 380.0);
+            // Rounding up adds at most a row and a column.
+            assert!(gw * gh <= 2 * 380 * 380 + gw + gh + 1, "{w}×{h}: {gw}×{gh}");
+        }
+    }
     use gc_core::params::defaults;
     use rayon::prelude::*;
 

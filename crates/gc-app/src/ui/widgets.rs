@@ -6,12 +6,10 @@ use gc_core::{Adjustments, BlendMode};
 use gc_palette::Rgb;
 
 /// Categories in the order they are shown, section by section (see [`SECTIONS`]).
-pub const CATEGORIES: [Category; 19] = [
+pub const CATEGORIES: [Category; 17] = [
     Category::Motion,
     Category::Basic,
-    Category::ErrorDiffusion,
-    Category::Ordered,
-    Category::LineDither,
+    Category::Dither,
     Category::Patterned,
     Category::Halftone,
     Category::Glitch,
@@ -57,12 +55,10 @@ pub fn effects_in(c: Category) -> Vec<&'static gc_algos::EffectMeta> {
 pub fn category_key(c: Category) -> &'static str {
     match c {
         Category::Basic => "cat-basic",
-        Category::ErrorDiffusion => "cat-error-diffusion",
-        Category::Ordered => "cat-ordered",
+        Category::Dither => "cat-dither",
         Category::Patterned => "cat-patterned",
         Category::Polygon => "cat-polygon",
         Category::Glitch => "cat-glitch",
-        Category::LineDither => "cat-line-dither",
         Category::Special => "cat-special",
         Category::Halftone => "cat-halftone",
         Category::Text => "cat-text",
@@ -110,6 +106,33 @@ pub fn ctl_key(label: &str) -> String {
     s
 }
 
+/// What a setting does, for the less obvious ones: `does-<effect>-<label>` for one effect,
+/// else `does-<label>` (the label as in [`ctl_key`]); `None` when there is no such text.
+pub fn ctl_help(t: &I18n, effect: &str, label: &str) -> Option<String> {
+    let k = ctl_key(label);
+    let name = &k["ctl-".len()..];
+    [format!("does-{effect}-{name}"), format!("does-{name}")]
+        .into_iter()
+        .map(|key| (t.tr(&key), key))
+        .find(|(v, key)| v != key)
+        .map(|(v, _)| v)
+}
+
+/// Help for the label of the next slider drawn in this frame (it is taken by that slider).
+pub fn next_slider_help(ui: &egui::Ui, help: Option<String>) {
+    let id = egui::Id::unique(SLIDER_HELP);
+    ui.ctx().data_mut(|m| match help {
+        Some(h) => {
+            m.insert_temp(id, h);
+        }
+        None => {
+            m.remove::<String>(id);
+        }
+    });
+}
+
+const SLIDER_HELP: &str = "slider-help";
+
 /// The translated control label (or the original if there is no key).
 pub fn ctl_label(t: &I18n, label: &str) -> String {
     let k = ctl_key(label);
@@ -119,6 +142,10 @@ pub fn ctl_label(t: &I18n, label: &str) -> String {
 
 /// A translated list option: "blocks" → `val-blocks` (or the option itself if there is no key).
 pub fn opt_label(t: &I18n, o: &str) -> String {
+    // An own SVG shape is shown by its file name.
+    if let Some(stem) = o.strip_prefix(gc_algos::motion::shapes::USER_PREFIX) {
+        return stem.to_string();
+    }
     let k = format!("val-{o}");
     let v = t.tr(&k);
     if v == k { o.to_string() } else { v }
@@ -305,18 +332,42 @@ fn slider_limits(
         }
     };
     let mut x = *v;
+    let help = ui.ctx().data_mut(|m| {
+        let id = egui::Id::unique(SLIDER_HELP);
+        let h = m.get_temp::<String>(id);
+        m.remove::<String>(id);
+        h
+    });
     let lab = ui.add(egui::Label::new(label).sense(if default.is_some() {
         egui::Sense::click_and_drag()
     } else {
         egui::Sense::hover()
     }));
+    let lab = match (&help, default) {
+        (Some(h), None) => lab.on_hover_text(h),
+        _ => lab,
+    };
     if let Some(d) = default {
+        let how = ui.ctx().data(|m| {
+            m.get_temp::<String>(egui::Id::unique(SLIDER_TIP))
+                .unwrap_or_default()
+        });
         let lab = lab
             .on_hover_cursor(egui::CursorIcon::ResizeHorizontal)
-            .on_hover_text(ui.ctx().data(|m| {
-                m.get_temp::<String>(egui::Id::unique(SLIDER_TIP))
-                    .unwrap_or_default()
-            }));
+            .on_hover_ui(|ui| {
+                ui.set_max_width(320.0);
+                if let Some(h) = &help {
+                    ui.label(h);
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new(&how)
+                            .small()
+                            .color(crate::theme::TEXT_DIM),
+                    );
+                } else {
+                    ui.label(&how);
+                }
+            });
         if lab.dragged() {
             let fine = ui.input(|i| i.modifiers.shift);
             let k = soft / if fine { 2000.0 } else { 200.0 };
@@ -508,7 +559,7 @@ fn chain_button(ui: &mut egui::Ui, linked: bool, tip: &str) -> egui::Response {
 /// An ℹ icon with an explanation on hover (instead of small text under the field).
 pub fn info(ui: &mut egui::Ui, text: &str) -> egui::Response {
     ui.add(
-        egui::Label::new(egui::RichText::new("ℹ").color(crate::theme::TEXT_DIM))
+        egui::Label::new(egui::RichText::new(super::icons::INFO).color(crate::theme::TEXT_DIM))
             .sense(egui::Sense::hover()),
     )
     .on_hover_text(text)
@@ -559,7 +610,7 @@ pub fn section_with(
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if let Some(rt) = reset_tip {
                 reset = ui
-                    .add(egui::Button::new("⟲").frame(false))
+                    .add(egui::Button::new(super::icons::RESET).frame(false))
                     .on_hover_text(rt)
                     .clicked();
             }
@@ -574,15 +625,23 @@ pub fn section_with(
 }
 
 pub fn check(ui: &mut egui::Ui, label: &str, v: &mut bool) {
+    check_help(ui, label, v, None);
+}
+
+/// A checkbox row with what it does on hover.
+pub fn check_help(ui: &mut egui::Ui, label: &str, v: &mut bool, help: Option<&str>) {
     ui.label("");
-    ui.checkbox(v, label);
+    let r = ui.checkbox(v, label);
+    if let Some(h) = help {
+        r.on_hover_text(h);
+    }
     ui.end_row();
 }
 
 pub fn color(ui: &mut egui::Ui, label: &str, c: &mut Rgb) {
     ui.label(label);
     let mut a = [c.0, c.1, c.2];
-    if ui.color_edit_button_srgb(&mut a).changed() {
+    if super::color_picker::edit_srgb(ui, &mut a).changed() {
         *c = Rgb(a[0], a[1], a[2]);
     }
     ui.end_row();
@@ -725,6 +784,36 @@ pub fn swatches(ui: &mut egui::Ui, colors: &[Rgb]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_setting_help_belongs_to_a_setting() {
+        let names: std::collections::HashSet<String> = gc_algos::all()
+            .iter()
+            .flat_map(|e| {
+                e.meta().controls.iter().flat_map(move |c| {
+                    let k = ctl_key(c.label)["ctl-".len()..].to_string();
+                    [k.clone(), format!("{}-{k}", e.meta().id)]
+                })
+            })
+            .collect();
+        let en = include_str!("../../locales/en.ftl");
+        let keys: Vec<&str> = en
+            .lines()
+            .filter_map(|l| l.strip_prefix("does-")?.split_once(" = ").map(|x| x.0))
+            .collect();
+        assert!(keys.len() > 40);
+        for k in keys {
+            assert!(names.contains(k), "does-{k} is for no setting");
+        }
+        let t = I18n::new(crate::i18n::Lang::En);
+        assert!(ctl_help(&t, "floyd-steinberg", "Serpentine Scan").is_some());
+        assert!(ctl_help(&t, "ascii", "Detail").unwrap().contains("shape"));
+        assert_eq!(
+            ctl_help(&t, "floyd-steinberg", "Opacity"),
+            None,
+            "plain settings need none"
+        );
+    }
 
     /// Type `text` into the slider's number box; returns the value after.
     fn type_into_wide_slider(text: &str) -> f64 {

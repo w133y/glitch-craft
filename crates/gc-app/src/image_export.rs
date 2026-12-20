@@ -39,7 +39,7 @@ impl Upscale {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ImageFormat {
     Png,
     Jpeg,
@@ -214,11 +214,104 @@ pub fn encode(img: &Image, path: &Path, opts: &ImageOptions) -> Result<(), Strin
     w.flush().map_err(|e| e.to_string())
 }
 
+/// Where several pictures go at once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Batch {
+    /// Each its own file in a folder.
+    Folder,
+    /// All in one ZIP archive.
+    Zip,
+}
+
+/// File names for pictures titled `titles`: `<name>-glitch.<ext>`, made unique with -2, -3…
+/// `taken` — names that must not be used (files already in the folder).
+pub fn batch_names(titles: &[String], ext: &str, taken: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut used = std::collections::HashSet::new();
+    titles
+        .iter()
+        .map(|t| {
+            let stem = Path::new(t)
+                .file_stem()
+                .map_or_else(|| "image".into(), |s| s.to_string_lossy().to_string());
+            let mut name = format!("{stem}-glitch.{ext}");
+            let mut k = 2;
+            while used.contains(&name.to_lowercase()) || taken(&name) {
+                name = format!("{stem}-glitch-{k}.{ext}");
+                k += 1;
+            }
+            used.insert(name.to_lowercase());
+            name
+        })
+        .collect()
+}
+
+/// Write finished files (name, bytes) into the folder `dest` (an existing file is never
+/// replaced: the names avoid them) or into a new ZIP archive at `dest`. Returns the names.
+pub fn write_batch(
+    titles: &[String],
+    files: &[Vec<u8>],
+    ext: &str,
+    dest: &Path,
+    to: Batch,
+) -> Result<Vec<String>, String> {
+    let err = |e: &dyn std::fmt::Display| e.to_string();
+    match to {
+        Batch::Folder => {
+            let names = batch_names(titles, ext, |n| dest.join(n).exists());
+            for (n, b) in names.iter().zip(files) {
+                std::fs::write(dest.join(n), b).map_err(|e| err(&e))?;
+            }
+            Ok(names)
+        }
+        Batch::Zip => {
+            let names = batch_names(titles, ext, |_| false);
+            let f = std::fs::File::create(dest).map_err(|e| err(&e))?;
+            let mut z = zip::ZipWriter::new(std::io::BufWriter::new(f));
+            // Pictures are compressed already (except BMP and TIFF: those get deflated).
+            let method = if matches!(ext, "bmp" | "tif" | "tiff") {
+                zip::CompressionMethod::Deflated
+            } else {
+                zip::CompressionMethod::Stored
+            };
+            let opts = zip::write::SimpleFileOptions::default().compression_method(method);
+            for (n, b) in names.iter().zip(files) {
+                z.start_file(n.as_str(), opts).map_err(|e| err(&e))?;
+                z.write_all(b).map_err(|e| err(&e))?;
+            }
+            z.finish()
+                .map_err(|e| err(&e))?
+                .flush()
+                .map_err(|e| err(&e))?;
+            Ok(names)
+        }
+    }
+}
+
 /// How many bytes the file of `img` takes in the chosen format.
 pub fn encoded_size(img: &Image, opts: &ImageOptions) -> Result<u64, String> {
+    Ok(encoded(img, opts)?.len() as u64)
+}
+
+/// The file of `img` in the chosen format, in memory.
+pub fn encoded(img: &Image, opts: &ImageOptions) -> Result<Vec<u8>, String> {
     let mut c = std::io::Cursor::new(Vec::new());
     encode_to(&mut c, img, opts)?;
-    Ok(c.into_inner().len() as u64)
+    Ok(c.into_inner())
+}
+
+/// What the file looks like when opened: `img` encoded and read back. Lossless formats with
+/// transparency keep the picture as it is (`None`).
+pub fn as_saved(img: &Image, opts: &ImageOptions) -> Option<Result<(Vec<u8>, Image), String>> {
+    if matches!(
+        opts.format,
+        ImageFormat::Png | ImageFormat::Tiff | ImageFormat::WebP
+    ) {
+        return None;
+    }
+    Some(encoded(img, opts).and_then(|b| {
+        let back = image::load_from_memory(&b).map_err(|e| e.to_string())?;
+        Ok((b, back.to_rgba8()))
+    }))
 }
 
 /// Encode into any writer (a file, memory).
@@ -264,6 +357,39 @@ pub fn flatten(img: &Image, bg: [u8; 3]) -> image::RgbImage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn many_pictures_go_to_a_folder_or_an_archive() {
+        let dir = std::env::temp_dir().join(format!("gc-batch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let titles: Vec<String> = ["cat.png", "cat.jpg", "a.gcraft"].map(String::from).into();
+        let opts = ImageOptions::default();
+        let files: Vec<Vec<u8>> = (0..3u8)
+            .map(|k| encoded(&Image::from_pixel(4, 3, image::Rgba([k, 0, 0, 255])), &opts).unwrap())
+            .collect();
+        // Same names get numbers; a file already there is kept.
+        std::fs::write(dir.join("a-glitch.png"), b"mine").unwrap();
+        let names = write_batch(&titles, &files, "png", &dir, Batch::Folder).unwrap();
+        assert_eq!(
+            names,
+            ["cat-glitch.png", "cat-glitch-2.png", "a-glitch-2.png"]
+        );
+        assert_eq!(std::fs::read(dir.join("a-glitch.png")).unwrap(), b"mine");
+        let back = image::open(dir.join("cat-glitch-2.png"))
+            .unwrap()
+            .to_rgba8();
+        assert_eq!(back.get_pixel(0, 0).0, [1, 0, 0, 255]);
+        // An archive holds all three.
+        let zip_path = dir.join("all.zip");
+        write_batch(&titles, &files, "png", &zip_path, Batch::Zip).unwrap();
+        let mut z = zip::ZipArchive::new(std::fs::File::open(&zip_path).unwrap()).unwrap();
+        assert_eq!(z.len(), 3);
+        let mut b = Vec::new();
+        std::io::Read::read_to_end(&mut z.by_name("a-glitch.png").unwrap(), &mut b).unwrap();
+        assert_eq!(b, files[2]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn saves_every_format_with_scale() {

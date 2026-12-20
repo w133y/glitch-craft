@@ -1,6 +1,6 @@
 //! Wave 2 — print and graphics: paper, copper engraving, ink bleed, stencil,
 //! Japanese woodblock, risograph, ink wash, guilloché, photocopy, carbon copy,
-//! lithography, impressionist strokes, embossing and outlines.
+//! lithography, impressionist strokes, smudging, embossing and outlines.
 use super::{
     Src, TAU, blur1, c3, contrast, gauss, gradient, luma, luma_of, mix3, pct, ramp, ramp_colors,
     render, slope, smoothstep,
@@ -1062,6 +1062,181 @@ impl Effect for Impressionist {
     }
 }
 
+// ---------- Smudge ----------
+
+pub struct Smudge;
+
+static SMUDGE_META: EffectMeta = EffectMeta {
+    id: "smudge",
+    name: "Smudge",
+    category: Category::Print,
+    description: "Smears the paint along the forms, as if dragged by a wet brush, leaving bristle streaks.",
+    features: Features::NONE,
+    controls: &[
+        slider("brush", "Brush Size", 1.0, 60.0, 1.0, 6.0).px(),
+        slider("length", "Stroke Length", 2.0, 200.0, 1.0, 40.0).px(),
+        slider("sharpness", "Sharpness", 0.0, 100.0, 1.0, 40.0),
+        slider("bristles", "Bristles", 0.0, 100.0, 1.0, 35.0),
+        dropdown("direction", "Direction", &["flow", "angle"], "flow"),
+        dial("angle", "Angle", 45.0),
+    ],
+};
+
+/// The stroke direction at each pixel (a unit vector, either way along it): along the
+/// forms (the edge tangent of the smoothed structure tensor) or at one angle. Where there
+/// is no form, the flow leans to `angle`.
+fn smudge_flow(
+    base: &[[f32; 3]],
+    w: usize,
+    h: usize,
+    brush: f32,
+    angle: f32,
+    flow: bool,
+) -> Vec<(f32, f32)> {
+    // Screen y points down; the dial turns counter-clockwise.
+    let (fx, fy) = (angle.cos(), -angle.sin());
+    if !flow {
+        return vec![(fx, fy); w * h];
+    }
+    let l: Vec<f32> = base.iter().map(|&c| luma(c)).collect();
+    let g = gradient(&l, w, h);
+    let sigma = brush.max(1.0) * 1.5;
+    let jxx = blur1(
+        &g.iter().map(|d| d.0 * d.0).collect::<Vec<_>>(),
+        w,
+        h,
+        sigma,
+    );
+    let jyy = blur1(
+        &g.iter().map(|d| d.1 * d.1).collect::<Vec<_>>(),
+        w,
+        h,
+        sigma,
+    );
+    let jxy = blur1(
+        &g.iter().map(|d| d.0 * d.1).collect::<Vec<_>>(),
+        w,
+        h,
+        sigma,
+    );
+    // A faint tensor across the preferred direction: it wins only where the picture is flat.
+    const EPS: f32 = 4e-5;
+    let (nx, ny) = (-fy, fx);
+    (0..w * h)
+        .into_par_iter()
+        .map(|i| {
+            let (a, b, c) = (
+                jxx[i] + EPS * nx * nx,
+                jyy[i] + EPS * ny * ny,
+                jxy[i] + EPS * nx * ny,
+            );
+            // The stroke follows the eigenvector of the smaller eigenvalue (across the
+            // gradient). Only `sqrt` here: the same bits on every system.
+            let l = 0.5 * (a + b) - (0.25 * (a - b) * (a - b) + c * c).sqrt();
+            let (u, v) = ((c, l - a), (l - b, c));
+            let (ex, ey) = if u.0 * u.0 + u.1 * u.1 >= v.0 * v.0 + v.1 * v.1 {
+                u
+            } else {
+                v
+            };
+            let n = (ex * ex + ey * ey).sqrt();
+            if n > 1e-12 {
+                (ex / n, ey / n)
+            } else {
+                (fx, fy)
+            }
+        })
+        .collect()
+}
+
+impl Effect for Smudge {
+    fn meta(&self) -> &EffectMeta {
+        &SMUDGE_META
+    }
+
+    fn apply(&self, img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image {
+        if too_small(img) {
+            return img.clone();
+        }
+        let (w, h) = img.dimensions();
+        let (wu, hu) = (w as usize, h as usize);
+        let brush = (p.num("brush") as f32).max(0.5);
+        let len = (p.num("length") as f32).max(1.0);
+        let rgb = Src::new(img).rgb_buf();
+        // Wet paint: the colours soften a little under the brush before they are dragged.
+        let base = if brush * 0.3 >= 0.5 {
+            crate::util::gaussian_rgb(&rgb, w, h, brush * 0.3)
+        } else {
+            rgb
+        };
+        let angle = (p.num("angle") as f32).to_radians();
+        let dir = smudge_flow(&base, wu, hu, brush, angle, p.text("direction") != "angle");
+        // Bristles: fine noise smeared along the same paths turns into streaks.
+        let noise: Vec<f32> = (0..wu * hu)
+            .map(|i| hash2((i % wu) as u32, (i / wu) as u32, ctx.seed ^ 0x5D))
+            .collect();
+        let noise = blur1(&noise, wu, hu, (brush * 0.2).max(0.6));
+        let paint = Src::from_rgb(wu, hu, base);
+        let steps = (len / 2.0).ceil().clamp(1.0, 96.0) as usize;
+        let dt = len / 2.0 / steps as f32;
+        let smeared: Vec<([f32; 3], f32)> = (0..wu * hu)
+            .into_par_iter()
+            .map(|i| {
+                let (x, y) = ((i % wu) as f32 + 0.5, (i / wu) as f32 + 0.5);
+                let c0 = paint.sample(x, y);
+                let (mut acc, mut ns, mut sum) = ([c0[0], c0[1], c0[2]], noise[i], 1.0f32);
+                for sign in [1.0f32, -1.0] {
+                    let (mut px, mut py) = (x, y);
+                    let (mut vx, mut vy) = (dir[i].0 * sign, dir[i].1 * sign);
+                    for k in 1..=steps {
+                        px += vx * dt;
+                        py += vy * dt;
+                        if px < 0.0 || py < 0.0 || px >= w as f32 || py >= h as f32 {
+                            break;
+                        }
+                        let j = py as usize * wu + px as usize;
+                        let (mut dx, mut dy) = dir[j];
+                        if dx * vx + dy * vy < 0.0 {
+                            (dx, dy) = (-dx, -dy);
+                        }
+                        (vx, vy) = (dx, dy);
+                        // The paint thins out towards the stroke ends.
+                        let wt = 1.0 - k as f32 / (steps + 1) as f32;
+                        let c = paint.sample(px, py);
+                        for ch in 0..3 {
+                            acc[ch] += c[ch] * wt;
+                        }
+                        ns += noise[j] * wt;
+                        sum += wt;
+                    }
+                }
+                (acc.map(|v| v / sum), ns / sum)
+            })
+            .collect();
+        // Streak contrast normalised, so "Bristles" looks the same at any stroke length.
+        let n = smeared.len() as f32;
+        let mean = smeared.iter().map(|s| s.1).sum::<f32>() / n;
+        let sd = (smeared.iter().map(|s| (s.1 - mean).powi(2)).sum::<f32>() / n)
+            .sqrt()
+            .max(1e-6);
+        let col: Vec<[f32; 3]> = smeared.iter().map(|s| s.0).collect();
+        let sharp = pct(p, "sharpness") * 1.5;
+        let soft = if sharp > 0.0 {
+            crate::util::gaussian_rgb(&col, w, h, 1.5)
+        } else {
+            col.clone()
+        };
+        let bristles = pct(p, "bristles") * 0.18;
+        render(img, |x, y| {
+            let i = y as usize * wu + x as usize;
+            let z = ((smeared[i].1 - mean) / sd).clamp(-2.5, 2.5);
+            let k = 1.0 + bristles * z;
+            let (c, s) = (col[i], soft[i]);
+            [0, 1, 2].map(|ch| (c[ch] + (c[ch] - s[ch]) * sharp) * k)
+        })
+    }
+}
+
 // ---------- Embossing ----------
 
 pub struct Emboss;
@@ -1233,7 +1408,7 @@ mod tests {
             .iter()
             .filter(|e| e.meta().category == Category::Print)
             .collect();
-        assert_eq!(ids.len(), 14);
+        assert_eq!(ids.len(), 15);
         for e in ids {
             let id = e.meta().id;
             let out = e.apply(&img, &ctx, &defaults(e.meta().controls));
@@ -1248,5 +1423,54 @@ mod tests {
                 (1, 1)
             );
         }
+    }
+
+    #[test]
+    fn smudge_drags_the_paint_along_the_stroke() {
+        use crate::Effect;
+        let pal = gc_palette::builtin()[0].clone();
+        let ctx = EffectCtx {
+            palette: &pal,
+            seed: 1,
+            phase: 0.0,
+            accel: None,
+            scale: 1.0,
+            objects: None,
+            probe: None,
+        };
+        let stripes = |vertical: bool| {
+            Image::from_fn(64, 64, |x, y| {
+                let v = if (if vertical { x } else { y }) / 4 % 2 == 0 {
+                    0
+                } else {
+                    255
+                };
+                image::Rgba([v, v, v, 255])
+            })
+        };
+        let p = defaults(super::SMUDGE_META.controls)
+            .with("direction", "angle")
+            .with("angle", 0.0)
+            .with("brush", 1.0)
+            .with("bristles", 0.0)
+            .with("sharpness", 0.0)
+            .with("length", 24.0);
+        // The spread of the values in the middle: stripes that survived keep it.
+        let spread = |img: &Image| {
+            let v: Vec<f32> = (16..48)
+                .flat_map(|y| (16..48).map(move |x| (x, y)))
+                .map(|(x, y)| img.get_pixel(x, y)[0] as f32)
+                .collect();
+            let m = v.iter().sum::<f32>() / v.len() as f32;
+            (v.iter().map(|a| (a - m).powi(2)).sum::<f32>() / v.len() as f32).sqrt()
+        };
+        let across = super::Smudge.apply(&stripes(true), &ctx, &p);
+        let along = super::Smudge.apply(&stripes(false), &ctx, &p);
+        assert!(
+            spread(&along) > spread(&across) * 3.0,
+            "{} vs {}",
+            spread(&along),
+            spread(&across)
+        );
     }
 }

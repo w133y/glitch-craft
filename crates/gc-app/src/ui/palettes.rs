@@ -1,5 +1,6 @@
 //! The "Palettes" window: the list (custom ones are editable, built-in ones can only be duplicated),
 //! colours, eyedropper, colours from an image, import / export, applying to an effect.
+use super::icons;
 use crate::palettes::{self, Sel};
 use crate::{Shell, theme};
 use eframe::egui::{self, Color32, RichText, Vec2};
@@ -187,23 +188,65 @@ fn editor(ui: &mut egui::Ui, s: &mut Shell, action: &mut Option<Action>) {
                 }
             });
             ui.add_space(4.0);
-            if swatches_edit(ui, &mut p.colors, &l_tip, &l_rm, &l_left, &l_right) {
+            if p.colors.is_empty() {
+                p.colors.push(Rgb(128, 128, 128));
+            }
+            ed.color = ed.color.min(p.colors.len() - 1);
+            if swatches_edit(ui, &mut p.colors, &mut ed.color, &l_tip, &l_add) {
                 ed.unsaved = true;
             }
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                if ui.button(l_add).clicked() {
-                    let last = p.colors.last().copied().unwrap_or(Rgb(128, 128, 128));
-                    p.colors.push(last);
-                    ed.unsaved = true;
-                }
-                let eye = ui
-                    .add_enabled(has_doc, egui::Button::new(l_eye).selected(ed.eyedropper))
-                    .on_hover_text(l_eye_tip);
-                if eye.clicked() {
-                    ed.eyedropper = !ed.eyedropper;
-                }
-            });
+            ui.add_space(8.0);
+            let k = ed.color;
+            let n = p.colors.len();
+            egui::Frame::group(ui.style())
+                .fill(theme::CANVAS)
+                .show(ui, |ui| {
+                    let id = egui::Id::unique(("pal-picker", i));
+                    if super::color_picker::picker(ui, id, &mut p.colors[k]) {
+                        ed.unsaved = true;
+                    }
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        let icon = |s: &str| RichText::new(s).size(15.0);
+                        if ui
+                            .add_enabled(k > 0, egui::Button::new(icon(icons::ARROW_LEFT)))
+                            .on_hover_text(&l_left)
+                            .clicked()
+                        {
+                            p.colors.swap(k, k - 1);
+                            ed.color = k - 1;
+                            ed.unsaved = true;
+                        }
+                        if ui
+                            .add_enabled(k + 1 < n, egui::Button::new(icon(icons::ARROW_RIGHT)))
+                            .on_hover_text(&l_right)
+                            .clicked()
+                        {
+                            p.colors.swap(k, k + 1);
+                            ed.color = k + 1;
+                            ed.unsaved = true;
+                        }
+                        if ui
+                            .add_enabled(n > 1, egui::Button::new(icon(icons::TRASH)))
+                            .on_hover_text(&l_rm)
+                            .clicked()
+                        {
+                            p.colors.remove(k);
+                            ed.color = k.min(p.colors.len() - 1);
+                            ed.unsaved = true;
+                        }
+                        let eye = ui
+                            .add_enabled(
+                                has_doc,
+                                egui::Button::new(format!("{} {l_eye}", icons::EYEDROPPER))
+                                    .selected(ed.eyedropper),
+                            )
+                            .on_hover_text(l_eye_tip);
+                        if eye.clicked() {
+                            ed.eyedropper = !ed.eyedropper;
+                        }
+                    });
+                });
         }
     }
     ui.add_space(8.0);
@@ -256,56 +299,123 @@ fn swatches_readonly(ui: &mut egui::Ui, colors: &[Rgb]) {
     });
 }
 
-/// The colour grid: click — the colour picker; RMB — delete / move. `true` if changed.
+/// The colour grid: click — edit that colour below, drag — move it, the last tile adds a copy
+/// of the selected colour. `true` if changed.
 fn swatches_edit(
     ui: &mut egui::Ui,
     colors: &mut Vec<Rgb>,
+    sel: &mut usize,
     tip: &str,
-    rm: &str,
-    left: &str,
-    right: &str,
+    add: &str,
 ) -> bool {
     let mut changed = false;
-    let mut remove = None;
-    let mut swap = None;
-    let n = colors.len();
+    let drag_id = ui.scope_id().with("pal-drag");
+    let dragging: Option<usize> = ui.data(|d| d.get_temp(drag_id));
+    let mut rects = Vec::with_capacity(colors.len());
+    let mut drop = None;
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(3.0, 3.0);
-        ui.spacing_mut().interact_size = SWATCH;
-        for (k, c) in colors.iter_mut().enumerate() {
-            let mut rgb = [c.0, c.1, c.2];
-            let r = ui.color_edit_button_srgb(&mut rgb);
-            if r.changed() {
-                *c = Rgb(rgb[0], rgb[1], rgb[2]);
-                changed = true;
+        ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+        for (k, c) in colors.iter().enumerate() {
+            let (r, resp) = ui.allocate_exact_size(SWATCH, egui::Sense::click_and_drag());
+            rects.push(r);
+            let p = ui.painter();
+            let lifted = dragging == Some(k);
+            let fill = if lifted {
+                color32(*c).gamma_multiply(0.35)
+            } else {
+                color32(*c)
+            };
+            p.rect_filled(r, 4.0, fill);
+            p.rect_stroke(
+                r,
+                4.0,
+                egui::Stroke::new(1.0, Color32::from_black_alpha(160)),
+                egui::StrokeKind::Inside,
+            );
+            if *sel == k {
+                p.rect_stroke(
+                    r.expand(2.0),
+                    5.0,
+                    egui::Stroke::new(2.0, theme::ACCENT),
+                    egui::StrokeKind::Outside,
+                );
             }
-            r.on_hover_text(format!("{}\n{tip}", c.to_hex()))
-                .context_menu(|ui| {
-                    if ui.add_enabled(k > 0, egui::Button::new(left)).clicked() {
-                        swap = Some((k, k - 1));
-                        ui.close();
-                    }
-                    if ui
-                        .add_enabled(k + 1 < n, egui::Button::new(right))
-                        .clicked()
-                    {
-                        swap = Some((k, k + 1));
-                        ui.close();
-                    }
-                    if ui.add_enabled(n > 1, egui::Button::new(rm)).clicked() {
-                        remove = Some(k);
-                        ui.close();
-                    }
-                });
+            if resp.drag_started() {
+                ui.data_mut(|d| d.insert_temp(drag_id, k));
+            }
+            if resp.drag_stopped() {
+                drop = Some(k);
+            }
+            if resp.clicked() {
+                *sel = k;
+            }
+            let hex = c.to_hex();
+            resp.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::Button, true, *sel == k, &hex)
+            });
+            resp.on_hover_text(format!("{}\n{tip}", c.to_hex()))
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+        }
+        let plus = ui
+            .add_sized(
+                SWATCH,
+                egui::Button::new(RichText::new(super::icons::PLUS).size(16.0)),
+            )
+            .on_hover_text(add);
+        plus.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, add));
+        if plus.clicked() {
+            let at = (*sel + 1).min(colors.len());
+            let c = colors.get(*sel).copied().unwrap_or(Rgb(128, 128, 128));
+            colors.insert(at, c);
+            *sel = at;
+            changed = true;
         }
     });
-    if let Some((a, b)) = swap {
-        colors.swap(a, b);
-        changed = true;
-    }
-    if let Some(k) = remove {
-        colors.remove(k);
-        changed = true;
+    // While dragging: a bar where the colour will land; on release it moves there.
+    if let Some(from) = dragging {
+        let target = ui.ctx().pointer_latest_pos().and_then(|p| {
+            rects
+                .iter()
+                .position(|r| r.expand(2.0).contains(p))
+                .or_else(|| {
+                    // Past the last swatch — to the end.
+                    rects
+                        .last()
+                        .filter(|r| p.y >= r.top() && p.x > r.right())
+                        .map(|_| rects.len() - 1)
+                })
+        });
+        if let Some(to) = target
+            && to != from
+        {
+            let r = rects[to];
+            let x = if to > from {
+                r.right() + 2.0
+            } else {
+                r.left() - 2.0
+            };
+            ui.painter().line_segment(
+                [
+                    egui::pos2(x, r.top() - 2.0),
+                    egui::pos2(x, r.bottom() + 2.0),
+                ],
+                egui::Stroke::new(3.0, theme::ACCENT),
+            );
+        }
+        if drop.is_some() || !ui.input(|i| i.pointer.any_down()) {
+            ui.data_mut(|d| d.remove::<usize>(drag_id));
+            if let Some(to) = target
+                && to != from
+                && from < colors.len()
+            {
+                let c = colors.remove(from);
+                colors.insert(to, c);
+                *sel = to;
+                changed = true;
+            } else {
+                *sel = from;
+            }
+        }
     }
     changed
 }
@@ -318,6 +428,7 @@ fn run(s: &mut Shell, a: Action) {
     match a {
         Action::Select(sel) => {
             s.palette_editor.sel = sel;
+            s.palette_editor.color = 0;
             s.palette_editor.eyedropper = false;
         }
         Action::New => {

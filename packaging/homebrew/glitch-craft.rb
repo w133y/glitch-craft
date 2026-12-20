@@ -2,7 +2,7 @@
 #   brew install --cask w133y/tap/glitch-craft
 # After a release: set version and the sha256 of the .dmg from the release page.
 cask "glitch-craft" do
-  version "1.2.0"
+  version "1.3.0"
   sha256 :no_check
 
   url "https://github.com/w133y/glitch-craft/releases/download/v#{version}/glitch-craft-#{version}-macos-universal.dmg"

@@ -22,7 +22,7 @@ impl Default for Brush {
     }
 }
 
-fn falloff(d: f32, hardness: f32) -> f32 {
+pub(crate) fn falloff(d: f32, hardness: f32) -> f32 {
     if d >= 1.0 {
         0.0
     } else if d <= hardness {

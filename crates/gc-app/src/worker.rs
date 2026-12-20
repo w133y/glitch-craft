@@ -11,7 +11,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-/// The preview pixel budget.
+/// The preview pixel budget (as it comes; the settings change [`RenderWorker::preview_px`]).
 pub const PREVIEW_PX: u64 = 2_000_000;
 
 pub const MIP_MIN_SIDE: u32 = 64;
@@ -80,6 +80,7 @@ struct Job {
     /// A video playback frame: intermediate results of previous frames are forgotten.
     transient: bool,
     cancel: Arc<AtomicBool>,
+    preview_px: u64,
 }
 
 pub struct RenderWorker {
@@ -89,6 +90,8 @@ pub struct RenderWorker {
     /// The ticket of the request whose final result we are still waiting for.
     latest: Option<u64>,
     thread: Option<JoinHandle<()>>,
+    /// How many pixels the quick preview has.
+    pub preview_px: u64,
 }
 
 struct Thread {
@@ -118,20 +121,21 @@ impl Thread {
         }
     }
 
-    fn preview_doc(&mut self, doc: &Document) -> Document {
-        let s = preview_scale(doc.width, doc.height, PREVIEW_PX);
+    fn preview_doc(&mut self, doc: &Document, px: u64) -> Document {
+        let s = preview_scale(doc.width, doc.height, px);
         if s >= 1.0 {
             return doc.clone();
         }
         let h = blake3::Hasher::new()
             .update(&doc.width.to_le_bytes())
             .update(&doc.height.to_le_bytes())
+            .update(&px.to_le_bytes())
             .update_rayon(doc.source.as_raw())
             .finalize();
         if self.scaled_source.as_ref().is_none_or(|(k, _)| *k != h) {
             self.scaled_source = Some((h, scale_image(&doc.source, s)));
         }
-        scale_document(doc, PREVIEW_PX, self.scaled_source.as_ref().map(|(_, i)| i))
+        scale_document(doc, px, self.scaled_source.as_ref().map(|(_, i)| i))
     }
 
     fn run(&mut self, job: &Job, preview: bool, last: bool) -> Option<RenderResult> {
@@ -139,7 +143,7 @@ impl Thread {
         let since = (self.full.tick(), self.preview.tick());
         let out = catch_unwind(AssertUnwindSafe(|| {
             if preview {
-                let d = self.preview_doc(&job.doc);
+                let d = self.preview_doc(&job.doc, job.preview_px);
                 self.preview.render_cancellable(&d, &job.cancel)
             } else {
                 self.full.render_cancellable(&job.doc, &job.cancel)
@@ -228,6 +232,7 @@ impl RenderWorker {
             cancel: Arc::new(AtomicBool::new(false)),
             latest: None,
             thread: Some(thread),
+            preview_px: PREVIEW_PX,
         }
     }
 
@@ -249,6 +254,7 @@ impl RenderWorker {
                 mode,
                 transient,
                 cancel: self.cancel.clone(),
+                preview_px: self.preview_px,
             });
         }
     }

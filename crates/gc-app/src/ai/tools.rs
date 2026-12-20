@@ -31,7 +31,7 @@ pub fn specs() -> Vec<ToolSpec> {
             "List effect algorithms (id, name, category). Filter by category or a search query.",
             obj(
                 json!({
-                    "category": { "type": "string", "description": "basic, error-diffusion, ordered, line-dither, patterned, halftone, glitch, special (distortion & waves), polygon, text, print, geometry, film, glass, matter, generate, growth, grime (dirt & wear) or motion" },
+                    "category": { "type": "string", "description": "basic, dithering (error diffusion, ordered, line by line), patterned, halftone, glitch, special (distortion & waves), polygon, text, print, geometry, film, glass, matter, generate, growth, grime (dirt & wear) or motion" },
                     "query": { "type": "string", "description": "Case-insensitive search in id, name and description." }
                 }),
                 &[],

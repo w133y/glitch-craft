@@ -69,6 +69,14 @@ fn main() -> eframe::Result {
     #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
     check_cpu();
     install_crash_handler();
+    // Render threads from the settings (0 — as many as the processor has); only at startup.
+    let prefs =
+        gc_app::settings::Settings::load(gc_app::settings::Settings::default_file().as_deref());
+    if prefs.threads > 0 {
+        let _ = rayon::ThreadPoolBuilder::new()
+            .num_threads(prefs.threads)
+            .build_global();
+    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Glitch Craft")

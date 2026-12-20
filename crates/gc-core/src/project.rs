@@ -194,6 +194,8 @@ mod tests {
                 image: img.into(),
                 x: -2,
                 y: 4,
+                frame: None,
+                round: 0.0,
             }),
         );
         let adj = Layer::new(4, "adj", LayerKind::Adjustment(Adjustments::default()));

@@ -39,6 +39,8 @@ fn gcraft_round_trip_renders_identically() {
             image: image::RgbaImage::from_pixel(10, 10, Rgba([255, 0, 128, 160])).into(),
             x: 50,
             y: -3,
+            frame: None,
+            round: 0.0,
         }),
     );
     let mut grp = Layer::new(

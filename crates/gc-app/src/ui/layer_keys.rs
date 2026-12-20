@@ -1,6 +1,7 @@
 //! "Animation" of a picture, text or shape layer: its position and opacity (and a text's
 //! size and rotation, a shape's line width) with a key button next to each, and the curve
 //! of every keyed value.
+use super::icons;
 use super::keys::{self, KeyCtx, KeyState};
 use super::widgets::{self, grid, section};
 use crate::i18n::I18n;
@@ -195,7 +196,7 @@ fn keyed_row(ui: &mut egui::Ui, t: &I18n, l: &mut Layer, kc: &KeyCtx, row: Row) 
         match ti {
             Some(i) => {
                 let at = kc.snap(kc.phase);
-                l.tracks[i].set_key(at, v / k, kc.eps());
+                l.tracks[i].set_value(at, v / k, kc.eps());
             }
             None => gc_algos::anim::set_layer_target(l, target, v / k),
         }
@@ -217,7 +218,7 @@ fn curves(ui: &mut egui::Ui, t: &I18n, id: LayerId, l: &mut Layer, kc: &mut KeyC
                     ui.label(t.tr(&label));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
-                            .small_button("✖")
+                            .small_button(icons::CLOSE)
                             .on_hover_text(t.tr("kf-remove-track"))
                             .clicked()
                         {

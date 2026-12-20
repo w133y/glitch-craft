@@ -6,6 +6,7 @@ use crate::{
 static ALL: &[&dyn Effect] = &[
     &basic::PaletteSnap,
     &basic::Original,
+    &crate::formula::Formula,
     &diffusion::BLOCK_DIFFUSION,
     &diffusion::ATKINSON,
     &diffusion::BURKES,
@@ -46,6 +47,7 @@ static ALL: &[&dyn Effect] = &[
     &halftone::Halftone,
     &text::Ascii,
     &text::ShapeGrid,
+    &text::ToneShapes,
     &glitch::StreamTear,
     &glitch::AtkinsonScanlines,
     &glitch::TapeTracking,
@@ -116,6 +118,7 @@ static ALL: &[&dyn Effect] = &[
     &lab::CarbonCopy,
     &lab::Lithograph,
     &lab::Impressionist,
+    &lab::Smudge,
     &lab::Emboss,
     &lab::EdgeLines,
     &lab::ReededGlass,

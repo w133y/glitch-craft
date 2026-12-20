@@ -11,6 +11,13 @@ pub fn sanitize_layers(layers: &mut Vec<Layer>) -> Vec<String> {
 
 fn sanitize_in(layers: &mut Vec<Layer>, warnings: &mut Vec<String>) {
     layers.retain_mut(|l| {
+        // Only pictures carry filters, and only effects and adjustments are filters.
+        if l.takes_filters() {
+            l.filters.retain(Layer::is_filter);
+            sanitize_in(&mut l.filters, warnings);
+        } else {
+            l.filters.clear();
+        }
         l.opacity = if l.opacity.is_finite() {
             l.opacity.clamp(0.0, 1.0)
         } else {
@@ -46,7 +53,20 @@ fn sanitize_in(layers: &mut Vec<Layer>, warnings: &mut Vec<String>) {
             LayerKind::Group { children, .. } => sanitize_in(children, warnings),
             LayerKind::Text(t) => t.sanitize(),
             LayerKind::Path(p) => p.sanitize(),
-            LayerKind::Image(_) => {}
+            LayerKind::Image(im) => {
+                // An outline from a file: only sane numbers.
+                if im
+                    .frame
+                    .is_some_and(|f| f.iter().flatten().any(|v| !v.is_finite() || v.abs() > 1e7))
+                {
+                    im.frame = None;
+                }
+                im.round = if im.round.is_finite() {
+                    im.round.clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+            }
         }
         if let Some(f) = &mut l.falloff {
             f.clamp();

@@ -237,6 +237,46 @@ fn effects_gallery_and_area_effect() {
 }
 
 #[test]
+fn ctrl_z_takes_back_the_effect() {
+    use gc_app::state::Addition;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    let mut tab = sample_tab();
+    tab.add_effect("atkinson");
+    let before = tab.doc.layers.len();
+    h.state_mut().shell.add_tab(tab);
+    h.run_steps(2);
+    let undo = |h: &mut Harness<'static, GlitchApp>| {
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+        h.run_steps(2);
+    };
+    // An effect being tried on goes, and only it: the older change stays.
+    h.state_mut().shell.set_try_on(
+        "fx/halftone",
+        "Halftone".into(),
+        Addition::Effect("halftone".into()),
+    );
+    h.run_steps(2);
+    undo(&mut h);
+    assert!(h.state().shell.try_on.is_none());
+    assert_eq!(h.state().shell.tab().unwrap().doc.layers.len(), before);
+    // An applied one is undone like any change.
+    h.state_mut().shell.set_try_on(
+        "fx/halftone",
+        "Halftone".into(),
+        Addition::Effect("halftone".into()),
+    );
+    h.state_mut().shell.apply_try_on();
+    h.run_steps(2);
+    assert_eq!(h.state().shell.tab().unwrap().doc.layers.len(), before + 1);
+    undo(&mut h);
+    assert_eq!(h.state().shell.tab().unwrap().doc.layers.len(), before);
+    // And the first one too.
+    undo(&mut h);
+    assert_eq!(h.state().shell.tab().unwrap().doc.layers.len(), before - 1);
+}
+
+#[test]
 fn presets_panel() {
     let mut h = harness();
     h.state_mut().shell.add_tab(sample_tab());
@@ -245,6 +285,98 @@ fn presets_panel() {
         .open_library(gc_app::ui::library::LibTab::Presets);
     settle(&mut h);
     snap(&mut h, "08-presets");
+}
+
+#[test]
+fn the_library_fits_a_narrow_panel() {
+    use egui_kittest::kittest::Queryable;
+    use gc_app::ui::library::LibTab;
+    let dir = std::env::temp_dir().join(format!("gc-ui-narrow-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let dir = gc_app::resources::create(Some(dir), None).unwrap();
+    // The library alone, as in a panel docked beside the Inspector.
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(380.0, 640.0))
+        .with_step_dt(0.25)
+        .wgpu()
+        .with_context_setup(gc_app::theme::apply)
+        .build_ui_state(
+            |ui, app: &mut GlitchApp| {
+                egui::Frame::central_panel(ui.style()).show(ui, |ui| {
+                    gc_app::ui::library::show(ui, &mut app.shell);
+                });
+            },
+            GlitchApp::with_gpu(None, None),
+        );
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    h.state_mut().shell.resources = gc_app::resources::Resources::load(Some(dir.clone()));
+    h.state_mut().shell.library_tab = LibTab::Effects;
+    // Only the layout matters here (thumbnails are loaded by the app's own frame).
+    h.run_steps(3);
+    // Narrow: the search and buttons under the tabs, the categories in a drop-down list.
+    let below = |h: &Harness<'static, GlitchApp>| {
+        let tab = h.get_by_label_contains("Effects (").rect();
+        h.get_by_label_contains("Import…").rect().top() >= tab.bottom()
+    };
+    snap(&mut h, "62-library-narrow");
+    assert!(below(&h), "the tools go under the tabs");
+    let list = h.get_by(|n| n.value().is_some_and(|v| v.starts_with("All (")));
+    assert!(list.rect().right() > 300.0, "a full-width list");
+    // Very narrow: "Import" is just its icon.
+    h.set_size(egui::vec2(250.0, 640.0));
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("Import…").is_none());
+    // Wide: one row again.
+    h.set_size(egui::vec2(900.0, 640.0));
+    h.run_steps(3);
+    assert!(!below(&h), "one row");
+    snap(&mut h, "63-library-wide");
+    gc_algos::motion::shapes::set_user_dir(None);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn own_effects_from_the_resources_folder() {
+    use egui_kittest::kittest::Queryable;
+    use gc_app::ui::library::LibTab;
+    let dir = std::env::temp_dir().join(format!("gc-ui-res-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let dir = gc_app::resources::create(Some(dir), None).unwrap();
+    std::fs::write(
+        dir.join("effects").join("soft.gceffect"),
+        r#"{"name": "Soft news", "effect": "halftone", "params": {"cellSize": 12}}"#,
+    )
+    .unwrap();
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    h.state_mut().shell.resources = gc_app::resources::Resources::load(Some(dir.clone()));
+    h.state_mut().shell.open_library(LibTab::Effects);
+    settle(&mut h);
+    h.get_by_label_contains("Import…");
+    h.get_by_label_contains("Mine (1)").click();
+    settle(&mut h);
+    assert!(h.state().shell.effects_mine);
+    h.get_by_label("Soft news").click();
+    h.run_steps(2);
+    assert_eq!(
+        h.state().shell.try_on.as_ref().map(|t| t.key.as_str()),
+        Some("own/fx/0")
+    );
+    h.state_mut().shell.apply_try_on();
+    let t = h.state().shell.tab().unwrap();
+    let added = t.doc.find(t.selected.unwrap()).unwrap();
+    let gc_core::LayerKind::Effect(e) = &added.kind else {
+        panic!("an effect layer, not a group")
+    };
+    assert_eq!(
+        (e.algo_id.as_str(), e.params.num("cellSize")),
+        ("halftone", 12.0)
+    );
+    snap(&mut h, "61-own-effects");
+    gc_algos::motion::shapes::set_user_dir(None);
+    std::fs::remove_dir_all(dir).ok();
 }
 
 fn drag(h: &mut Harness<'static, GlitchApp>, from: egui::Pos2, to: egui::Pos2) {
@@ -320,6 +452,153 @@ fn mouse_selection_then_brush() {
         egui::vec2(m.width as f32, m.height as f32),
     );
     assert_eq!(m.get(p.x as u32, p.y as u32), 255);
+}
+
+#[test]
+fn the_pencil_paints_the_big_pixels_of_a_dithered_photo() {
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    h.state_mut().shell.with_tab(|t| {
+        t.apply_effect("atkinson");
+        let id = t.selected.unwrap();
+        if let Some(gc_core::LayerKind::Effect(e)) = t.doc.find_mut(id).map(|l| &mut l.kind) {
+            e.dpi_scale = 8;
+        }
+        t.changed();
+    });
+    settle(&mut h);
+    let rect = h
+        .ctx
+        .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("canvas-rect")))
+        .expect("canvas");
+    let c = rect.center();
+    let layers = h.state().shell.tab().unwrap().doc.layers.len();
+    // The pencil, 2 big pixels wide, in red.
+    h.state_mut().shell.color = gc_palette::Rgb(230, 40, 60);
+    h.state_mut().shell.pencil.size = 2.0;
+    h.key_press(egui::Key::N);
+    h.run_steps(1);
+    assert_eq!(h.state().shell.tool, gc_app::Tool::Pencil);
+    drag(
+        &mut h,
+        c - egui::vec2(220.0, 60.0),
+        c + egui::vec2(120.0, 40.0),
+    );
+    let t = h.state().shell.tab().unwrap();
+    assert_eq!(
+        t.doc.layers.len(),
+        layers + 1,
+        "a paint layer above the effect"
+    );
+    let paint = t.doc.find(t.selected.unwrap()).unwrap();
+    assert_eq!(paint.name, "Paint");
+    let at = t.doc.layers.iter().position(|l| l.id == paint.id).unwrap();
+    assert_eq!(
+        t.doc.layers[at - 1].name,
+        "Atkinson",
+        "right above the selected effect"
+    );
+    let gc_core::LayerKind::Image(im) = &paint.kind else {
+        panic!("a picture layer")
+    };
+    let img = &im.image;
+    let painted = img.pixels().filter(|p| p[3] > 0).count();
+    assert!(painted > 0);
+    assert_eq!(painted % 64, 0, "whole 8×8 cells");
+    // Every painted pixel's cell is painted whole, in the colour.
+    for (x, y, p) in img.enumerate_pixels() {
+        if p[3] > 0 {
+            assert_eq!(p.0, [230, 40, 60, 255]);
+            let (cx, cy) = (x / 8 * 8, y / 8 * 8);
+            assert!((0..8).all(|i| img.get_pixel(cx + i, cy + i)[3] == 255));
+        }
+    }
+    // The brush (B), round and soft, in another colour, on the same layer; one step each.
+    let steps = h.state().shell.tab().unwrap().history.position();
+    h.state_mut().shell.color = gc_palette::Rgb(40, 200, 230);
+    h.state_mut().shell.paint_brush.size = 30.0;
+    h.key_press(egui::Key::B);
+    h.run_steps(1);
+    assert_eq!(h.state().shell.tool, gc_app::Tool::Paint);
+    drag(
+        &mut h,
+        c + egui::vec2(-200.0, 80.0),
+        c + egui::vec2(160.0, 100.0),
+    );
+    let t = h.state().shell.tab().unwrap();
+    assert_eq!(t.doc.layers.len(), layers + 1);
+    assert_eq!(t.history.position(), steps + 1);
+    settle(&mut h);
+    snap(&mut h, "64-pencil-and-brush");
+    // B again: the mask brush.
+    h.key_press(egui::Key::B);
+    h.run_steps(1);
+    assert_eq!(h.state().shell.tool, gc_app::Tool::Brush);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_steps(2);
+    assert_eq!(h.state().shell.tab().unwrap().doc.layers.len(), layers);
+}
+
+#[test]
+fn an_empty_layer_to_paint_on() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    let layers = |h: &Harness<'static, GlitchApp>| h.state().shell.tab().unwrap().doc.layers.len();
+    let n = layers(&h);
+    let selected_name = |h: &Harness<'static, GlitchApp>| {
+        let t = h.state().shell.tab().unwrap();
+        t.doc.find(t.selected.unwrap()).unwrap().name.clone()
+    };
+    // Ctrl+Shift+N: an empty layer, not a new document; the brush is taken.
+    h.key_press_modifiers(
+        egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+        egui::Key::N,
+    );
+    h.run_steps(2);
+    assert_eq!(h.state().shell.tabs.len(), 1);
+    assert!(
+        h.state().shell.new_dialog.is_none(),
+        "not the new document dialog"
+    );
+    assert_eq!(layers(&h), n + 1);
+    assert_eq!(selected_name(&h), "Layer 1");
+    assert_eq!(h.state().shell.tool, gc_app::Tool::Paint);
+    let t = h.state().shell.tab().unwrap();
+    let gc_core::LayerKind::Image(im) = &t.doc.find(t.selected.unwrap()).unwrap().kind else {
+        panic!("a picture layer")
+    };
+    assert_eq!(im.image.dimensions(), (t.doc.width, t.doc.height));
+    assert!(im.image.pixels().all(|p| p[3] == 0), "empty");
+    // The button in the Layers panel: the next number.
+    h.get_by_label(gc_app::ui::icons::NEW_LAYER).click();
+    h.run_steps(2);
+    assert_eq!(selected_name(&h), "Layer 2");
+    // A stroke paints it, and makes no other layer.
+    let rect = h
+        .ctx
+        .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("canvas-rect")))
+        .expect("canvas");
+    drag(
+        &mut h,
+        rect.center(),
+        rect.center() + egui::vec2(80.0, 20.0),
+    );
+    assert_eq!(layers(&h), n + 2);
+    let t = h.state().shell.tab().unwrap();
+    let gc_core::LayerKind::Image(im) = &t.doc.find(t.selected.unwrap()).unwrap().kind else {
+        panic!("a picture layer")
+    };
+    assert!(im.image.pixels().any(|p| p[3] > 0));
+    for _ in 0..3 {
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+        h.run_steps(1);
+    }
+    assert_eq!(layers(&h), n, "each a step of its own");
 }
 
 fn click(h: &mut Harness<'static, GlitchApp>, at: egui::Pos2) {
@@ -855,12 +1134,39 @@ fn palette_editor() {
     assert_eq!(p.colors.len(), 6);
     assert_eq!(p.name, "З «sample»");
     // The eyedropper adds a result colour.
-    h.get_by_label("Піпетка").click();
+    h.get_by_label_contains("Піпетка").click();
     h.run_steps(1);
     assert!(h.state().shell.palette_editor.eyedropper);
     h.state_mut().shell.eyedrop([10.0, 10.0]);
     assert_eq!(h.state().shell.palettes.custom[0].palette.colors.len(), 7);
     assert!(!h.state().shell.palette_editor.eyedropper);
+    // The added colour is the one being edited; a click on a swatch picks another.
+    assert_eq!(h.state().shell.palette_editor.color, 6);
+    let second = h.state().shell.palettes.custom[0].palette.colors[1].to_hex();
+    h.run_steps(1);
+    h.get_by_label(&second).click();
+    h.run_steps(2);
+    assert_eq!(h.state().shell.palette_editor.color, 1);
+    // The hex code in the picker below changes exactly that colour.
+    let hex = h.get_by_label("HEX");
+    hex.focus();
+    h.run_steps(1);
+    h.get_by_label("HEX").type_text("");
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.get_by_label("HEX").type_text("#12ab34");
+    h.run_steps(2);
+    let colors = h.state().shell.palettes.custom[0].palette.colors.clone();
+    assert_eq!(colors[1], gc_palette::Rgb(0x12, 0xab, 0x34));
+    assert_eq!(colors.len(), 7);
+    // "+" adds a copy of the selected colour after it and selects the copy.
+    h.key_press(egui::Key::Escape);
+    h.run_steps(1);
+    h.get_by_label("Додати копію вибраного кольору").click();
+    h.run_steps(2);
+    let colors = h.state().shell.palettes.custom[0].palette.colors.clone();
+    assert_eq!(colors.len(), 8);
+    assert_eq!(colors[2], gc_palette::Rgb(0x12, 0xab, 0x34));
+    assert_eq!(h.state().shell.palette_editor.color, 2);
     // Apply to the selected effect — one history step.
     h.get_by_label("Застосувати до вибраного ефекту").click();
     h.run_steps(2);
@@ -869,9 +1175,124 @@ fn palette_editor() {
         panic!()
     };
     assert_eq!(e.palette.name, "З «sample»");
-    assert_eq!(e.palette.colors.len(), 7);
+    assert_eq!(e.palette.colors.len(), 8);
     settle(&mut h);
     snap(&mut h, "13-palettes");
+}
+
+#[test]
+fn colour_layer_takes_a_gradient() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    h.state_mut().shell.color = gc_palette::Rgb(255, 0, 0);
+    h.state_mut().shell.add_color_layer();
+    settle(&mut h);
+    // Fill: Colour → Gradient in the inspector.
+    h.get_by_label("Gradient").click();
+    h.run_steps(2);
+    let t = h.state().shell.tab().unwrap();
+    let gc_core::LayerKind::Path(p) = &t.doc.find(t.selected.unwrap()).unwrap().kind else {
+        panic!("not a path layer")
+    };
+    let Some(gc_core::Fill::Gradient { stops, .. }) = &p.fill_gradient else {
+        panic!("no gradient: {:?}", p.fill_gradient)
+    };
+    assert_eq!(stops[0].1, gc_palette::Rgb(255, 0, 0));
+    settle(&mut h);
+    let img = h.state().shell.result_image().unwrap();
+    let (l, r) = (img.get_pixel(2, 320).0, img.get_pixel(957, 320).0);
+    assert!(l[0] > 230 && l[2] < 40, "left {l:?}");
+    assert!(r[0] < 100 && r[2] > 200, "right {r:?}");
+    // Back to one colour: the gradient's first colour stays.
+    h.get_by_label("Color").click();
+    h.run_steps(2);
+    let t = h.state().shell.tab().unwrap();
+    let gc_core::LayerKind::Path(p) = &t.doc.find(t.selected.unwrap()).unwrap().kind else {
+        panic!()
+    };
+    assert!(p.fill_gradient.is_none());
+    assert_eq!(p.fill, Some(gc_palette::Rgb(255, 0, 0)));
+}
+
+#[test]
+fn edge_cells_choice_for_effects_in_cells() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    let label = "Edge cells";
+    // Atkinson in single pixels: nothing to keep whole.
+    assert!(h.query_by_label(label).is_none());
+    let fx = h.state().shell.tab().unwrap().selected.unwrap();
+    let tab = h.state_mut().shell.tab_mut().unwrap();
+    if let gc_core::LayerKind::Effect(e) = &mut tab.doc.find_mut(fx).unwrap().kind {
+        e.dpi_scale = 4;
+    }
+    settle(&mut h);
+    scroll_to(&mut h, label, egui::pos2(1240.0, 300.0), 530.0);
+    let row = h.get_by_label(label).rect().center().y;
+    h.query_all_by_role(egui::accesskit::Role::ComboBox)
+        .find(|n| (n.rect().center().y - row).abs() < 8.0)
+        .expect("edge cells combo")
+        .click();
+    h.run_steps(2);
+    h.get_by_label("Whole, solid").click();
+    h.run_steps(2);
+    let t = h.state().shell.tab().unwrap();
+    assert_eq!(t.selected, Some(fx));
+    let gc_core::LayerKind::Effect(e) = &t.doc.find(fx).unwrap().kind else {
+        panic!()
+    };
+    assert_eq!(e.cell_edges, gc_core::CellEdges::Solid);
+}
+
+#[test]
+fn print_window_and_export_of_every_document() {
+    use egui::{Key, Modifiers};
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    // Ctrl+P — the page with the picture; Fill and A5 change the layout.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::P);
+    h.run_steps(3);
+    assert!(h.state().shell.print.is_some());
+    h.get_by_label("Fill").click();
+    h.run_steps(2);
+    let o = &h.state().shell.print.as_ref().unwrap().opts;
+    assert_eq!(o.fit, gc_app::print::Fit::Fill);
+    snap(&mut h, "60-print");
+    h.get_by_label("Cancel").click();
+    h.run_steps(2);
+    assert!(h.state().shell.print.is_none());
+    // Every open document, each its own file: into a folder and into one archive.
+    let dir = out_dir().join("export-all");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let to = gc_app::image_export::Batch::Folder;
+    assert!(h.state_mut().shell.export_all_to(&dir, to));
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["sample-glitch-2.png", "sample-glitch.png"]);
+    let zip = dir.join("all.zip");
+    assert!(
+        h.state_mut()
+            .shell
+            .export_all_to(&zip, gc_app::image_export::Batch::Zip)
+    );
+    assert!(std::fs::metadata(&zip).unwrap().len() > 1000);
+    // The export window offers it when several documents are open.
+    h.state_mut().shell.open_export();
+    h.run_steps(3);
+    assert!(h.query_by_label("To a ZIP archive…").is_some());
 }
 
 #[test]
@@ -1216,6 +1637,31 @@ fn image_export_preview_presets_and_background() {
     let f = h.state().shell.export.preview.focus;
     assert!(f[0] < 0.3 && f[1] > 0.7, "{f:?}");
     snap(&mut h, "54-image-export-preview");
+    // The wheel over the fragment zooms it: two notches — 300 %, a third of the pixels across.
+    let label = h
+        .get_by_label("100 % — one pixel of the file per screen pixel")
+        .rect();
+    let over = egui::pos2(label.left() + 100.0, label.top() - 100.0);
+    let wheel = |h: &mut Harness<'static, GlitchApp>, notches: f32| {
+        h.event(egui::Event::PointerMoved(over));
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(0.0, notches),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.run_steps(3);
+    };
+    wheel(&mut h, 1.0);
+    wheel(&mut h, 1.0);
+    assert_eq!(h.state().shell.export.preview.zoom(), 3.0);
+    assert!(h.query_by_label_contains("300 %").is_some());
+    let tex = h.state().shell.export.preview.frag_tex.as_ref().unwrap();
+    assert_eq!(tex.1.resolution(), [80, 80], "240 points at 300 %");
+    snap(&mut h, "54b-image-export-zoomed");
+    wheel(&mut h, -2.0);
+    assert_eq!(h.state().shell.export.preview.zoom(), 1.0);
     // "1080p": the shorter side becomes 1080.
     h.get_by_label("1080p").click();
     h.run_steps(2);
@@ -1344,7 +1790,7 @@ fn random_style_and_random_params() {
     h.state_mut().shell.set_lang(Lang::En);
     h.state_mut().shell.add_tab(sample_tab());
     settle(&mut h);
-    // "🎲 Random" on the options bar — a new history step for the selected effect.
+    // "Random" on the options bar — a new history step for the selected effect.
     // Several times: random values must not create an extra "Edit" step from
     // slider rounding (1.7 → 1.7000000000000002).
     for i in 1..=6 {
@@ -1364,19 +1810,21 @@ fn random_style_and_random_params() {
         .shell
         .open_library(gc_app::ui::library::LibTab::Presets);
     h.run_steps(2);
-    h.get_by_label("🎲 Random style").click();
+    h.get_by_label(&format!("{} Random style", gc_app::ui::icons::DICE))
+        .click();
     h.run_steps(2);
     let first = h.state().shell.try_on.as_ref().map(|t| t.key.clone());
     assert!(first.as_deref().is_some_and(|k| k.starts_with("random/")));
     std::thread::sleep(Duration::from_millis(2));
-    h.get_by_label("🎲 Random style").click();
+    h.get_by_label(&format!("{} Random style", gc_app::ui::icons::DICE))
+        .click();
     h.run_steps(2);
     let second = h.state().shell.try_on.as_ref().map(|t| t.key.clone());
     assert_ne!(first, second);
     settle(&mut h);
     snap(&mut h, "19-random-style");
     // Apply (Enter): the drawer closes, the group is selected; in the Inspector —
-    // "Strength" and "🎲 Variation".
+    // "Strength" and "Variation".
     h.key_press(egui::Key::Enter);
     h.run_steps(2);
     assert!(!h.state().shell.library_open);
@@ -1858,7 +2306,12 @@ fn layers_add_menu_opens_library_and_adds_lens() {
     h.state_mut().shell.set_lang(Lang::En);
     h.state_mut().shell.add_tab(sample_tab());
     settle(&mut h);
-    h.get_by_label("+ Add ⏷").click();
+    h.get_by_label(&format!(
+        "{} Add {}",
+        gc_app::ui::icons::PLUS,
+        gc_app::ui::icons::CARET_DOWN
+    ))
+    .click();
     h.run_steps(2);
     h.get_by_label("Effect…").click();
     h.run_steps(2);
@@ -2016,7 +2469,12 @@ fn text_layer_inspector_and_warp() {
     h.state_mut().shell.set_lang(Lang::En);
     h.state_mut().shell.add_tab(sample_tab());
     settle(&mut h);
-    h.get_by_label("+ Add ⏷").click();
+    h.get_by_label(&format!(
+        "{} Add {}",
+        gc_app::ui::icons::PLUS,
+        gc_app::ui::icons::CARET_DOWN
+    ))
+    .click();
     h.run_steps(2);
     h.get_by_label("Text T").click();
     h.run_steps(3);
@@ -2190,7 +2648,8 @@ fn clipping_mask_from_context_bar_keys_and_alt_click() {
             .unwrap()
             .clone()
     };
-    h.get_by_label("⤵ Clip").click();
+    h.get_by_label(&format!("{} Clip", gc_app::ui::icons::CLIP))
+        .click();
     h.run_steps(2);
     assert!(clip(&h));
     assert_eq!(last(&h), "Clipping mask");
@@ -2362,7 +2821,7 @@ fn ai_dialog_toggle_and_live_call() {
     assert_eq!(labels.last().map(String::as_str), Some("AI: Add layer"));
     settle(&mut h);
     assert!(h.state().shell.ai.clients() > 0);
-    h.get_by_label("◎ AI");
+    h.get_by_label(&format!("{} AI", gc_app::ui::icons::EFFECT));
     show_panel(&mut h, gc_app::ui::Panel::History);
     h.run_steps(3);
     snap(&mut h, "40-ai-connect");
@@ -2461,7 +2920,8 @@ fn clipboard_events_and_hotkeys_after_ui_click() {
 
     // Tools.
     for (k, tool) in [
-        (Key::B, Tool::Brush),
+        (Key::B, Tool::Paint),
+        (Key::N, Tool::Pencil),
         (Key::E, Tool::Eraser),
         (Key::L, Tool::Lasso),
         (Key::H, Tool::Hand),
@@ -2580,6 +3040,19 @@ fn photo_animation_timeline_keys_motion_and_export_window() {
 
     show_panel(&mut h, Panel::Timeline);
     h.run_steps(2);
+    // Preview settings: ping-pong also goes to the export; a part of the loop.
+    h.get_by_label_contains("Ping-pong").click();
+    h.run_steps(2);
+    assert!(h.state().shell.export.pingpong);
+    assert!(h.state().shell.tab().unwrap().anim.pingpong);
+    h.state_mut().shell.with_tab(|t| t.seek_anim(3));
+    h.run_steps(1);
+    h.get_by_label("From here").click();
+    h.run_steps(2);
+    let t = h.state().shell.tab().unwrap();
+    assert_eq!(t.anim.bounds(&t.doc.anim), (3, t.doc.anim.frames() - 1));
+    settle(&mut h);
+    snap(&mut h, "32-animation-timeline");
     h.get_by_label("Export animation…").click();
     h.run_steps(3);
     h.get_by_label("Export animation");
@@ -2757,6 +3230,8 @@ fn selection_add_subtract_wand_and_clipped_brush() {
                 image: gc_core::Shared::new(sq),
                 x: 50,
                 y: 50,
+                frame: None,
+                round: 0.0,
             }),
         ));
         t.changed();
@@ -2922,7 +3397,7 @@ fn first_run_tour_walks_five_steps_and_tips_rotate() {
     let tip = |h: &Harness<'static, GlitchApp>| {
         let s = &h.state().shell;
         (1..=gc_app::ui::TIPS)
-            .map(|k| format!("💡 {}", s.tr(&format!("tip-{k}"))))
+            .map(|k| format!("{} {}", gc_app::ui::icons::TIP, s.tr(&format!("tip-{k}"))))
             .find(|t| h.query_by_label(t).is_some())
     };
     let first = tip(&h).expect("a tip is shown");
@@ -2952,6 +3427,7 @@ fn doc_size(h: &Harness<'static, GlitchApp>) -> (u32, u32) {
 #[test]
 fn photo_basics_new_canvas_size_and_crop() {
     use egui::{Key, Modifiers};
+    use egui_kittest::kittest::Queryable;
     let mut h = harness();
     h.state_mut().shell.set_lang(Lang::En);
     h.run_steps(1);
@@ -2959,11 +3435,33 @@ fn photo_basics_new_canvas_size_and_crop() {
     h.key_press_modifiers(Modifiers::COMMAND, Key::N);
     h.run_steps(2);
     assert!(h.state().shell.new_dialog.is_some());
+    h.run_steps(4);
+    // As tall as what is in it (the column lines once took the whole screen), its buttons
+    // right under the columns.
+    let title = h.get_by_label("New Document").rect();
+    let create = h.get_by_label("Create").rect();
+    let tall = create.bottom() - title.top();
+    assert!(tall < 480.0, "title {title:?}, Create {create:?}");
     snap(&mut h, "40-new-document");
     h.key_press(Key::Enter);
     h.run_steps(2);
     assert_eq!(doc_size(&h), (1080, 1080));
     assert_eq!(h.state().shell.tab().unwrap().title, "Untitled 1.png");
+    // It is in "Recent" now, and the window opens there: a click takes its settings.
+    assert_eq!(h.state().shell.recent_docs.items().len(), 1);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::N);
+    h.run_steps(2);
+    let d = h.state().shell.new_dialog.as_ref().unwrap();
+    assert_eq!(d.group, gc_app::ui::new_doc::RECENT);
+    h.state_mut().shell.new_dialog.as_mut().unwrap().w = 64;
+    h.get_by_label("Untitled").click();
+    h.run_steps(2);
+    assert_eq!(h.state().shell.new_dialog.as_ref().unwrap().w, 1080);
+    assert!(h.query_by_label_contains("1080×1080 · White").is_some());
+    snap(&mut h, "41-new-document-recent");
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    assert!(h.state().shell.new_dialog.is_none());
     h.state_mut().shell.close_tab(0);
     h.state_mut().shell.add_tab(sample_tab());
     settle(&mut h);
@@ -3308,6 +3806,23 @@ fn quit_asks_about_unsaved_changes() {
     h.run_steps(2);
     assert!(h.state().shell.quit_ok);
     assert!(h.state_mut().shell.allow_quit());
+    // Save — a document that has its file is written there, then the window closes.
+    let file = out_dir().join("quit-save.gcraft");
+    let _ = std::fs::remove_file(&file);
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    h.state_mut().shell.tabs[0].path = Some(file.clone());
+    h.state_mut().shell.tabs[0].dirty = true;
+    assert!(!h.state_mut().shell.allow_quit());
+    h.run_steps(2);
+    assert!(h.query_by_label("Save as…").is_some());
+    h.get_by_label("Save").click();
+    h.run_steps(2);
+    assert!(file.exists());
+    assert!(!h.state().shell.tabs[0].dirty);
+    assert!(h.state().shell.quit_ok);
 }
 
 #[test]
@@ -3451,7 +3966,7 @@ fn particles_taken_apart_are_picked_dragged_and_hidden() {
     assert_eq!(h.state().shell.obj_pick, None);
     // The hidden one is listed and comes back on its own, picked again.
     h.run_steps(2);
-    let back = format!("👁 {}", hit.i);
+    let back = format!("{} {}", gc_app::ui::icons::EYE, hit.i);
     scroll_to(&mut h, &back, egui::pos2(1240.0, 300.0), 530.0);
     h.get_by_label(&back).click();
     h.run_steps(3);
@@ -4052,4 +4567,938 @@ fn effect_layers_move_with_the_move_tool_and_their_position_animates() {
     assert!(q > 0.0 && q < 0.5, "{q}");
     settle(&mut h);
     snap(&mut h, "59-effect-position");
+}
+
+#[test]
+fn an_effect_dropped_on_a_picture_acts_on_it_alone() {
+    use egui_kittest::kittest::Queryable;
+    use gc_app::ui::Panel;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    let bg: Image = (*sample_tab_sized(960, 640).doc.source).clone();
+    let mut t = DocTab::new(Document::new(bg.clone()), "picture-filters.png");
+    // A round picture in the middle, and an effect above it that acts on everything.
+    let disc = Image::from_fn(360, 360, |x, y| {
+        let d = ((x as f32 - 180.0).powi(2) + (y as f32 - 180.0).powi(2)).sqrt();
+        let v = (255.0 * (1.0 - d / 180.0)).clamp(0.0, 255.0) as u8;
+        image::Rgba([240, v, 255 - v / 2, if d < 180.0 { 255 } else { 0 }])
+    });
+    let pic = t.place_image(disc, "Disc");
+    let fx = t.add_effect("atkinson");
+    t.doc.find_mut(fx).unwrap().name = "Dither".into();
+    h.state_mut().shell.add_tab(t);
+    gc_app::ui::close_panel(&mut h.state_mut().dock, Panel::Inspector);
+    settle(&mut h);
+    show_panel(&mut h, Panel::Layers);
+    h.run_steps(2);
+
+    let from = h.get_by_label("Dither").rect().center();
+    let to = h.get_by_label("Disc").rect().center();
+    drag(&mut h, from, to);
+    settle(&mut h);
+    let doc = h.state().shell.tab().unwrap().doc.clone();
+    assert_eq!(doc.layers.len(), 1, "the effect went into the picture");
+    assert_eq!(doc.find(pic).unwrap().filters[0].id, fx);
+    // The photo around the disc is as it was; the disc is dithered.
+    let img = gc_algos::Renderer::new(1 << 30).render(&doc).image;
+    assert_eq!(img.get_pixel(20, 20), bg.get_pixel(20, 20));
+    let inside: std::collections::HashSet<_> = (460..500)
+        .flat_map(|x| (300..340).map(move |y| (x, y)))
+        .map(|(x, y)| img.get_pixel(x, y).0)
+        .collect();
+    assert!(inside.len() <= 2, "1-bit inside the disc: {inside:?}");
+    // The effect is listed under its picture.
+    let (r_pic, r_fx) = (
+        h.get_by_label("Disc").rect(),
+        h.get_by_label("Dither").rect(),
+    );
+    assert!(r_fx.top() > r_pic.top() && r_fx.left() >= r_pic.left());
+    snap(&mut h, "62-picture-filters");
+    // In the inspector: the effects act on the picture alone or on the whole canvas.
+    h.state_mut().dock = gc_app::ui::default_dock();
+    h.state_mut().shell.with_tab(|t| t.selected = Some(pic));
+    settle(&mut h);
+    let steps = h.state().shell.tab().unwrap().history.position();
+    assert!(
+        !h.state()
+            .shell
+            .tab()
+            .unwrap()
+            .doc
+            .find(pic)
+            .unwrap()
+            .filters_everywhere
+    );
+    h.get_by_label("Whole canvas").click();
+    settle(&mut h);
+    let t = h.state().shell.tab().unwrap();
+    assert!(t.doc.find(pic).unwrap().filters_everywhere);
+    assert_eq!(t.history.position(), steps + 1);
+    snap(&mut h, "62-picture-filters-canvas");
+}
+
+#[test]
+fn the_background_becomes_a_photo_layer_with_a_click_or_a_dropped_effect() {
+    use egui_kittest::kittest::Queryable;
+    use gc_app::ui::Panel;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    let bg: Image = (*sample_tab_sized(480, 320).doc.source).clone();
+    let mut t = DocTab::new(Document::new(bg.clone()), "bg.png");
+    let fx = t.add_effect("atkinson");
+    t.doc.find_mut(fx).unwrap().name = "Dither".into();
+    h.state_mut().shell.add_tab(t);
+    gc_app::ui::close_panel(&mut h.state_mut().dock, Panel::Inspector);
+    settle(&mut h);
+    show_panel(&mut h, Panel::Layers);
+    h.run_steps(2);
+    let from = h.get_by_label("Dither").rect().center();
+    let to = h.get_by_label_contains("Background").rect().center();
+    drag(&mut h, from, to);
+    h.run_steps(2);
+    let doc = h.state().shell.tab().unwrap().doc.clone();
+    assert_eq!(doc.layers.len(), 1);
+    assert_eq!(doc.layers[0].name, "Photo");
+    assert_eq!(
+        doc.layers[0]
+            .filters
+            .iter()
+            .map(|l| l.id)
+            .collect::<Vec<_>>(),
+        [fx]
+    );
+    assert!(doc.source.pixels().all(|p| p[3] == 0));
+    // A click on the (now transparent) background only explains.
+    h.get_by_label_contains("Background").click();
+    h.run_steps(2);
+    assert_eq!(h.state().shell.tab().unwrap().doc.layers.len(), 1);
+}
+
+#[test]
+fn a_transformed_photo_keeps_what_goes_past_the_canvas() {
+    use egui::{Key, Modifiers};
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    let bg: Image = (*sample_tab_sized(480, 320).doc.source).clone();
+    h.state_mut()
+        .shell
+        .add_tab(DocTab::new(Document::new(bg), "photo.png"));
+    settle(&mut h);
+    {
+        // Small enough that there is room around the picture to turn it.
+        let t = h.state_mut().shell.tabs.last_mut().unwrap();
+        t.view.zoom = 1.0;
+        t.view.fitted_to = None;
+        t.view.fit_pending = false;
+    }
+    h.run_steps(2);
+    // Ctrl+T without a layer: the photo becomes a layer and is transformed as one.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::T);
+    h.run_steps(2);
+    assert!(h.state().shell.xform.is_some());
+    let t = h.state().shell.tab().unwrap();
+    assert_eq!(t.doc.layers.len(), 1);
+    // A rotation (dragging outside the box), Enter.
+    let outside = doc_to_screen(&h, [560.0, 40.0]);
+    drag(&mut h, outside, outside + egui::vec2(0.0, 140.0));
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+    let t = h.state().shell.tab().unwrap();
+    let gc_core::LayerKind::Image(im) = &t.doc.layers[0].kind else {
+        panic!("an image layer")
+    };
+    // The turned photo is larger than the canvas and reaches past it: nothing was cut.
+    assert!(
+        im.image.width() > 480 && im.image.height() > 320,
+        "{}×{}",
+        im.image.width(),
+        im.image.height()
+    );
+    assert!(im.x < 0 && im.y < 0, "{},{}", im.x, im.y);
+    // What is past the canvas stays in view, faintly.
+    settle(&mut h);
+    snap(&mut h, "63-beyond-canvas");
+    // Undo brings the photo back as it was (two steps: the layer, the transform).
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run_steps(2);
+    let t = h.state().shell.tab().unwrap();
+    assert!(t.doc.layers.is_empty() && t.doc.source.get_pixel(0, 0)[3] == 255);
+}
+
+#[test]
+fn a_selection_can_start_past_the_picture_and_a_click_there_drops_it() {
+    use gc_app::selection::Shape;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    {
+        let t = h.state_mut().shell.tabs.last_mut().unwrap();
+        t.view.zoom = 0.5;
+        t.view.fitted_to = None;
+        t.view.fit_pending = false;
+    }
+    h.run_steps(2);
+    h.state_mut().shell.tool = gc_app::Tool::RectSelect;
+    // From above-left of the picture into it: the frame stops at the picture's edges.
+    let (a, b) = (
+        doc_to_screen(&h, [-60.0, -60.0]),
+        doc_to_screen(&h, [300.0, 200.0]),
+    );
+    drag(&mut h, a, b);
+    let sel = h.state().shell.tab().unwrap().selection.clone();
+    let Some(Shape::Rect { a, b }) = sel.map(|s| s.shape) else {
+        panic!("a frame")
+    };
+    let lo = [a[0].min(b[0]), a[1].min(b[1])];
+    let hi = [a[0].max(b[0]), a[1].max(b[1])];
+    assert!(
+        lo == [0.0, 0.0] && (hi[0] - 300.0).abs() < 3.0 && (hi[1] - 200.0).abs() < 3.0,
+        "{lo:?} {hi:?}"
+    );
+    // A frame drawn wholly beside the picture selects nothing.
+    let (a, b) = (
+        doc_to_screen(&h, [-200.0, 100.0]),
+        doc_to_screen(&h, [-40.0, 300.0]),
+    );
+    drag(&mut h, a, b);
+    assert!(h.state().shell.tab().unwrap().selection.is_none());
+    // With the move tool, a click past the picture drops the selection too.
+    let (a, b) = (
+        doc_to_screen(&h, [100.0, 100.0]),
+        doc_to_screen(&h, [300.0, 200.0]),
+    );
+    drag(&mut h, a, b);
+    assert!(h.state().shell.tab().unwrap().selection.is_some());
+    h.state_mut().shell.tool = gc_app::Tool::Move;
+    let past = doc_to_screen(&h, [-80.0, 300.0]);
+    click(&mut h, past);
+    assert!(h.state().shell.tab().unwrap().selection.is_none());
+}
+
+#[test]
+fn shapes_eyedropper_bucket_and_a_colour_layer() {
+    use gc_app::ui::shapes::ShapeKind;
+    use gc_core::LayerKind;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    let grey = Image::from_pixel(960, 640, image::Rgba([90, 90, 90, 255]));
+    h.state_mut()
+        .shell
+        .add_tab(DocTab::new(Document::new(grey), "plain.png"));
+    settle(&mut h);
+    {
+        let t = h.state_mut().shell.tabs.last_mut().unwrap();
+        t.view.zoom = 0.5;
+        t.view.fitted_to = None;
+        t.view.fit_pending = false;
+    }
+    h.run_steps(2);
+    let green = gc_palette::Rgb(10, 200, 30);
+    h.state_mut().shell.color = green;
+    // A rectangle: a filled path layer of the current colour.
+    h.state_mut().shell.tool = gc_app::Tool::Shape;
+    let (a, b) = (
+        doc_to_screen(&h, [100.0, 100.0]),
+        doc_to_screen(&h, [300.0, 200.0]),
+    );
+    drag(&mut h, a, b);
+    let path = |h: &Harness<'static, GlitchApp>| {
+        let t = h.state().shell.tab().unwrap();
+        match &t.doc.find(t.selected.unwrap()).unwrap().kind {
+            LayerKind::Path(p) => (**p).clone(),
+            k => panic!("not a path: {k:?}"),
+        }
+    };
+    let p = path(&h);
+    assert_eq!((p.nodes.len(), p.fill, p.stroke), (4, Some(green), None));
+    // A star with five rays, an outlined ellipse.
+    h.state_mut().shell.shape.kind = ShapeKind::Star;
+    let (a, b) = (
+        doc_to_screen(&h, [500.0, 100.0]),
+        doc_to_screen(&h, [700.0, 300.0]),
+    );
+    drag(&mut h, a, b);
+    assert_eq!(path(&h).nodes.len(), 10);
+    h.state_mut().shell.shape.kind = ShapeKind::Ellipse;
+    h.state_mut().shell.shape.stroke = true;
+    let (a, b) = (
+        doc_to_screen(&h, [100.0, 400.0]),
+        doc_to_screen(&h, [300.0, 600.0]),
+    );
+    drag(&mut h, a, b);
+    let p = path(&h);
+    assert!(p.nodes.len() == 4 && p.stroke == Some(green) && p.fill == Some(green));
+    settle(&mut h);
+    snap(&mut h, "64-shapes");
+    // The eyedropper takes the rectangle's colour back after another one was chosen.
+    h.state_mut().shell.color = gc_palette::Rgb(0, 0, 0);
+    h.state_mut().shell.tool = gc_app::Tool::Eyedropper;
+    let inside = doc_to_screen(&h, [200.0, 150.0]);
+    click(&mut h, inside);
+    assert_eq!(h.state().shell.color, green);
+    // The bucket with no picture layer selected: the rectangle's area on a new layer.
+    let n = h.state().shell.tab().unwrap().doc.layers.len();
+    h.state_mut().shell.with_tab(|t| t.selected = None);
+    h.state_mut().shell.color = gc_palette::Rgb(255, 0, 0);
+    h.state_mut().shell.tool = gc_app::Tool::Bucket;
+    click(&mut h, inside);
+    let fill = |h: &Harness<'static, GlitchApp>, x: u32, y: u32| {
+        let t = h.state().shell.tab().unwrap();
+        match &t.doc.find(t.selected.unwrap()).unwrap().kind {
+            LayerKind::Image(im) => im.image.get_pixel(x, y).0,
+            k => panic!("not a picture: {k:?}"),
+        }
+    };
+    assert_eq!(h.state().shell.tab().unwrap().doc.layers.len(), n + 1);
+    assert_eq!(fill(&h, 200, 150), [255, 0, 0, 255]);
+    assert_eq!(fill(&h, 50, 50)[3], 0, "only the rectangle is filled");
+    // On the selected picture layer the bucket paints in place.
+    h.state_mut().shell.color = gc_palette::Rgb(0, 0, 255);
+    click(&mut h, inside);
+    assert_eq!(h.state().shell.tab().unwrap().doc.layers.len(), n + 1);
+    assert_eq!(fill(&h, 200, 150), [0, 0, 255, 255]);
+    // A colour layer covers the whole picture with the current colour.
+    h.state_mut().shell.add_color_layer();
+    let p = path(&h);
+    assert_eq!(
+        (p.nodes[2].p, p.fill),
+        ([960.0, 640.0], Some(gc_palette::Rgb(0, 0, 255)))
+    );
+}
+
+fn right_click_at(h: &mut Harness<'static, GlitchApp>, p: egui::Pos2) {
+    use egui::{Event, Modifiers, PointerButton};
+    h.event(Event::PointerMoved(p));
+    h.run_steps(1);
+    for pressed in [true, false] {
+        h.event(Event::PointerButton {
+            pos: p,
+            button: PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        h.run_steps(1);
+    }
+    h.run_steps(2);
+}
+
+/// The picture layer named `name` of the active document.
+fn picture<'a>(
+    h: &'a Harness<'static, GlitchApp>,
+    id: gc_core::LayerId,
+) -> &'a gc_core::ImageLayer {
+    match &h.state().shell.tab().unwrap().doc.find(id).unwrap().kind {
+        gc_core::LayerKind::Image(im) => im,
+        k => panic!("not a picture: {k:?}"),
+    }
+}
+
+/// The scene from a bug report: an empty canvas, a colour layer, a pasted cut-out picture —
+/// then what a Photoshop user does with it: library previews, turn and flip, select and
+/// delete, copy to a new layer, erase, the Select menu, limiting an effect to the picture.
+#[test]
+fn photoshop_style_editing_of_a_pasted_picture() {
+    use egui_kittest::kittest::Queryable;
+    use gc_app::selection::{SelOp, Shape};
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    let blank = DocTab::new(Document::new(Image::new(800, 600)), "poster.png");
+    h.state_mut().shell.add_tab(blank);
+    h.state_mut().shell.color = gc_palette::Rgb(240, 140, 0);
+    h.state_mut().shell.add_color_layer();
+    let cut = Image::from_fn(300, 300, |x, y| {
+        let (dx, dy) = (x as f32 - 150.0, y as f32 - 150.0);
+        let a = if dx * dx + dy * dy < 120.0 * 120.0 {
+            255
+        } else {
+            0
+        };
+        image::Rgba([(x * 255 / 300) as u8, 180, 200, a])
+    });
+    h.state_mut().shell.paste_image(cut, None);
+    let pic = h.state().shell.tab().unwrap().selected.unwrap();
+    settle(&mut h);
+
+    // 1. Library previews show the effect on what is on the canvas, not on the empty photo.
+    let ascii_cat = gc_algos::get("ascii").unwrap().meta().category;
+    h.state_mut().shell.effects_cat = Some(ascii_cat);
+    h.state_mut()
+        .shell
+        .open_library(gc_app::ui::library::LibTab::Effects);
+    settle(&mut h);
+    settle(&mut h);
+    snap(&mut h, "ps-01-library-previews");
+    let label = h.get_all_by_label("ASCII").next().unwrap().rect();
+    let shot = h.render().unwrap();
+    let ppp = h.ctx.pixels_per_point();
+    let (mut sum, mut n) = (0u64, 0u64);
+    for y in ((label.top() - 70.0) * ppp) as u32..((label.top() - 10.0) * ppp) as u32 {
+        for x in ((label.left() + 10.0) * ppp) as u32..((label.right() - 10.0) * ppp) as u32 {
+            let p = shot.get_pixel(x, y);
+            sum += p[0] as u64 + p[1] as u64;
+            n += 2;
+        }
+    }
+    assert!(
+        sum / n.max(1) > 40,
+        "the ASCII preview is dark: {}",
+        sum / n.max(1)
+    );
+    h.key_press(egui::Key::Escape);
+    h.state_mut().shell.library_open = false;
+    h.run_steps(2);
+
+    // 2. A turned picture keeps its outline; the Move box follows it.
+    h.state_mut().shell.with_tab(|t| {
+        t.selected = Some(pic);
+        assert!(t.rotate_layers(30.0));
+    });
+    assert!(picture(&h, pic).frame.is_some());
+    h.state_mut().shell.tool = gc_app::Tool::Move;
+    settle(&mut h);
+    snap(&mut h, "ps-02-turned-outline");
+    // Ctrl+T starts from the turned box, not from the square around it.
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::T);
+    h.run_steps(2);
+    let x = h.state().shell.xform.as_ref().expect("free transform");
+    assert!((x.frame.angle - 30.0).abs() < 0.5, "{}", x.frame.angle);
+    assert!((x.frame.half[0] - 150.0).abs() < 1.0, "{:?}", x.frame.half);
+    snap(&mut h, "ps-02b-transform-box");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert!(h.state().shell.xform.is_none());
+
+    // 3. Right click on the canvas → Flip horizontal: the outline turns the other way.
+    let centre = canvas_screen(&h, [400.0, 300.0]);
+    right_click_at(&mut h, centre);
+    snap(&mut h, "ps-03-canvas-menu");
+    h.get_by_label_contains("Flip horizontal").click();
+    h.run_steps(2);
+    let f = gc_core::free::Frame::from_corners(picture(&h, pic).corners());
+    assert!(
+        (f.angle.rem_euclid(360.0) - 150.0).abs() < 0.5 || (f.angle + 30.0).abs() < 0.5,
+        "angle {}",
+        f.angle
+    );
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_steps(2);
+    assert_eq!(picture(&h, pic).frame, None, "both undone");
+
+    // 4. A rectangle over the left half of the picture, then Delete: those pixels go, the layer stays.
+    h.state_mut().shell.tool = gc_app::Tool::RectSelect;
+    let (a, b) = (
+        canvas_screen(&h, [200.0, 100.0]),
+        canvas_screen(&h, [400.0, 500.0]),
+    );
+    drag(&mut h, a, b);
+    assert!(h.state().shell.tab().unwrap().selection.is_some());
+    let layers = h.state().shell.tab().unwrap().doc.layers.len();
+    h.key_press(egui::Key::Delete);
+    h.run_steps(2);
+    let im = picture(&h, pic);
+    let at = |im: &gc_core::ImageLayer, dx: i32, dy: i32| {
+        im.image.get_pixel((dx - im.x) as u32, (dy - im.y) as u32)[3]
+    };
+    assert_eq!((at(im, 350, 300), at(im, 450, 300)), (0, 255));
+    assert_eq!(h.state().shell.tab().unwrap().doc.layers.len(), layers);
+    settle(&mut h);
+    snap(&mut h, "ps-04-delete-selection");
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_steps(2);
+    assert_eq!(at(picture(&h, pic), 350, 300), 255);
+
+    // 5. Ctrl+J with the selection: a new layer with just that part.
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::J);
+    h.run_steps(2);
+    let t = h.state().shell.tab().unwrap();
+    let copy = t.selected.unwrap();
+    assert_ne!(copy, pic);
+    assert_eq!(t.doc.find(copy).unwrap().name, "Layer via copy");
+    let im = picture(&h, copy);
+    assert_eq!((im.x, im.y, im.image.dimensions()), (200, 100, (200, 400)));
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_steps(2);
+
+    // 6. Selection modes: subtract a smaller rectangle with the options bar button.
+    h.get_by_label("Subtract from selection (Alt)").click();
+    h.run_steps(1);
+    assert_eq!(h.state().shell.sel_mode, SelOp::Subtract);
+    let (a, b) = (
+        canvas_screen(&h, [250.0, 200.0]),
+        canvas_screen(&h, [350.0, 300.0]),
+    );
+    drag(&mut h, a, b);
+    let m = h
+        .state()
+        .shell
+        .tab()
+        .unwrap()
+        .selection
+        .as_ref()
+        .unwrap()
+        .mask(800, 600);
+    assert_eq!((m.get(220, 150), m.get(300, 250)), (255, 0));
+    assert!(matches!(
+        h.state()
+            .shell
+            .tab()
+            .unwrap()
+            .selection
+            .as_ref()
+            .unwrap()
+            .shape,
+        Shape::Pixels(_)
+    ));
+    h.get_by_label("New selection").click();
+    h.run_steps(1);
+
+    // 7. The Select menu in the menu bar.
+    h.get_by_label("Select").click();
+    h.run_steps(2);
+    snap(&mut h, "ps-05-select-menu");
+    h.get_by_label_contains("Deselect").click();
+    h.run_steps(2);
+    assert!(h.state().shell.tab().unwrap().selection.is_none());
+    h.get_by_label("Select").click();
+    h.run_steps(2);
+    h.get_by_label_contains("Layer pixels").click();
+    h.run_steps(2);
+    let m = h
+        .state()
+        .shell
+        .tab()
+        .unwrap()
+        .selection
+        .as_ref()
+        .unwrap()
+        .mask(800, 600);
+    // The pasted circle (radius 120 at the canvas centre): inside yes, its square corner no.
+    assert_eq!((m.get(400, 300), m.get(260, 160)), (255, 0));
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::D);
+    h.run_steps(1);
+
+    // 8. The eraser takes pixels off the picture (one history step).
+    h.state_mut().shell.tool = gc_app::Tool::Eraser;
+    h.state_mut().shell.brush.radius = 10.0;
+    h.state_mut().shell.brush.hardness = 1.0;
+    let steps = h.state().shell.tab().unwrap().history.position();
+    let (a, b) = (
+        canvas_screen(&h, [330.0, 300.0]),
+        canvas_screen(&h, [470.0, 300.0]),
+    );
+    drag(&mut h, a, b);
+    let t = h.state().shell.tab().unwrap();
+    assert_eq!(t.history.position(), steps + 1);
+    assert!(
+        t.doc.find(pic).unwrap().mask.is_none(),
+        "pixels, not a mask"
+    );
+    assert_eq!(at(picture(&h, pic), 400, 300), 0);
+    assert_eq!(at(picture(&h, pic), 400, 250), 255);
+    settle(&mut h);
+    snap(&mut h, "ps-06-eraser");
+
+    // 9. An effect above the picture limited to it in the Inspector: the colour around stays.
+    h.state_mut().shell.tool = gc_app::Tool::Move;
+    h.state_mut().shell.with_tab(|t| {
+        t.selected = Some(pic);
+        t.add_effect("thermal");
+    });
+    h.state_mut().shell.focus_panel = Some(gc_app::ui::Panel::Inspector);
+    settle(&mut h);
+    let corner = |h: &mut Harness<'static, GlitchApp>| {
+        let t = h.state().shell.tab().unwrap().doc.clone();
+        gc_algos::Renderer::new(1 << 28)
+            .render(&t)
+            .image
+            .get_pixel(20, 20)
+            .0
+    };
+    assert_ne!(
+        corner(&mut h),
+        [240, 140, 0, 255],
+        "on everything below at first"
+    );
+    snap(&mut h, "ps-07a-effect-inspector");
+    // The "Applies to" list is the second one in the Inspector, under the blend mode.
+    let mut combos: Vec<_> = h
+        .query_all_by_role(egui::accesskit::Role::ComboBox)
+        .filter(|n| n.rect().left() > 1100.0)
+        .map(|n| n.rect())
+        .collect();
+    combos.sort_by(|a, b| a.top().total_cmp(&b.top()));
+    click(&mut h, combos[1].center());
+    h.run_steps(2);
+    h.get_by_label_contains("Only Pasted").click();
+    h.run_steps(2);
+    let fx = h.state().shell.tab().unwrap().selected.unwrap();
+    assert_eq!(
+        h.state().shell.tab().unwrap().scope(fx),
+        Some((gc_app::edit_ops::Scope::Picture, pic))
+    );
+    assert_eq!(corner(&mut h), [240, 140, 0, 255]);
+    settle(&mut h);
+    snap(&mut h, "ps-07-effect-on-picture");
+}
+
+#[test]
+fn tone_bands_are_split_distributed_reversed_and_dragged() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    let id = h
+        .state_mut()
+        .shell
+        .tab_mut()
+        .unwrap()
+        .add_effect("tone-shapes");
+    show_panel(&mut h, gc_app::ui::Panel::Inspector);
+    settle(&mut h);
+    let bands = |h: &Harness<'static, GlitchApp>| match &h
+        .state()
+        .shell
+        .tab()
+        .unwrap()
+        .doc
+        .find(id)
+        .unwrap()
+        .kind
+    {
+        gc_core::LayerKind::Effect(e) => gc_core::bands::parse(e.params.text("bands")),
+        _ => panic!("not an effect"),
+    };
+    let starts = |b: &[gc_core::bands::Band]| b.iter().map(|x| x.start).collect::<Vec<_>>();
+    let n0 = bands(&h).len();
+    scroll_to(&mut h, "Distribute", egui::pos2(1240.0, 300.0), 530.0);
+    // The second band is picked at first; splitting it adds one more.
+    h.get_by_label("Split").click();
+    h.run_steps(2);
+    assert_eq!(bands(&h).len(), n0 + 1);
+    h.get_by_label("Distribute").click();
+    h.run_steps(2);
+    assert_eq!(starts(&bands(&h)), [0, 43, 85, 128, 171, 213]);
+    let before = bands(&h);
+    h.get_by_label("Reverse").click();
+    h.run_steps(2);
+    let after = bands(&h);
+    assert_eq!(after[0].shape, before[before.len() - 1].shape);
+    assert_eq!(starts(&after), starts(&before));
+    // Dragging the boundary at tone 85 to about 110.
+    let bar = h
+        .get_by_label("Drag a boundary to move it; click a band to pick it.")
+        .rect();
+    let x_of = |tone: f32| bar.left() + bar.width() * tone / 256.0;
+    let y = bar.center().y;
+    drag(
+        &mut h,
+        egui::pos2(x_of(85.0), y),
+        egui::pos2(x_of(110.0), y),
+    );
+    let moved = bands(&h)[2].start;
+    assert!((108..=112).contains(&moved), "{moved}");
+    // A click picks the band under it.
+    click_at(&mut h, egui::pos2(x_of(240.0), y));
+    h.run_steps(2);
+    h.get_by_label("Band 6: tones 213–255");
+    settle(&mut h);
+    snap(&mut h, "65-tone-bands");
+}
+
+/// With the pencil (or a brush) the mouse turns into the tool's outline on the canvas, but a
+/// window over the canvas keeps the mouse and gets no outline.
+#[test]
+fn a_window_over_the_canvas_keeps_the_mouse() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    h.state_mut().shell.tool = gc_app::Tool::Pencil;
+    let cursor = |h: &mut Harness<'static, GlitchApp>, at: egui::Pos2| {
+        h.event(egui::Event::PointerMoved(at));
+        h.run_steps(2);
+        h.output().platform_output.cursor_icon
+    };
+    let (w, hh) = (1440.0, 900.0);
+    let middle = egui::pos2(w * 0.4, hh * 0.5);
+    assert_eq!(
+        cursor(&mut h, middle),
+        egui::CursorIcon::None,
+        "the pencil square"
+    );
+    h.state_mut().shell.new_dialog = Some(gc_app::ui::new_doc::NewDialog::default());
+    h.run_steps(2);
+    // An empty part of the window: under the templates, above the buttons.
+    let pin = h.get_by_label("Tall pin 2:3").rect();
+    let create = h.get_by_label("Create").rect();
+    let over = egui::pos2(pin.center().x, (pin.bottom() + create.top()) / 2.0);
+    assert_ne!(
+        cursor(&mut h, over),
+        egui::CursorIcon::None,
+        "over the window"
+    );
+}
+
+/// Enter that ends typing a number in the New Document window does not create the document.
+#[test]
+fn enter_in_a_number_field_of_a_new_document_does_not_create_it() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.new_dialog = Some(gc_app::ui::new_doc::NewDialog::default());
+    h.run_steps(2);
+    let tabs = h.state().shell.tabs.len();
+    let width = spin(&h, "Width", 1080.0).rect().center();
+    click_at(&mut h, width);
+    h.run_steps(1);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.event(egui::Event::Text("1920".into()));
+    h.run_steps(1);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    let d = h.state().shell.new_dialog.as_ref().expect("still open");
+    assert_eq!(d.w, 1920);
+    assert_eq!(h.state().shell.tabs.len(), tabs);
+    // With nothing being typed Enter creates it.
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    assert!(h.state().shell.new_dialog.is_none());
+    assert_eq!(h.state().shell.tabs.len(), tabs + 1);
+}
+
+/// The tools panel: a tool dragged onto another makes a group (one button, the picked tool
+/// on it), right-click opens the group, a shortcut shows its tool, dragging between buttons
+/// moves a tool, and the panel can be reset.
+#[test]
+fn tools_move_and_group_on_the_panel() {
+    use egui::Key;
+    use egui_kittest::kittest::Queryable;
+    use gc_app::Tool;
+    use gc_app::ui::icons;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    // A tool's button on the panel (the left column), if it shows there.
+    let on_panel = |h: &Harness<'static, GlitchApp>, icon: &str| {
+        h.query_all_by_label(icon)
+            .map(|n| n.rect())
+            .find(|r| r.right() < 50.0)
+    };
+    let pencil = on_panel(&h, icons::PENCIL).unwrap();
+    let paint = on_panel(&h, icons::BRUSH).unwrap();
+    drag(&mut h, pencil.center(), paint.center());
+    h.run_steps(2);
+    let face = |h: &Harness<'static, GlitchApp>, t: Tool| {
+        let l = &h.state().shell.toolbar;
+        let (b, s, _) = l.find(t).unwrap();
+        (l.blocks[b][s].tools.clone(), l.blocks[b][s].shown())
+    };
+    assert_eq!(
+        face(&h, Tool::Paint),
+        (vec![Tool::Paint, Tool::Pencil], Tool::Pencil)
+    );
+    assert_eq!(h.state().shell.tool, Tool::Pencil);
+    assert!(
+        on_panel(&h, icons::BRUSH).is_none(),
+        "one button for the two"
+    );
+    // Right-click: the group's tools; the brush picked shows on the button.
+    let at = on_panel(&h, icons::PENCIL).unwrap().center();
+    right_click_at(&mut h, at);
+    snap(&mut h, "93-tool-group");
+    h.get_by_label_contains("Brush (B)").click();
+    h.run_steps(2);
+    assert_eq!(h.state().shell.tool, Tool::Paint);
+    assert_eq!(face(&h, Tool::Paint).1, Tool::Paint);
+    assert!(
+        h.query_by_label("Take out of the group").is_none(),
+        "closed"
+    );
+    // The pencil's shortcut shows the pencil there again.
+    h.key_press(Key::N);
+    h.run_steps(2);
+    assert_eq!(face(&h, Tool::Paint).1, Tool::Pencil);
+    // Between buttons: the eyedropper above "Move", at the top of the panel.
+    let mv = on_panel(&h, icons::MOVE).unwrap();
+    let eye = on_panel(&h, icons::EYEDROPPER).unwrap();
+    drag(
+        &mut h,
+        eye.center(),
+        mv.center() - egui::vec2(0.0, mv.height() * 0.4),
+    );
+    h.run_steps(2);
+    let first = h.state().shell.toolbar.blocks[0][0].shown();
+    assert_eq!(first, Tool::Eyedropper);
+    // A plain click still picks.
+    h.get_all_by_label(icons::MOVE)
+        .find(|n| n.rect().right() < 50.0)
+        .unwrap()
+        .click();
+    h.run_steps(2);
+    assert_eq!(h.state().shell.tool, Tool::Move);
+    // Take the pencil out of the group, then reset the panel.
+    h.key_press(Key::N);
+    h.run_steps(2);
+    let at = on_panel(&h, icons::PENCIL).unwrap().center();
+    right_click_at(&mut h, at);
+    h.get_by_label("Take out of the group").click();
+    h.run_steps(2);
+    assert_eq!(face(&h, Tool::Pencil).0, vec![Tool::Pencil]);
+    let at = on_panel(&h, icons::MOVE).unwrap().center();
+    right_click_at(&mut h, at);
+    h.get_by_label("Reset the tools panel").click();
+    h.run_steps(2);
+    assert_eq!(h.state().shell.toolbar, gc_app::toolbar::Layout::default());
+}
+
+#[test]
+fn settings_sections_change_the_app_and_reset_all_undoes_them() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    // The wheel zooms the canvas as it comes.
+    let at = canvas_screen(&h, [480.0, 320.0]);
+    let wheel = |h: &mut Harness<'static, GlitchApp>| {
+        h.event(egui::Event::PointerMoved(at));
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, 60.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.run_steps(4);
+    };
+    let view = |h: &Harness<'static, GlitchApp>| {
+        let v = &h.state().shell.tab().unwrap().view;
+        (v.zoom, v.pan)
+    };
+    let (z0, p0) = view(&h);
+    wheel(&mut h);
+    let (z1, _) = view(&h);
+    assert!(z1 > z0 * 1.05, "the wheel zooms: {z0} → {z1}");
+
+    h.state_mut().shell.show_settings = true;
+    h.run_steps(4);
+    h.get_by_label("Canvas and work").click();
+    h.run_steps(2);
+    h.get_by_label("Scrolls").click();
+    h.run_steps(2);
+    snap(&mut h, "50b-settings-canvas");
+    assert!(!h.state().shell.prefs.wheel_zooms);
+    h.get_by_label("Performance").click();
+    h.run_steps(2);
+    h.get_by_label("Files").click();
+    h.run_steps(2);
+    h.get_by_label("Start from my own settings").click();
+    h.run_steps(2);
+    snap(&mut h, "50c-settings-files");
+    assert!(h.state().shell.prefs.new_doc.is_some());
+    h.get_by_label("Interface").click();
+    h.run_steps(2);
+    h.get_by_label("Show tips in the status bar").click();
+    h.run_steps(2);
+    assert!(!h.state().shell.prefs.tips);
+    h.state_mut().shell.show_settings = false;
+    h.run_steps(2);
+    // Now the wheel scrolls: the zoom stays, the picture moves.
+    let (z2, p2) = view(&h);
+    wheel(&mut h);
+    let (z3, p3) = view(&h);
+    assert_eq!(z2, z3);
+    assert!(
+        (p3.y - p2.y).abs() > 10.0,
+        "the wheel scrolls: {p2:?} → {p3:?}"
+    );
+    let _ = p0;
+
+    // Undo depth and the quick preview size come into force at once.
+    {
+        let s = &mut h.state_mut().shell;
+        s.prefs.undo_steps = 25;
+        s.prefs.preview_mpx = 1.0;
+    }
+    let ctx = h.ctx.clone();
+    h.state_mut().shell.apply_prefs(&ctx);
+    assert_eq!(h.state().shell.tab().unwrap().history.limit(), 25);
+    // Documents opened later keep as many steps.
+    h.state_mut().shell.add_tab(sample_tab());
+    assert_eq!(h.state().shell.tab().unwrap().history.limit(), 25);
+    assert_eq!(h.state().shell.preview_px(), 1_000_000);
+
+    h.state_mut().shell.show_settings = true;
+    h.run_steps(2);
+    h.get_by_label("Reset all").click();
+    h.run_steps(2);
+    let s = &h.state().shell;
+    assert_eq!(s.prefs.lang, gc_app::settings::Settings::default().lang);
+    assert!(s.prefs.wheel_zooms && s.prefs.tips && s.prefs.new_doc.is_none());
+    assert_eq!(
+        s.tab().unwrap().history.limit(),
+        gc_app::state::HISTORY_LIMIT
+    );
+    assert_eq!(s.preview_px(), gc_app::worker::PREVIEW_PX);
+    assert!(s.settings_file.is_none(), "tests never write settings");
+}
+
+#[test]
+fn a_formula_effect_shows_its_mistake_and_names_its_sliders() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    let src = Image::from_fn(64, 48, |x, y| {
+        image::Rgba([(x * 4) as u8, (y * 5) as u8, 90, 255])
+    });
+    let mut tab = DocTab::new(Document::new(src.clone()), "f.png");
+    let fx = tab.add_effect(gc_algos::formula::ID);
+    h.state_mut().shell.add_tab(tab);
+    settle(&mut h);
+    // The example code works: no mistake, and the guide is there.
+    h.get_by_label("How to write a formula");
+    assert!(h.query_all_by_label_contains("Line ").next().is_none());
+
+    // Typed code with a mistake: shown under the code with its line, the picture stays.
+    let code = h.get_by_role(egui::accesskit::Role::MultilineTextInput);
+    code.focus();
+    h.run_steps(1);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.get_by_role(egui::accesskit::Role::MultilineTextInput)
+        .type_text("r = 1 - r\ng = q");
+    settle(&mut h);
+    h.get_by_label("⚠ Line 2: no name \"q\" (make one with let)");
+    snap(&mut h, "94-formula-mistake");
+    let shown = |h: &Harness<'static, GlitchApp>| {
+        let s = &h.state().shell;
+        s.renders[&s.tab().unwrap().uid].image.clone().unwrap()
+    };
+    assert_eq!(shown(&h).get_pixel(10, 10), src.get_pixel(10, 10));
+
+    // Fixed: the effect applies; named sliders show their names.
+    h.key_press(egui::Key::Backspace);
+    h.get_by_role(egui::accesskit::Role::MultilineTextInput)
+        .type_text("1 - g");
+    {
+        let t = h.state_mut().shell.tab_mut().unwrap();
+        let l = t.doc.find_mut(fx).unwrap();
+        let gc_core::LayerKind::Effect(e) = &mut l.kind else {
+            panic!("an effect")
+        };
+        e.params.set("sliders", "Strength, Size");
+        t.changed();
+    }
+    settle(&mut h);
+    assert!(h.query_all_by_label_contains("Line ").next().is_none());
+    let p = shown(&h).get_pixel(10, 10).0;
+    let s = src.get_pixel(10, 10).0;
+    assert_eq!(p, [255 - s[0], 255 - s[1], s[2], 255]);
+    h.get_by_label("Strength");
+    h.get_by_label("Size");
+    h.get_by_label("p3");
 }

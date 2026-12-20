@@ -14,5 +14,7 @@ serde_json.workspace = true
 ab_glyph.workspace = true
 epaint_default_fonts.workspace = true
 fontdb.workspace = true
+kurbo.workspace = true
+roxmltree.workspace = true
 
 [dev-dependencies]

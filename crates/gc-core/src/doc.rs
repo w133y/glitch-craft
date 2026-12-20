@@ -86,6 +86,29 @@ pub struct EffectInstance {
     /// Where the effect's result is drawn: moved and scaled about the canvas centre.
     #[serde(skip_serializing_if = "Place::is_identity")]
     pub place: Place,
+    /// Cells (pixels of several pixels, blocks, symbols) at the edge of a picture or mask.
+    #[serde(skip_serializing_if = "CellEdges::is_cut")]
+    pub cell_edges: CellEdges,
+}
+
+/// What an effect that draws in cells does with the cells at the edge of a picture or mask.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CellEdges {
+    /// Cut along the edge, as any layer is.
+    #[default]
+    Cut,
+    /// Whole cells, covered as much as their most covered spot; the picture's own edge shows
+    /// through them.
+    Soft,
+    /// Whole cells, opaque wherever the picture reaches them at all.
+    Solid,
+}
+
+impl CellEdges {
+    pub fn is_cut(&self) -> bool {
+        *self == Self::Cut
+    }
 }
 
 fn is_zero(v: &f32) -> bool {
@@ -161,6 +184,7 @@ impl EffectInstance {
             phase: 0.0,
             objects: crate::Objects::default(),
             place: Place::default(),
+            cell_edges: CellEdges::Cut,
         }
     }
 }
@@ -173,6 +197,42 @@ pub struct ImageLayer {
     pub image: crate::Shared<Image>,
     pub x: i32,
     pub y: i32,
+    /// The picture's own outline when it is turned or slanted: four corners clockwise from
+    /// its top left, in the layer's pixels (relative to `x`, `y`). `None` — the image's rectangle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<[[f32; 2]; 4]>,
+    /// Corner rounding 0–1 (of half the shorter side), as for a shape.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub round: f32,
+}
+
+impl ImageLayer {
+    /// The picture's outline in document pixels: four corners clockwise from its top left.
+    pub fn corners(&self) -> [[f32; 2]; 4] {
+        let (x, y) = (self.x as f32, self.y as f32);
+        match self.frame {
+            Some(f) => f.map(|p| [x + p[0], y + p[1]]),
+            None => {
+                let (w, h) = (self.image.width() as f32, self.image.height() as f32);
+                [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]
+            }
+        }
+    }
+
+    /// Set the outline from document-pixel corners (after `image`, `x`, `y` are set). When
+    /// they are just the image's rectangle (in any order: a flip or a quarter turn of the
+    /// pixels), `None` is stored.
+    pub fn set_corners(&mut self, c: [[f32; 2]; 4]) {
+        let (x, y) = (self.x as f32, self.y as f32);
+        let rel = c.map(|p| [p[0] - x, p[1] - y]);
+        let (w, h) = (self.image.width() as f32, self.image.height() as f32);
+        let rect = [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]];
+        let near =
+            |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 0.01 && (a[1] - b[1]).abs() < 0.01;
+        let same = rect.iter().all(|&r| rel.iter().any(|&p| near(p, r)));
+        let sane = rel.iter().flatten().all(|v| v.is_finite() && v.abs() < 1e7);
+        self.frame = (!same && sane).then_some(rel);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -224,6 +284,15 @@ pub struct Layer {
     /// keep theirs in `Motion::tracks`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tracks: Vec<crate::anim::Track>,
+    /// Effects and adjustments of a picture (image, text, shape) that act on it alone, bottom
+    /// to top; the Layers panel shows them under it. Rendered as an isolated group of the
+    /// picture and them (see [`expand_filters`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub filters: Vec<Layer>,
+    /// The filters act on the whole canvas, empty pixels around the picture included;
+    /// otherwise (the default) only where the picture is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub filters_everywhere: bool,
 }
 
 fn one() -> f32 {
@@ -248,19 +317,44 @@ impl Layer {
             clip: false,
             style: None,
             tracks: Vec::new(),
+            filters: Vec::new(),
+            filters_everywhere: false,
         }
     }
 
+    pub fn is_group(&self) -> bool {
+        matches!(self.kind, LayerKind::Group { .. })
+    }
+
+    /// A picture that can have its own effects ([`Layer::filters`]).
+    pub fn takes_filters(&self) -> bool {
+        matches!(
+            self.kind,
+            LayerKind::Image(_) | LayerKind::Text(_) | LayerKind::Path(_)
+        )
+    }
+
+    /// An effect or adjustment: it can be one of a picture's filters.
+    pub fn is_filter(&self) -> bool {
+        matches!(self.kind, LayerKind::Effect(_) | LayerKind::Adjustment(_))
+    }
+
+    /// The layers nested in this one: a group's children, or a picture's filters (when it has
+    /// any — a picture without filters, like an effect, has none).
     pub fn children(&self) -> Option<&Vec<Layer>> {
         match &self.kind {
             LayerKind::Group { children, .. } => Some(children),
+            _ if !self.filters.is_empty() => Some(&self.filters),
             _ => None,
         }
     }
 
+    /// The list nested layers go into: a group's children, a picture's filters (even empty).
     pub fn children_mut(&mut self) -> Option<&mut Vec<Layer>> {
+        let takes = self.takes_filters();
         match &mut self.kind {
             LayerKind::Group { children, .. } => Some(children),
+            _ if takes || !self.filters.is_empty() => Some(&mut self.filters),
             _ => None,
         }
     }
@@ -333,7 +427,15 @@ impl Document {
                     out.push(l.clone());
                     return true;
                 }
-                if let Some(ch) = l.children() {
+                if !l.is_group() {
+                    // A filter's result is the picture with the filters up to it.
+                    if let Some(k) = l.filters.iter().position(|f| f.id == id) {
+                        let mut p = l.clone();
+                        p.filters.truncate(k + 1);
+                        out.push(p);
+                        return true;
+                    }
+                } else if let Some(ch) = l.children() {
                     let n = out.len();
                     if go(ch, id, out) {
                         return true;
@@ -447,6 +549,69 @@ impl Document {
     }
 }
 
+/// Pictures with filters as what they render as: an isolated group of the picture and its
+/// filters, with the picture's id, place in the blend and opacity, mask, style… (the picture
+/// inside keeps only its content and position). `None` if no layer here has filters.
+pub fn expand_filters(layers: &[Layer]) -> Option<Vec<Layer>> {
+    if layers.iter().all(|l| l.filters.is_empty() || l.is_group()) {
+        return None;
+    }
+    Some(
+        layers
+            .iter()
+            .map(|l| {
+                if l.filters.is_empty() || l.is_group() {
+                    return l.clone();
+                }
+                let mut pic = Layer::new(FILTERED_PICTURE | l.id, &l.name, l.kind.clone());
+                pic.tracks = l.tracks.clone();
+                let mut children = Vec::with_capacity(l.filters.len() + 1);
+                children.push(pic);
+                // Only on the picture: the filters are clipped to it.
+                children.extend(l.filters.iter().map(|f| Layer {
+                    clip: f.clip || !l.filters_everywhere,
+                    ..f.clone()
+                }));
+                Layer {
+                    kind: LayerKind::Group {
+                        children,
+                        isolated: true,
+                    },
+                    filters: Vec::new(),
+                    tracks: Vec::new(),
+                    ..l.clone_shallow()
+                }
+            })
+            .collect(),
+    )
+}
+
+/// The id bit of the picture inside an expanded picture with filters.
+pub const FILTERED_PICTURE: LayerId = 1 << 62;
+
+impl Layer {
+    /// The layer without its content (an adjustment) and filters: for building another
+    /// layer with its properties.
+    fn clone_shallow(&self) -> Layer {
+        Layer {
+            id: self.id,
+            name: self.name.clone(),
+            kind: LayerKind::Adjustment(Default::default()),
+            blend: self.blend,
+            opacity: self.opacity,
+            visible: self.visible,
+            mask: self.mask.clone(),
+            locked: self.locked,
+            falloff: self.falloff.clone(),
+            clip: self.clip,
+            style: self.style.clone(),
+            tracks: Vec::new(),
+            filters: Vec::new(),
+            filters_everywhere: self.filters_everywhere,
+        }
+    }
+}
+
 /// Parse layers one by one: a layer that does not parse is skipped with a warning.
 pub fn parse_layers(values: Vec<serde_json::Value>, warnings: &mut Vec<String>) -> Vec<Layer> {
     values
@@ -474,6 +639,45 @@ pub fn reassign_ids(layers: &mut [Layer], alloc: &mut dyn FnMut() -> LayerId) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pictures_filters_are_clipped_to_it_unless_they_take_the_whole_canvas() {
+        let mut pic = Layer::new(
+            1,
+            "photo",
+            LayerKind::Image(ImageLayer {
+                image: Image::new(2, 2).into(),
+                x: 0,
+                y: 0,
+                frame: None,
+                round: 0.0,
+            }),
+        );
+        pic.filters.push(Layer::new(
+            2,
+            "fx",
+            LayerKind::Effect(Box::new(EffectInstance::new("atkinson"))),
+        ));
+        let clips = |pic: &Layer| {
+            let out = expand_filters(std::slice::from_ref(pic)).expect("expanded");
+            let Some(ch) = out[0].children() else {
+                panic!("a group")
+            };
+            ch.iter().map(|l| l.clip).collect::<Vec<_>>()
+        };
+        assert_eq!(clips(&pic), [false, true]);
+        pic.filters_everywhere = true;
+        assert_eq!(clips(&pic), [false, false]);
+        // An older file without the field: only on the picture.
+        let json = serde_json::to_value(Layer {
+            filters_everywhere: false,
+            ..pic.clone()
+        })
+        .unwrap();
+        assert!(json.get("filters_everywhere").is_none());
+        let back: Layer = serde_json::from_value(json).unwrap();
+        assert!(!back.filters_everywhere);
+    }
 
     fn doc() -> Document {
         let mut d = Document::new(Image::new(4, 3));

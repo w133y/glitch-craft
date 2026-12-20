@@ -47,11 +47,19 @@ pub fn render(path: &Path) -> Option<Image> {
     let is_project = path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("gcraft"));
-    if !is_project {
+    let is_psd = gc_core::psd::is_psd_path(path);
+    let is_ora = gc_core::ora::is_ora_path(path);
+    if !is_project && !is_psd && !is_ora {
         return Some(fit(&image::open(path).ok()?.to_rgba8()));
     }
-    let f = std::fs::File::open(path).ok()?;
-    let (mut doc, _) = gc_core::project::load(std::io::BufReader::new(f)).ok()?;
+    let (mut doc, _) = if is_psd {
+        gc_core::psd::open(path).ok()?
+    } else if is_ora {
+        gc_core::ora::open(path).ok()?
+    } else {
+        let f = std::fs::File::open(path).ok()?;
+        gc_core::project::load(std::io::BufReader::new(f)).ok()?
+    };
     gc_algos::sanitize_layers(&mut doc.layers);
     let src = fit(&doc.source);
     let scale = src.width() as f64 / doc.width.max(1) as f64;

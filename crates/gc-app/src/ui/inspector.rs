@@ -2,6 +2,7 @@
 //! "Layer", "Effect" / "Adjustment" / "Image", "Parameters", "Before effect", "Post-processing",
 //! "Blend" sections. The UI edits copies of the layer data; if something changed — `begin_edit` (one history
 //! step per series) and a write into the document.
+use super::icons;
 use super::widgets::{self, CATEGORIES, category_key, grid, section, section_with};
 use crate::i18n::I18n;
 use crate::state::default_params;
@@ -22,6 +23,8 @@ struct Requests {
     add_effect: bool,
     open_style: bool,
     clear_style: bool,
+    /// What an effect / adjustment acts on: everything below, or only the picture under it.
+    scope: Option<crate::edit_ops::Scope>,
 }
 
 pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
@@ -53,6 +56,8 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     let mut req = Requests::default();
     let mut replace = None;
     let picked = s.obj_pick.filter(|p| p.0 == id).map(|p| p.1);
+    // A new corner rounding of a picture.
+    let mut img_round = None;
     let mut obj_req = super::objects::Requests::default();
     let mut kc = super::keys::KeyCtx {
         phase: t.doc.anim.phase(t.anim.frame),
@@ -80,6 +85,13 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         LayerKind::Group { isolated, .. } => Some(*isolated),
         _ => None,
     };
+    // An effect / adjustment: on everything below, or only on the picture under it.
+    let scope = t
+        .scope(id)
+        .and_then(|(sc, p)| Some((sc, t.doc.find(p)?.name.clone())));
+    // A picture with its own effects: only on it, or on the whole canvas.
+    let mut everywhere =
+        (!layer.filters.is_empty() && !layer.is_group()).then_some(layer.filters_everywhere);
     let parts = layer
         .style
         .as_deref()
@@ -99,6 +111,8 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         id,
         group,
         &mut isolated,
+        &mut everywhere,
+        scope.as_ref(),
         &parts,
         &mut blend,
         &mut opacity,
@@ -110,7 +124,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     }
     let set_op_key = |tracks: &mut Vec<gc_core::Track>, kc: &super::keys::KeyCtx| {
         if let (Some(v), Some(tr)) = (op_key, tracks.iter_mut().find(|t| t.target == "opacity")) {
-            tr.set_key(kc.snap(kc.phase), v, kc.eps());
+            tr.set_value(kc.snap(kc.phase), v, kc.eps());
         }
     };
     if let Some(LayerKind::Effect(e)) = &mut kind {
@@ -153,6 +167,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
             );
         }
         (_, LayerKind::Image(il)) => {
+            let mut round = il.round * 100.0;
             section(
                 ui,
                 ("insp-image", id),
@@ -168,8 +183,17 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                             ("h", il.image.height().into()),
                         ],
                     ));
+                    ui.add(
+                        egui::Slider::new(&mut round, 0.0..=100.0)
+                            .suffix("%")
+                            .text(t18.tr("opt-rounding")),
+                    )
+                    .on_hover_text(t18.tr("insp-image-round-tip"));
                 },
             );
+            if round / 100.0 != il.round {
+                img_round = Some(round / 100.0);
+            }
         }
         _ => {}
     }
@@ -201,7 +225,9 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         || kind.as_ref().is_some_and(|k| *k != layer.kind)
         || tracks.is_some()
         || img_pos.is_some()
-        || matches!((isolated, &layer.kind), (Some(v), LayerKind::Group { isolated, .. }) if v != *isolated);
+        || img_round.is_some()
+        || matches!((isolated, &layer.kind), (Some(v), LayerKind::Group { isolated, .. }) if v != *isolated)
+        || everywhere.is_some_and(|v| v != layer.filters_everywhere);
     if changed && !locked {
         s.with_tab(|t| {
             t.begin_edit(id);
@@ -220,8 +246,14 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                 im.x = x;
                 im.y = y;
             }
+            if let (Some(r), LayerKind::Image(im)) = (img_round, &mut l.kind) {
+                im.round = r.clamp(0.0, 1.0);
+            }
             if let (Some(v), LayerKind::Group { isolated, .. }) = (isolated, &mut l.kind) {
                 *isolated = v;
+            }
+            if let Some(v) = everywhere {
+                l.filters_everywhere = v;
             }
         });
     }
@@ -244,6 +276,11 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
 fn apply(s: &mut Shell, id: gc_core::LayerId, replace: Option<&'static str>, req: Requests) {
     if let Some(algo) = replace {
         s.with_tab(|t| t.replace_algorithm(algo));
+    }
+    if let Some(sc) = req.scope {
+        s.with_tab(|t| {
+            t.set_scope(id, sc);
+        });
     }
     if req.vary {
         s.with_tab(|t| {
@@ -322,18 +359,13 @@ fn path_controls(ui: &mut egui::Ui, t: &I18n, p: &mut gc_core::PathLayer) {
             }
             if let Some(v) = c {
                 let mut a = [v.0, v.1, v.2];
-                if ui.color_edit_button_srgb(&mut a).changed() {
+                if super::color_picker::edit_srgb(ui, &mut a).changed() {
                     *v = gc_palette::Rgb(a[0], a[1], a[2]);
                 }
             }
         });
     };
-    color(
-        ui,
-        t.tr("path-fill"),
-        &mut p.fill,
-        gc_palette::Rgb(255, 255, 255),
-    );
+    path_fill(ui, t, p);
     color(
         ui,
         t.tr("path-stroke"),
@@ -366,15 +398,70 @@ fn path_controls(ui: &mut egui::Ui, t: &I18n, p: &mut gc_core::PathLayer) {
     );
 }
 
+/// The fill of a path layer: off, a colour or a gradient over the shape's bounds.
+fn path_fill(ui: &mut egui::Ui, t: &I18n, p: &mut gc_core::PathLayer) {
+    let white = gc_palette::Rgb(255, 255, 255);
+    let grad = matches!(p.fill_gradient, Some(gc_core::Fill::Gradient { .. }));
+    ui.horizontal(|ui| {
+        let mut on = p.fill.is_some();
+        if ui.checkbox(&mut on, t.tr("path-fill")).changed() {
+            p.fill = on.then_some(p.fill.unwrap_or(white));
+        }
+        if p.fill.is_none() {
+            return;
+        }
+        if ui
+            .selectable_label(!grad, t.tr("text-fill-solid"))
+            .clicked()
+            && grad
+        {
+            if let Some(gc_core::Fill::Gradient { stops, .. }) = &p.fill_gradient
+                && let Some(s) = stops.first()
+            {
+                p.fill = Some(s.1);
+            }
+            p.fill_gradient = None;
+        }
+        if ui
+            .selectable_label(grad, t.tr("text-fill-gradient"))
+            .clicked()
+            && !grad
+        {
+            let c = p.fill.unwrap_or(white);
+            // From the current colour to the gradient's second default colour.
+            p.fill_gradient = Some(gc_core::Fill::Gradient {
+                stops: vec![(0.0, c), (1.0, gc_palette::Rgb(64, 200, 255))],
+                angle: 0.0,
+                radial: false,
+            });
+        }
+        if !grad && let Some(v) = &mut p.fill {
+            super::text::color_button(ui, v);
+        }
+    });
+    if p.fill.is_some()
+        && let Some(gc_core::Fill::Gradient {
+            stops,
+            angle,
+            radial,
+        }) = &mut p.fill_gradient
+    {
+        super::text::gradient_ui(ui, t, "path-grad", stops, angle, radial);
+        if let Some(s) = stops.first() {
+            p.fill = Some(s.1);
+        }
+    }
+}
+
 /// The layer type icon (as in the "Layers" panel).
 pub fn kind_icon(k: &LayerKind) -> &'static str {
     match k {
-        LayerKind::Effect(_) => "✨",
-        LayerKind::Adjustment(_) => "◑",
-        LayerKind::Image(_) => "🖼",
-        LayerKind::Group { .. } => "📁",
-        LayerKind::Text(_) => "Ｔ",
-        LayerKind::Path(_) => "✒",
+        LayerKind::Effect(_) => icons::EFFECT,
+        LayerKind::Adjustment(_) => icons::ADJUSTMENT,
+        LayerKind::Image(_) => icons::IMAGE,
+        LayerKind::Group { .. } => icons::FOLDER,
+        LayerKind::Text(_) => icons::TEXT,
+        LayerKind::Path(_) => icons::PEN,
     }
 }
 
@@ -390,11 +477,11 @@ fn header(
         ui.label(RichText::new(kind_icon(&layer.kind)).size(16.0));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             req.toggle_lock = ui
-                .selectable_label(locked, "🔒")
+                .selectable_label(locked, icons::LOCK)
                 .on_hover_text(t.tr("layer-lock"))
                 .clicked();
             req.toggle_visible = ui
-                .selectable_label(layer.visible, "👁")
+                .selectable_label(layer.visible, icons::EYE)
                 .on_hover_text(t.tr("layers-visible"))
                 .clicked();
             ui.add_enabled(
@@ -407,7 +494,7 @@ fn header(
     });
 }
 
-/// "Layer": blend mode and opacity; for a group — "Strength" and "🎲 Variation".
+/// "Layer": blend mode and opacity; for a group — "Strength" and "Variation".
 #[allow(clippy::too_many_arguments)]
 fn layer_section(
     ui: &mut egui::Ui,
@@ -415,6 +502,8 @@ fn layer_section(
     id: gc_core::LayerId,
     group: Option<usize>,
     isolated: &mut Option<bool>,
+    everywhere: &mut Option<bool>,
+    scope: Option<&(crate::edit_ops::Scope, String)>,
     style: &[&str],
     blend: &mut BlendMode,
     opacity: &mut f32,
@@ -448,6 +537,43 @@ fn layer_section(
                     });
                     ui.end_row();
                 }
+                if let Some((now, pic)) = scope {
+                    use crate::edit_ops::Scope;
+                    ui.label(t.tr("props-scope"))
+                        .on_hover_text(t.tr("props-scope-tip"));
+                    let name = |sc: Scope| match sc {
+                        Scope::Below => t.tr("props-scope-below"),
+                        Scope::Picture => {
+                            t.tr_args("props-scope-picture", &[("name", pic.clone().into())])
+                        }
+                        Scope::PictureArea => {
+                            t.tr_args("props-scope-area", &[("name", pic.clone().into())])
+                        }
+                    };
+                    let mut want = *now;
+                    egui::ComboBox::from_id_salt(("layer-scope", id))
+                        .selected_text(name(want))
+                        .width(170.0)
+                        .show_ui(ui, |ui| {
+                            for sc in [Scope::Below, Scope::Picture, Scope::PictureArea] {
+                                ui.selectable_value(&mut want, sc, name(sc));
+                            }
+                        });
+                    if want != *now {
+                        req.scope = Some(want);
+                    }
+                    ui.end_row();
+                }
+                if let Some(all) = everywhere.as_mut() {
+                    ui.label(t.tr("props-filters"));
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(all, false, t.tr("props-filters-picture"))
+                            .on_hover_text(t.tr("props-filters-picture-tip"));
+                        ui.selectable_value(all, true, t.tr("props-filters-canvas"))
+                            .on_hover_text(t.tr("props-filters-canvas-tip"));
+                    });
+                    ui.end_row();
+                }
                 // Compare percentages so rounding noise is not written.
                 let before = (*opacity * 100.0).round();
                 let mut pct = before;
@@ -476,8 +602,10 @@ fn layer_section(
                             .collect();
                         req.clear_style |= ui
                             .add(
-                                egui::Button::new(RichText::new("✖").color(theme::TEXT_DIM))
-                                    .frame(false),
+                                egui::Button::new(
+                                    RichText::new(icons::CLOSE).color(theme::TEXT_DIM),
+                                )
+                                .frame(false),
                             )
                             .on_hover_text(t.tr("layer-style-clear"))
                             .clicked();
@@ -507,11 +635,14 @@ fn random_seed() -> u64 {
     crate::random::Rng::new(crate::random::fresh_seed()).next_u64() % 1_000_000
 }
 
-/// The file picker dialog for a `File` control.
-fn pick_file(t: &I18n, kind: gc_core::FileKind) -> Option<std::path::PathBuf> {
+/// The file picker dialog for a `File` control; `svg` — the picture may be an SVG too.
+fn pick_file(t: &I18n, kind: gc_core::FileKind, svg: bool) -> Option<std::path::PathBuf> {
     let d = rfd::FileDialog::new();
     match kind {
         gc_core::FileKind::Font => d.add_filter(t.tr("dlg-fonts"), &["ttf", "otf"]),
+        gc_core::FileKind::Image if svg => {
+            d.add_filter(t.tr("dlg-images"), &["png", "jpg", "jpeg", "webp", "svg"])
+        }
         gc_core::FileKind::Image => {
             d.add_filter(t.tr("dlg-images"), &["png", "jpg", "jpeg", "webp"])
         }
@@ -553,7 +684,7 @@ fn effect_sections(
             |ui| {
                 if !meta.controls.is_empty() {
                     vary = ui
-                        .add(egui::Button::new("🎲").frame(false))
+                        .add(egui::Button::new(icons::DICE).frame(false))
                         .on_hover_text(t.tr("insp-params-random"))
                         .clicked();
                 }
@@ -684,7 +815,11 @@ fn effect_head(
                             .small(),
                     );
                     for m in widgets::effects_in(cat) {
-                        if ui.selectable_label(m.id == e.algo_id, m.name).clicked()
+                        // What the effect does, before picking it.
+                        if ui
+                            .selectable_label(m.id == e.algo_id, m.name)
+                            .on_hover_text(widgets::fx_description(t, m))
+                            .clicked()
                             && m.id != e.algo_id
                         {
                             replace = Some(m.id);
@@ -701,7 +836,7 @@ fn effect_head(
                 palette_combo(ui, t, e, custom);
                 ui.horizontal(|ui| {
                     if ui
-                        .small_button("✏")
+                        .small_button(icons::RENAME)
                         .on_hover_text(t.tr("pal-edit"))
                         .clicked()
                     {
@@ -713,17 +848,43 @@ fn effect_head(
             ui.end_row();
         }
         if f.depth {
-            ui.label(t.tr("props-depth"));
+            ui.label(t.tr("props-depth"))
+                .on_hover_text(t.tr("props-depth-tip"));
             ui.spacing_mut().slider_width = (ui.available_width() - 64.0).max(60.0);
             ui.add(egui::Slider::new(&mut e.color_depth, 2..=256));
             ui.end_row();
         }
         if f.dpi {
-            ui.label(t.tr("props-dpi"));
+            ui.label(t.tr("props-dpi"))
+                .on_hover_text(t.tr("props-dpi-tip"));
             ui.add(egui::Slider::new(&mut e.dpi_scale, 1..=16));
             ui.end_row();
         }
+        // Effects that draw in cells: what the cells at the edge of a picture or mask do.
+        if !e.cell_edges.is_cut() || gc_algos::render::effect_cell(e, 1.0).is_some() {
+            use gc_core::CellEdges;
+            let name = |c: CellEdges| {
+                t.tr(match c {
+                    CellEdges::Cut => "props-edges-cut",
+                    CellEdges::Soft => "props-edges-soft",
+                    CellEdges::Solid => "props-edges-solid",
+                })
+            };
+            ui.label(t.tr("props-edges"))
+                .on_hover_text(t.tr("props-edges-tip"));
+            egui::ComboBox::from_id_salt("cell-edges")
+                .selected_text(name(e.cell_edges))
+                .show_ui(ui, |ui| {
+                    for c in [CellEdges::Cut, CellEdges::Soft, CellEdges::Solid] {
+                        ui.selectable_value(&mut e.cell_edges, c, name(c));
+                    }
+                })
+                .response
+                .on_hover_text(t.tr("props-edges-tip"));
+            ui.end_row();
+        }
         if f.lum {
+            widgets::next_slider_help(ui, Some(t.tr("props-lum-tip")));
             widgets::slider_d(
                 ui,
                 &t.tr("props-lum"),
@@ -733,11 +894,12 @@ fn effect_head(
                 0.0,
             );
         }
-        ui.label(t.tr("props-seed"));
+        ui.label(t.tr("props-seed"))
+            .on_hover_text(t.tr("props-seed-tip"));
         ui.horizontal(|ui| {
             ui.add(egui::DragValue::new(&mut e.seed));
             if ui
-                .small_button("🎲")
+                .small_button(icons::DICE)
                 .on_hover_text(t.tr("props-randomize"))
                 .clicked()
             {
@@ -803,9 +965,25 @@ fn params(
     if meta.controls.is_empty() {
         ui.label(RichText::new(t.tr("props-no-params")).color(theme::TEXT_DIM));
     }
+    // The band editor is wider than a grid row: above the other controls.
+    for c in meta.controls {
+        if matches!(c.control, Control::Bands { .. }) {
+            super::bands::editor(ui, t, c, e);
+            ui.add_space(6.0);
+        }
+    }
+    // So is a formula's code.
+    let formula = meta.id == gc_algos::formula::ID;
+    if formula {
+        super::formula::editor(ui, t, e);
+        ui.add_space(6.0);
+    }
     grid(ui, "props-params", |ui| {
         for c in meta.controls {
-            if !gc_algos::text::control_shown(meta.id, c.id, &e.params) {
+            if !gc_algos::text::control_shown(meta.id, c.id, &e.params)
+                || matches!(c.control, Control::Bands { .. })
+                || (formula && c.id == "code")
+            {
                 continue;
             }
             control(ui, t, c, e, kc);
@@ -821,11 +999,66 @@ fn params(
     }
 }
 
-/// A grid of shape icons for segmented effects (instead of a long list of names).
-fn shape_grid(ui: &mut egui::Ui, t: &I18n, options: &[&str], v: &mut String) {
+/// A grid of shape icons for segmented effects (instead of a long list of names), then the
+/// user's own SVG shapes and a button to import more.
+pub(super) fn shape_grid(ui: &mut egui::Ui, t: &I18n, options: &[&str], v: &mut String) {
+    use gc_algos::motion::shapes;
+    icon_grid(ui, t, "shape-grid", options, v);
+    let Some(dir) = shapes::user_dir() else {
+        return;
+    };
+    ui.separator();
+    ui.label(RichText::new(t.tr("shapes-own")).small().strong());
+    let own = shapes::user_shapes();
+    if own.is_empty() {
+        ui.label(
+            RichText::new(t.tr("shapes-own-none"))
+                .small()
+                .color(theme::TEXT_DIM),
+        );
+    } else {
+        let own: Vec<&str> = own.iter().map(String::as_str).collect();
+        icon_grid(ui, t, "shape-grid-own", &own, v);
+    }
+    if ui
+        .button(format!("{} {}", icons::FOLDER_PLUS, t.tr("shapes-import")))
+        .on_hover_text(t.tr("shapes-import-tip"))
+        .clicked()
+        && let Some(files) = rfd::FileDialog::new()
+            .add_filter("SVG", &["svg"])
+            .pick_files()
+        && let Some(root) = dir.parent()
+    {
+        let mut failed = Vec::new();
+        for f in files {
+            match crate::resources::import(root, &f) {
+                Ok(to) => {
+                    let stem = to.file_stem().unwrap_or_default().to_string_lossy();
+                    *v = format!("{}{stem}", shapes::USER_PREFIX);
+                }
+                Err(e) => failed.push(format!(
+                    "{}: {e}",
+                    f.file_name().unwrap_or_default().to_string_lossy()
+                )),
+            }
+        }
+        let err_id = egui::Id::unique("shape-import-failed");
+        if failed.is_empty() {
+            ui.data_mut(|d| d.remove::<String>(err_id));
+            ui.close();
+        } else {
+            ui.data_mut(|d| d.insert_temp(err_id, failed.join("\n")));
+        }
+    }
+    if let Some(e) = ui.data(|d| d.get_temp::<String>(egui::Id::unique("shape-import-failed"))) {
+        ui.label(RichText::new(e).small().color(theme::WARN));
+    }
+}
+
+fn icon_grid(ui: &mut egui::Ui, t: &I18n, id: &str, options: &[&str], v: &mut String) {
     const PX: u32 = 40;
     ui.set_min_width(6.0 * 40.0);
-    egui::Grid::new("shape-grid")
+    egui::Grid::new(id)
         .spacing(egui::vec2(4.0, 4.0))
         .show(ui, |ui| {
             for (i, o) in options.iter().enumerate() {
@@ -849,7 +1082,7 @@ fn shape_grid(ui: &mut egui::Ui, t: &I18n, options: &[&str], v: &mut String) {
         });
 }
 
-fn shape_texture(ctx: &egui::Context, name: &str, px: u32) -> egui::TextureHandle {
+pub(super) fn shape_texture(ctx: &egui::Context, name: &str, px: u32) -> egui::TextureHandle {
     let id = egui::Id::unique("shape-icon").with(name);
     if let Some(tex) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
         return tex;
@@ -912,7 +1145,7 @@ fn keyed_number(
         match ti {
             Some(i) => {
                 let at = kc.snap(kc.phase);
-                e.motion.tracks[i].set_key(at, v, kc.eps());
+                e.motion.tracks[i].set_value(at, v, kc.eps());
             }
             None => {
                 e.params.set(c.id, v);
@@ -966,7 +1199,7 @@ fn keyed_value(
         match ti {
             Some(i) => {
                 let at = kc.snap(kc.phase);
-                e.motion.tracks[i].set_key(at, v / K, kc.eps());
+                e.motion.tracks[i].set_value(at, v / K, kc.eps());
             }
             None => gc_algos::anim::set_target(e, target, v / K),
         }
@@ -983,7 +1216,14 @@ fn control(
     e: &mut EffectInstance,
     kc: &super::keys::KeyCtx,
 ) {
-    let label = widgets::ctl_label(t, c.label);
+    let mut label = widgets::ctl_label(t, c.label);
+    if e.algo_id == gc_algos::formula::ID {
+        label = super::formula::slider_label(e, c.id, label);
+    }
+    let help = widgets::ctl_help(t, &e.algo_id, c.label);
+    if matches!(c.control, Control::Slider { .. } | Control::Dial { .. }) {
+        widgets::next_slider_help(ui, help.clone());
+    }
     match c.control {
         Control::Slider {
             min,
@@ -1023,11 +1263,14 @@ fn control(
         }
         Control::Toggle { .. } => {
             let mut v = e.params.flag(c.id);
-            widgets::check(ui, &label, &mut v);
+            widgets::check_help(ui, &label, &mut v, help.as_deref());
             e.params.set(c.id, v);
         }
         Control::Dropdown { options, .. } => {
-            ui.label(&label);
+            let lab = ui.label(&label);
+            if let Some(h) = &help {
+                lab.on_hover_text(h);
+            }
             let mut v = e.params.text(c.id).to_string();
             let shapes = options.len() > 8
                 && options
@@ -1051,7 +1294,10 @@ fn control(
         Control::Text {
             max_len, multiline, ..
         } => {
-            ui.label(&label);
+            let lab = ui.label(&label);
+            if let Some(h) = &help {
+                lab.on_hover_text(h);
+            }
             let mut v = e.params.text(c.id).to_string();
             let edit = if multiline {
                 egui::TextEdit::multiline(&mut v).desired_rows(3)
@@ -1063,7 +1309,10 @@ fn control(
             ui.end_row();
         }
         Control::File { kind } => {
-            ui.label(&label);
+            let lab = ui.label(&label);
+            if let Some(h) = &help {
+                lab.on_hover_text(h);
+            }
             let mut v = e.params.text(c.id).to_string();
             ui.horizontal(|ui| {
                 // A font — from those installed in the system or from a file.
@@ -1085,17 +1334,36 @@ fn control(
                     .filter(|_| sys.is_none())
                     .map(|n| n.to_string_lossy().to_string());
                 let shown = name.clone().unwrap_or_else(|| t.tr("props-file-none"));
+                // The shape stamp can be an SVG, one of the own shapes among them.
+                let svg = e.algo_id == "shape-grid" && c.id == "image";
                 if ui
                     .small_button("…")
                     .on_hover_text(t.tr("props-file-pick"))
                     .clicked()
-                    && let Some(p) = pick_file(t, kind)
+                    && let Some(p) = pick_file(t, kind, svg)
                 {
                     v = p.display().to_string();
                 }
+                if svg && let Some(dir) = gc_algos::motion::shapes::user_dir() {
+                    let own = gc_algos::motion::shapes::user_shapes();
+                    ui.menu_button(icons::SHAPES, |ui| {
+                        if own.is_empty() {
+                            ui.label(RichText::new(t.tr("shapes-own-none")).color(theme::TEXT_DIM));
+                        }
+                        for o in &own {
+                            let stem = &o[gc_algos::motion::shapes::USER_PREFIX.len()..];
+                            if ui.button(stem).clicked() {
+                                v = dir.join(format!("{stem}.svg")).display().to_string();
+                                ui.close();
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text(t.tr("shapes-own"));
+                }
                 if name.is_some()
                     && ui
-                        .small_button("✖")
+                        .small_button(icons::CLOSE)
                         .on_hover_text(t.tr("props-file-clear"))
                         .clicked()
                 {
@@ -1108,5 +1376,7 @@ fn control(
             e.params.0.insert(c.id.into(), ParamValue::Text(v));
             ui.end_row();
         }
+        // Drawn by `params` above the grid.
+        Control::Bands { .. } => {}
     }
 }

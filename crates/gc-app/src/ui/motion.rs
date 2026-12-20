@@ -1,4 +1,5 @@
 //! The "Motion" section of an effect layer: pattern boiling and parameter oscillation in the animation.
+use super::icons;
 use super::keys::KeyCtx;
 use super::widgets;
 use crate::i18n::I18n;
@@ -139,7 +140,7 @@ pub fn editor(ui: &mut egui::Ui, t: &I18n, e: &mut EffectInstance, kc: &mut KeyC
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
-                            .small_button("✖")
+                            .small_button(icons::CLOSE)
                             .on_hover_text(t.tr("motion-remove"))
                             .clicked()
                         {
@@ -288,7 +289,7 @@ fn keyframes(
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
-                            .small_button("✖")
+                            .small_button(icons::CLOSE)
                             .on_hover_text(t.tr("kf-remove-track"))
                             .clicked()
                         {

@@ -1,20 +1,86 @@
 //! A library of vector shapes for the cell effects: distance to the border of a shape
 //! inscribed in the [-1, 1]² square (y — up; negative — inside).
-use std::f32::consts::{FRAC_1_SQRT_2, PI, SQRT_2};
+//!
+//! Plain geometry is computed here; the pictures (a star, a ghost, a cat…) are distance
+//! fields from `assets/shapes/shapes-sdf.png`, made by `scripts/shapes_sdf.py` from the
+//! Phosphor icons (MIT) and two drawn in their style, so they all share one look.
+use std::collections::HashMap;
+use std::f32::consts::PI;
+use std::sync::{Arc, OnceLock, RwLock};
 
-/// All shapes in the order shown in the picker (`symbol` — a font symbol, drawn separately).
-pub const SHAPES: &[&str] = &[
-    "circle", "ring", "square", "rounded", "diamond", "triangle", "hexagon", "star", "sparkle",
-    "heart", "plus", "cross", "moon", "drop", "flower", "arrow", "bat", "pumpkin", "ghost",
-    "skull", "cat", "smiley", "symbol",
-];
-
-/// The same with a "none" option — for the second and third shapes of a mix.
+/// All shapes with a "none" option first, in the order shown in the picker (`symbol` — a font
+/// symbol, drawn separately, is last).
 pub const SHAPES_OR_NONE: &[&str] = &[
-    "none", "circle", "ring", "square", "rounded", "diamond", "triangle", "hexagon", "star",
-    "sparkle", "heart", "plus", "cross", "moon", "drop", "flower", "arrow", "bat", "pumpkin",
-    "ghost", "skull", "cat", "smiley", "symbol",
+    "none",
+    // Geometry.
+    "circle",
+    "ring",
+    "square",
+    "rounded",
+    "diamond",
+    "triangle",
+    "pentagon",
+    "hexagon",
+    "octagon",
+    "pill",
+    "half-circle",
+    "quarter",
+    "star",
+    "star4",
+    "star6",
+    "sparkle",
+    "plus",
+    "cross",
+    "heart",
+    "target",
+    // Lines.
+    "line-h",
+    "line-v",
+    "slash",
+    "backslash",
+    "hash",
+    "chevron",
+    "wave",
+    // Nature.
+    "moon",
+    "sun",
+    "cloud",
+    "lightning",
+    "fire",
+    "drop",
+    "leaf",
+    "flower",
+    "lotus",
+    "clover",
+    "spiral",
+    "comet",
+    // Creatures and things.
+    "cat",
+    "paw",
+    "bird",
+    "fish",
+    "butterfly",
+    "bat",
+    "ghost",
+    "skull",
+    "bone",
+    "pumpkin",
+    "smiley",
+    "eye",
+    "crown",
+    "note",
+    "spade",
+    "club",
+    "arrow",
+    "pixel-heart",
+    "symbol",
 ];
+
+/// All shapes (without "none").
+pub const SHAPES: &[&str] = SHAPES_OR_NONE.split_first().unwrap().1;
+
+/// Vector shapes only (without the font symbol).
+pub const VECTOR_SHAPES: &[&str] = SHAPES.split_last().unwrap().1;
 
 /// Ready-made sets for the shape mix.
 pub fn shape_set(set: &str) -> Option<&'static [&'static str]> {
@@ -22,12 +88,342 @@ pub fn shape_set(set: &str) -> Option<&'static [&'static str]> {
         "halloween" => &["pumpkin", "bat", "ghost", "skull"],
         "love" => &["heart", "sparkle", "circle"],
         "geometric" => &["triangle", "square", "hexagon", "circle"],
-        "cosmic" => &["star", "sparkle", "moon", "circle"],
-        "nature" => &["flower", "drop", "circle"],
-        "pixel" => &["square", "plus", "rounded"],
+        "cosmic" => &["star", "sparkle", "moon", "comet"],
+        "nature" => &["flower", "leaf", "drop", "clover"],
+        "pixel" => &["square", "plus", "pixel-heart"],
         _ => return None,
     })
 }
+
+// ---------- Pictures from the distance-field atlas ----------
+
+/// Atlas order (as in `scripts/shapes_sdf.py`).
+const ICONS: &[&str] = &[
+    "star",
+    "sparkle",
+    "heart",
+    "moon",
+    "drop",
+    "flower",
+    "arrow",
+    "ghost",
+    "skull",
+    "cat",
+    "smiley",
+    "leaf",
+    "clover",
+    "star4",
+    "triangle",
+    "diamond",
+    "hexagon",
+    "octagon",
+    "pentagon",
+    "bat",
+    "pumpkin",
+    "lightning",
+    "fire",
+    "sun",
+    "cloud",
+    "note",
+    "crown",
+    "butterfly",
+    "paw",
+    "spade",
+    "club",
+    "lotus",
+    "eye",
+    "spiral",
+    "bone",
+    "bird",
+    "fish",
+    "comet",
+];
+/// Samples per field side, fields per atlas row, the half-side the field covers.
+const GRID: usize = 128;
+const COLS: usize = 8;
+const EXTENT: f32 = 1.25;
+
+struct Atlas {
+    width: usize,
+    px: Vec<u16>,
+}
+
+fn atlas() -> &'static Atlas {
+    static A: OnceLock<Atlas> = OnceLock::new();
+    A.get_or_init(|| {
+        let img = image::load_from_memory(include_bytes!("../../assets/shapes/shapes-sdf.png"))
+            .expect("the shape atlas is a PNG")
+            .to_luma16();
+        Atlas {
+            width: img.width() as usize,
+            px: img.into_raw(),
+        }
+    })
+}
+
+fn icon_index(name: &str) -> Option<usize> {
+    ICONS.iter().position(|n| *n == name)
+}
+
+/// The distance to picture `i`: a bilinear sample of its field; past the field's edge, the
+/// distance to the edge is added.
+fn icon_sd(i: usize, x: f32, y: f32) -> f32 {
+    let a = atlas();
+    let g = GRID as f32;
+    let unit = 2.0 * EXTENT / g;
+    let gx = (x + EXTENT) / unit - 0.5;
+    let gy = (EXTENT - y) / unit - 0.5;
+    let (qx, qy) = (gx.clamp(0.0, g - 1.0), gy.clamp(0.0, g - 1.0));
+    let (x0, y0) = (qx.floor().min(g - 2.0), qy.floor().min(g - 2.0));
+    let (fx, fy) = (qx - x0, qy - y0);
+    let (ox, oy) = ((i % COLS) * GRID, (i / COLS) * GRID);
+    let (x0, y0) = (x0 as usize, y0 as usize);
+    let at =
+        |cx: usize, cy: usize| (a.px[(oy + cy) * a.width + ox + cx] as f32 - 32768.0) / 16384.0;
+    let top = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * fx;
+    let bot = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * fx;
+    top + (bot - top) * fy + len(gx - qx, gy - qy) * unit
+}
+
+// ---------- The user's own shapes (SVG files) ----------
+
+/// Tests that point the shapes at a folder take turns (the folder is one for the process).
+#[cfg(test)]
+pub(crate) static TEST_USER_DIR: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The prefix of a user shape's name: `svg:<file name without .svg>`.
+pub const USER_PREFIX: &str = "svg:";
+/// Samples per side of a user shape's field and of the picture inside it.
+const USER_GRID: usize = 160;
+const USER_PIC: u32 = 128;
+/// SVG files larger than this are not read.
+const USER_MAX_BYTES: u64 = 8 << 20;
+
+struct UserShapes {
+    dir: Option<std::path::PathBuf>,
+    names: Vec<String>,
+    fields: HashMap<String, Option<Arc<Vec<f32>>>>,
+    generation: u64,
+}
+
+fn user() -> &'static RwLock<UserShapes> {
+    static U: OnceLock<RwLock<UserShapes>> = OnceLock::new();
+    U.get_or_init(|| {
+        RwLock::new(UserShapes {
+            dir: None,
+            names: Vec::new(),
+            fields: HashMap::new(),
+            generation: 0,
+        })
+    })
+}
+
+/// Where the user's SVG shapes are (the app's resources folder); `None` — no own shapes.
+/// Reads the list again and forgets the shapes read before.
+pub fn set_user_dir(dir: Option<std::path::PathBuf>) {
+    let mut u = user().write().unwrap_or_else(|e| e.into_inner());
+    u.dir = dir;
+    reload(&mut u);
+}
+
+/// Grows each time the own shapes are read again: renders keyed by a shape's name are stale.
+pub fn user_generation() -> u64 {
+    user().read().unwrap_or_else(|e| e.into_inner()).generation
+}
+
+/// Read the folder of own shapes again (after a shape was added or removed).
+pub fn reload_user_shapes() {
+    let mut u = user().write().unwrap_or_else(|e| e.into_inner());
+    reload(&mut u);
+}
+
+fn reload(u: &mut UserShapes) {
+    u.fields.clear();
+    u.generation += 1;
+    u.names = u
+        .dir
+        .as_ref()
+        .and_then(|d| std::fs::read_dir(d).ok())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            let svg = p.extension().is_some_and(|x| x.eq_ignore_ascii_case("svg"));
+            let stem = p.file_stem()?.to_str()?;
+            (svg && valid_stem(stem)).then(|| format!("{USER_PREFIX}{stem}"))
+        })
+        .collect();
+    u.names.sort_by_key(|n| n.to_lowercase());
+}
+
+/// The folder of own shapes, if there is one.
+pub fn user_dir() -> Option<std::path::PathBuf> {
+    user().read().unwrap_or_else(|e| e.into_inner()).dir.clone()
+}
+
+/// The user's shapes (`svg:<name>`), by name.
+pub fn user_shapes() -> Vec<String> {
+    user()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .names
+        .clone()
+}
+
+/// A name a file of own shapes may have: no folders, not hidden, not too long.
+pub fn valid_stem(stem: &str) -> bool {
+    !stem.is_empty()
+        && stem.len() <= 64
+        && !stem.starts_with('.')
+        && !stem.contains(['/', '\\', ':', '\0'])
+}
+
+/// The distance field of an SVG picture fitted into [-1, 1]² over a `USER_GRID`² square
+/// that covers [-EXTENT, EXTENT]² (y — down, as in the atlas), in shape units.
+pub fn svg_field(svg: &str) -> Result<Vec<f32>, String> {
+    let cov = crate::svg::rasterize(svg, USER_PIC)?;
+    let g = USER_GRID;
+    let off = (g - USER_PIC as usize) / 2;
+    let mut inside = vec![false; g * g];
+    for y in 0..USER_PIC as usize {
+        for x in 0..USER_PIC as usize {
+            inside[(y + off) * g + x + off] = cov[y * USER_PIC as usize + x] >= 0.5;
+        }
+    }
+    let to_in = edt(&inside, g, true);
+    let to_out = edt(&inside, g, false);
+    let unit = 2.0 / USER_PIC as f32;
+    Ok((0..g * g)
+        .map(|i| {
+            if inside[i] {
+                -(to_out[i].sqrt() - 0.5) * unit
+            } else {
+                (to_in[i].sqrt() - 0.5) * unit
+            }
+        })
+        .collect())
+}
+
+/// Squared distances to the nearest cell where `inside == target` (Felzenszwalb–Huttenlocher).
+fn edt(inside: &[bool], g: usize, target: bool) -> Vec<f32> {
+    const FAR: f32 = 1e12;
+    let mut d: Vec<f32> = inside
+        .iter()
+        .map(|&v| if v == target { 0.0 } else { FAR })
+        .collect();
+    let mut line = vec![0f32; g];
+    let mut out = vec![0f32; g];
+    let mut pass = |d: &mut [f32], at: &dyn Fn(usize, usize) -> usize| {
+        for a in 0..g {
+            for (b, l) in line.iter_mut().enumerate() {
+                *l = d[at(a, b)];
+            }
+            edt_1d(&line, &mut out);
+            for (b, o) in out.iter().enumerate() {
+                d[at(a, b)] = *o;
+            }
+        }
+    };
+    pass(&mut d, &|row, col| row * g + col);
+    pass(&mut d, &|col, row| row * g + col);
+    d
+}
+
+fn edt_1d(f: &[f32], out: &mut [f32]) {
+    let n = f.len();
+    let mut v = vec![0usize; n];
+    let mut z = vec![0f32; n + 1];
+    let mut k = 0;
+    z[0] = f32::NEG_INFINITY;
+    z[1] = f32::INFINITY;
+    let s = |q: usize, p: usize| {
+        ((f[q] + (q * q) as f32) - (f[p] + (p * p) as f32)) / (2.0 * q as f32 - 2.0 * p as f32)
+    };
+    for q in 1..n {
+        let mut x = s(q, v[k]);
+        while x <= z[k] {
+            k -= 1;
+            x = s(q, v[k]);
+        }
+        k += 1;
+        v[k] = q;
+        z[k] = x;
+        z[k + 1] = f32::INFINITY;
+    }
+    k = 0;
+    for (q, o) in out.iter_mut().enumerate() {
+        while z[k + 1] < q as f32 {
+            k += 1;
+        }
+        let dq = q as f32 - v[k] as f32;
+        *o = dq * dq + f[v[k]];
+    }
+}
+
+fn load_user(u: &UserShapes, stem: &str) -> Option<Arc<Vec<f32>>> {
+    let path = u.dir.as_ref()?.join(format!("{stem}.svg"));
+    if std::fs::metadata(&path).ok()?.len() > USER_MAX_BYTES {
+        return None;
+    }
+    let text = std::fs::read_to_string(path).ok()?;
+    svg_field(&text).ok().map(Arc::new)
+}
+
+/// The field of own shape `stem`; read once (per folder reading), then from memory. Each
+/// thread keeps the last one it used, so the per-pixel calls take no lock.
+fn user_field(stem: &str) -> Option<Arc<Vec<f32>>> {
+    /// (folder reading, name, its field).
+    type Last = Option<(u64, String, Option<Arc<Vec<f32>>>)>;
+    thread_local! {
+        static LAST: std::cell::RefCell<Last> = const { std::cell::RefCell::new(None) };
+    }
+    let generation = user().read().unwrap_or_else(|e| e.into_inner()).generation;
+    if let Some(hit) = LAST.with_borrow(|l| {
+        l.as_ref()
+            .filter(|(g, n, _)| *g == generation && n == stem)
+            .map(|(_, _, f)| f.clone())
+    }) {
+        return hit;
+    }
+    let field = {
+        let read = user().read().unwrap_or_else(|e| e.into_inner());
+        read.fields.get(stem).cloned()
+    };
+    let (generation, field) = match field {
+        Some(f) => (generation, f),
+        None => {
+            let mut u = user().write().unwrap_or_else(|e| e.into_inner());
+            let f = if valid_stem(stem) {
+                load_user(&u, stem)
+            } else {
+                None
+            };
+            u.fields.insert(stem.to_string(), f.clone());
+            (u.generation, f)
+        }
+    };
+    LAST.with_borrow_mut(|l| *l = Some((generation, stem.to_string(), field.clone())));
+    field
+}
+
+/// A bilinear sample of a `USER_GRID`² field; past its edge, the distance to the edge is added.
+fn field_sd(f: &[f32], x: f32, y: f32) -> f32 {
+    let g = USER_GRID as f32;
+    let unit = 2.0 * EXTENT / g;
+    let gx = (x + EXTENT) / unit - 0.5;
+    let gy = (EXTENT - y) / unit - 0.5;
+    let (qx, qy) = (gx.clamp(0.0, g - 1.0), gy.clamp(0.0, g - 1.0));
+    let (x0, y0) = (qx.floor().min(g - 2.0), qy.floor().min(g - 2.0));
+    let (fx, fy) = (qx - x0, qy - y0);
+    let (x0, y0) = (x0 as usize, y0 as usize);
+    let at = |cx: usize, cy: usize| f[cy * USER_GRID + cx];
+    let top = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * fx;
+    let bot = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * fx;
+    top + (bot - top) * fy + len(gx - qx, gy - qy) * unit
+}
+
+// ---------- Geometry ----------
 
 fn len(x: f32, y: f32) -> f32 {
     x.hypot(y)
@@ -38,9 +434,9 @@ fn bx(x: f32, y: f32, hx: f32, hy: f32) -> f32 {
     len(qx.max(0.0), qy.max(0.0)) + qx.max(qy).min(0.0)
 }
 
-/// An approximate distance to an ellipse (enough for edge smoothing).
-fn ell(x: f32, y: f32, rx: f32, ry: f32) -> f32 {
-    (len(x / rx, y / ry) - 1.0) * rx.min(ry)
+/// A box with corners rounded by `r` (the same outer size).
+fn rbox(x: f32, y: f32, hx: f32, hy: f32, r: f32) -> f32 {
+    bx(x, y, hx - r, hy - r) - r
 }
 
 fn rot(x: f32, y: f32, a: f32) -> (f32, f32) {
@@ -48,136 +444,83 @@ fn rot(x: f32, y: f32, a: f32) -> (f32, f32) {
     (c * x - s * y, s * x + c * y)
 }
 
-/// An equilateral triangle pointing up, "radius" r, centred at (0, 0).
-fn tri(x: f32, y: f32, r: f32) -> f32 {
-    let k = 3f32.sqrt();
-    let (mut px, mut py) = (x.abs() - r, y + r / k);
-    if px + k * py > 0.0 {
-        (px, py) = ((px - k * py) / 2.0, (-k * px - py) / 2.0);
-    }
-    px -= px.clamp(-2.0 * r, 0.0);
-    -len(px, py) * py.signum()
+/// An `n`-pointed star of radius `r`; `m` (2…n) — how sharp the points are.
+fn star_n(x: f32, y: f32, r: f32, n: f32, m: f32) -> f32 {
+    let (an, en) = (PI / n, PI / m);
+    let (acx, acy) = (an.cos(), an.sin());
+    let (ecx, ecy) = (en.cos(), en.sin());
+    let bn = x.atan2(y).rem_euclid(2.0 * an) - an;
+    let l = len(x, y);
+    let (mut px, mut py) = (l * bn.cos() - r * acx, l * bn.sin().abs() - r * acy);
+    let h = (-(px * ecx + py * ecy)).clamp(0.0, r * acy / ecy);
+    px += ecx * h;
+    py += ecy * h;
+    len(px, py) * px.signum()
 }
 
-fn heart(x: f32, y: f32) -> f32 {
-    let s = 0.58;
-    let (px, py) = (x.abs() * s, (y + 0.9) * s);
-    let d = if px + py > 1.0 {
-        len(px - 0.25, py - 0.75) - SQRT_2 / 4.0
-    } else {
-        let a = len(px, py - 1.0);
-        let m = 0.5 * (px + py).max(0.0);
-        a.min(len(px - m, py - m)) * (px - py).signum()
-    };
-    d / s
+/// The distance to the segment a–b.
+fn seg(x: f32, y: f32, a: (f32, f32), b: (f32, f32)) -> f32 {
+    let (pax, pay, bax, bay) = (x - a.0, y - a.1, b.0 - a.0, b.1 - a.1);
+    let h = ((pax * bax + pay * bay) / (bax * bax + bay * bay)).clamp(0.0, 1.0);
+    len(pax - bax * h, pay - bay * h)
 }
 
-fn star5(x: f32, y: f32, r: f32, rf: f32) -> f32 {
-    let (k1x, k1y) = (0.809_017, -0.587_785);
-    let (k2x, k2y) = (-k1x, k1y);
-    let (mut px, mut py) = (x.abs(), y);
-    let d1 = (k1x * px + k1y * py).max(0.0) * 2.0;
-    px -= d1 * k1x;
-    py -= d1 * k1y;
-    let d2 = (k2x * px + k2y * py).max(0.0) * 2.0;
-    px -= d2 * k2x;
-    py -= d2 * k2y;
-    px = px.abs();
-    py -= r;
-    let (bax, bay) = (rf * -k1y, rf * k1x - 1.0);
-    let h = ((px * bax + py * bay) / (bax * bax + bay * bay)).clamp(0.0, r);
-    len(px - bax * h, py - bay * h) * (py * bax - px * bay).signum()
+/// A pixel heart (7×6 pixels), hard-edged like pixel art.
+fn pixel_heart(x: f32, y: f32) -> f32 {
+    const ROWS: [u8; 6] = [
+        0b0110110, 0b1111111, 0b1111111, 0b0111110, 0b0011100, 0b0001000,
+    ];
+    let c = ((x + 1.0) * 3.5).floor();
+    let r = ((6.0 / 7.0 - y) * 3.5).floor();
+    let on = (0.0..7.0).contains(&c)
+        && (0.0..6.0).contains(&r)
+        && ROWS[r as usize] >> (6 - c as u32) & 1 == 1;
+    if on { -1.0 } else { 1.0 }
 }
 
-fn hexagon(x: f32, y: f32, r: f32) -> f32 {
-    let (kx, ky, kz) = (-0.866_025_4, 0.5, 0.577_350_3);
-    let (mut px, mut py) = (x.abs(), y.abs());
-    let d = 2.0 * (kx * px + ky * py).min(0.0);
-    px -= d * kx;
-    py -= d * ky;
-    px -= px.clamp(-kz * r, kz * r);
-    py -= r;
-    len(px, py) * py.signum()
-}
-
-/// The distance to shape `name` at point (x, y).
+/// The distance to shape `name` at point (x, y). Corners are softly rounded, as in the
+/// pictures; the square stays sharp so that squares tile.
 pub fn shape_sd(name: &str, x: f32, y: f32) -> f32 {
+    if let Some(i) = icon_index(name) {
+        return icon_sd(i, x, y);
+    }
+    if let Some(stem) = name.strip_prefix(USER_PREFIX) {
+        // An own shape that cannot be read is drawn as a circle.
+        return match user_field(stem) {
+            Some(f) => field_sd(&f, x, y),
+            None => len(x, y) - 1.0,
+        };
+    }
     let (ax, ay) = (x.abs(), y.abs());
+    const R: f32 = 0.08;
     match name {
         "ring" => (len(x, y) - 0.72).abs() - 0.28,
         "square" => bx(x, y, 1.0, 1.0),
         "rounded" => bx(x, y, 0.55, 0.55) - 0.45,
-        "diamond" => (ax + ay - 1.0) * FRAC_1_SQRT_2,
-        "triangle" => tri(x, y + 0.27, 0.95),
-        "hexagon" => hexagon(y, x, 0.9),
-        "star" => star5(x, y + 0.08, 1.0, 0.45),
-        "sparkle" => (ax.sqrt() + ay.sqrt() - 1.0) * 0.5,
-        "heart" => heart(x, y),
-        "plus" => bx(x, y, 1.0, 0.34).min(bx(x, y, 0.34, 1.0)),
+        "plus" => rbox(x, y, 1.0, 0.34, R).min(rbox(x, y, 0.34, 1.0, R)),
         "cross" => {
             let (u, v) = rot(x, y, PI / 4.0);
-            bx(u, v, 1.2, 0.3).min(bx(u, v, 0.3, 1.2))
+            rbox(u, v, 1.2, 0.3, R).min(rbox(u, v, 0.3, 1.2, R))
         }
-        "moon" => (len(x, y) - 1.0).max(-(len(x - 0.45, y - 0.25) - 0.82)),
-        "drop" => {
-            let c = len(x, y + 0.32) - 0.62;
-            let w = 0.62 * (1.0 - (y + 0.32) / 1.3);
-            let cone = ((ax - w) * 0.9).max(y - 0.98).max(-0.32 - y);
-            c.min(cone)
+        "star6" => star_n(x, y, 1.0 - R, 6.0, 3.0) - R,
+        "pill" => bx(x, y, 0.5, 0.0) - 0.5,
+        "half-circle" => {
+            let e = y + 0.5;
+            (len(x, e) - (1.0 - R)).max(R - e) - R
         }
-        "flower" => {
-            let a = y.atan2(x);
-            let petals = (len(x, y) - (0.72 + 0.26 * (5.0 * a).cos())) * 0.7;
-            petals.min(len(x, y) - 0.5)
+        "quarter" => {
+            let (u, v) = (x + 1.0, y + 1.0);
+            (len(u, v) - (1.95 - R)).max(R - u).max(R - v) - R
         }
-        "arrow" => tri(x, y - 0.35, 0.6).min(bx(x, y + 0.45, 0.2, 0.5)),
-        "bat" => {
-            let body = ell(x, y + 0.02, 0.22, 0.42);
-            let head = len(x, y - 0.32) - 0.2;
-            let ears = tri(ax - 0.11, y - 0.52, 0.11);
-            let t = (ax - 0.15).max(0.0);
-            let top = 0.12 + 0.5 * t.powf(1.3);
-            let scallop = (PI * t / 0.283).sin().abs();
-            let bot = top - (0.62 - 0.5 * t) + 0.2 * scallop;
-            let wing = ((y - top).max(bot - y).max(ax - 1.0).max(0.12 - ax)) * 0.7;
-            body.min(head).min(ears).min(wing)
-        }
-        "pumpkin" => {
-            let mid = ell(x, y + 0.12, 0.42, 0.66);
-            let side = ell(ax - 0.36, y + 0.14, 0.5, 0.6);
-            let stem = bx(x - 0.04, y - 0.62, 0.08, 0.2);
-            let body = mid.min(side).min(stem);
-            let eyes = tri(ax - 0.27, y - 0.02, 0.15);
-            let mouth = bx(x, y + 0.38, 0.38, 0.08);
-            body.max(-eyes).max(-mouth)
-        }
-        "ghost" => {
-            let head = len(x, y - 0.22) - 0.62;
-            let hem = -0.82 + 0.13 * (x * PI / 0.21).cos();
-            let skirt = (ax - 0.62).max(y - 0.22).max(hem - y);
-            let eyes = ell(ax - 0.22, y - 0.28, 0.1, 0.15);
-            head.min(skirt).max(-eyes)
-        }
-        "skull" => {
-            let top = len(x, y - 0.2) - 0.68;
-            let jaw = bx(x, y + 0.45, 0.4, 0.25) - 0.06;
-            let eyes = len(ax - 0.26, y - 0.1) - 0.19;
-            let nose = (ax + (y + 0.15).abs() - 0.1) * FRAC_1_SQRT_2;
-            let teeth =
-                bx((ax - 0.12).abs(), y + 0.6, 0.025, 0.14).min(bx(x, y + 0.6, 0.025, 0.14));
-            top.min(jaw).max(-eyes).max(-nose).max(-teeth)
-        }
-        "cat" => {
-            let head = ell(x, y + 0.12, 0.78, 0.66);
-            let ears = tri(ax - 0.45, y - 0.55, 0.32);
-            head.min(ears)
-        }
-        "smiley" => {
-            let face = len(x, y) - 1.0;
-            let eyes = ell(ax - 0.33, y - 0.3, 0.12, 0.2);
-            let mouth = ((len(x, y - 0.1) - 0.58).abs() - 0.09).max(y + 0.12);
-            face.max(-eyes).max(-mouth)
-        }
+        "chevron" => seg(ax, y, (0.0, 0.45), (0.8, -0.35)) - 0.22,
+        "wave" => ((y - 0.4 * (x * PI * 1.25).sin()).abs() * 0.7 - 0.2).max(ax - 0.95),
+        "target" => ((len(x, y) - 0.78).abs() - 0.2).min(len(x, y) - 0.3),
+        "line-h" => bx(x, y, 0.78, 0.0) - 0.22,
+        "line-v" => bx(x, y, 0.0, 0.78) - 0.22,
+        "slash" => seg(x, y, (-0.72, -0.72), (0.72, 0.72)) - 0.22,
+        "backslash" => seg(x, y, (-0.72, 0.72), (0.72, -0.72)) - 0.22,
+        "hash" => rbox(ax - 0.36, y, 0.13, 0.95, 0.1).min(rbox(x, ay - 0.36, 0.95, 0.13, 0.1)),
+        "pixel-heart" => pixel_heart(x, y),
         _ => len(x, y) - 1.0,
     }
 }
@@ -215,7 +558,7 @@ mod tests {
 
     #[test]
     fn every_shape_covers_its_centre_area_and_fits_the_cell() {
-        for &s in SHAPES.iter().filter(|&&s| s != "symbol") {
+        for &s in VECTOR_SHAPES {
             let icon = shape_icon(s, 48);
             let filled = icon.iter().filter(|&&c| c > 0.5).count();
             assert!(filled > 48 * 48 / 12, "{s}: too small ({filled})");
@@ -235,5 +578,54 @@ mod tests {
         ] {
             assert!(shape_set(set).unwrap().iter().all(|s| SHAPES.contains(s)));
         }
+    }
+
+    #[test]
+    fn every_shape_is_drawn_and_the_atlas_holds_every_picture() {
+        let a = atlas();
+        assert_eq!(a.width, COLS * GRID);
+        assert_eq!(a.px.len() / a.width, ICONS.len().div_ceil(COLS) * GRID);
+        // A name that no arm draws falls back to the circle: none but "circle" may.
+        let circle = shape_icon("circle", 32);
+        for &s in VECTOR_SHAPES.iter().filter(|s| **s != "circle") {
+            assert_ne!(shape_icon(s, 32), circle, "{s} is not drawn");
+        }
+        assert!(ICONS.iter().all(|s| VECTOR_SHAPES.contains(s)));
+        // Far from a picture the distance keeps growing (halos use it).
+        assert!(shape_sd("heart", 3.0, 0.0) > 1.5);
+        assert!(shape_sd("heart", 0.0, 0.0) < -0.3);
+    }
+
+    #[test]
+    fn own_svg_shapes_come_from_their_folder() {
+        let _one = TEST_USER_DIR.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("gc-user-shapes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A square of 6 out of 10 units: ±0.6 in shape units.
+        std::fs::write(
+            dir.join("Box.svg"),
+            r#"<svg viewBox="0 0 10 10"><rect x="2" y="2" width="6" height="6"/></svg>"#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("broken.svg"), "not a picture").unwrap();
+        std::fs::write(dir.join("notes.txt"), "-").unwrap();
+        set_user_dir(Some(dir.clone()));
+        assert_eq!(user_shapes(), ["svg:Box", "svg:broken"]);
+        let near = |a: f32, b: f32| (a - b).abs() < 0.05;
+        assert!(near(shape_sd("svg:Box", 0.0, 0.0), -0.6));
+        assert!(near(shape_sd("svg:Box", 0.9, 0.3), 0.3));
+        assert!(near(shape_sd("svg:Box", 2.0, 0.0), 1.4), "past the field");
+        // What cannot be read is a circle; names that leave the folder are not read.
+        assert_eq!(shape_sd("svg:broken", 0.0, 0.0), -1.0);
+        assert_eq!(shape_sd("svg:../Box", 0.0, 0.0), -1.0);
+        assert!(!valid_stem("a/b") && !valid_stem("..") && valid_stem("my star"));
+        set_user_dir(None);
+        assert!(user_shapes().is_empty());
+        assert_eq!(
+            shape_sd("svg:Box", 0.0, 0.0),
+            -1.0,
+            "forgotten with the folder"
+        );
+        std::fs::remove_dir_all(dir).ok();
     }
 }

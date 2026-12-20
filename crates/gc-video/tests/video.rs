@@ -233,6 +233,8 @@ fn photo_animation_exports_every_frame() {
             repeat: 2,
             opts: &opts,
             out: &out,
+            fps: None,
+            pingpong: false,
         };
         let p = Progress::default();
         export_animation(&t, &job, None, &p, &AtomicBool::new(false)).unwrap();

@@ -31,16 +31,35 @@ pub enum SelOp {
     Add,
     /// Alt: subtract.
     Subtract,
+    /// Shift+Alt: keep only where both are.
+    Intersect,
 }
 
 impl SelOp {
-    pub fn from_modifiers(m: &eframe::egui::Modifiers) -> Self {
-        if m.alt {
-            SelOp::Subtract
-        } else if m.shift {
-            SelOp::Add
-        } else {
-            SelOp::Replace
+    pub const ALL: [SelOp; 4] = [
+        SelOp::Replace,
+        SelOp::Add,
+        SelOp::Subtract,
+        SelOp::Intersect,
+    ];
+
+    /// The keys held at the start of a drag win over the mode chosen in the options bar.
+    pub fn from_modifiers(m: &eframe::egui::Modifiers, mode: SelOp) -> Self {
+        match (m.shift, m.alt) {
+            (true, true) => SelOp::Intersect,
+            (false, true) => SelOp::Subtract,
+            (true, false) => SelOp::Add,
+            _ => mode,
+        }
+    }
+
+    /// The translation key of the options bar button.
+    pub fn button(self) -> &'static str {
+        match self {
+            SelOp::Replace => "sel-mode-new",
+            SelOp::Add => "sel-mode-add",
+            SelOp::Subtract => "sel-mode-sub",
+            SelOp::Intersect => "sel-mode-intersect",
         }
     }
 }
@@ -321,8 +340,8 @@ impl Selection {
         h: u32,
     ) -> Option<Self> {
         let old = match (old, op) {
-            (Some(o), SelOp::Add | SelOp::Subtract) => o,
-            (None, SelOp::Subtract) => return None,
+            (Some(o), SelOp::Add | SelOp::Subtract | SelOp::Intersect) => o,
+            (None, SelOp::Subtract | SelOp::Intersect) => return None,
             _ => return new.shape.is_meaningful().then_some(new),
         };
         let (a, b) = (old.mask(w, h), new.mask(w, h));
@@ -332,6 +351,7 @@ impl Selection {
             .zip(b.data.iter())
             .map(|(&a, &b)| match op {
                 SelOp::Subtract => ((a as u16 * (255 - b as u16) + 127) / 255) as u8,
+                SelOp::Intersect => a.min(b),
                 _ => a.max(b),
             })
             .collect();
@@ -340,9 +360,148 @@ impl Selection {
     }
 }
 
+/// Spread (`grow`) or shrink the 0–255 coverage by `r` pixels: the largest / smallest value
+/// within a square of side 2r+1 (rows, then columns; each in linear time).
+fn morph(data: &mut [u8], w: usize, h: usize, r: usize, grow: bool) {
+    if r == 0 || w == 0 || h == 0 {
+        return;
+    }
+    let pick = |a: u8, b: u8| if grow { a.max(b) } else { a.min(b) };
+    // Outside the picture: nothing for growing, the edge stays for shrinking (as in Photoshop).
+    let pad = if grow { 0u8 } else { 255u8 };
+    let run = |line: &[u8], out: &mut Vec<u8>| {
+        // A monotonic queue of indices over the window [i − r, i + r].
+        let n = line.len() as isize;
+        let at = |i: isize| {
+            if i < 0 || i >= n {
+                pad
+            } else {
+                line[i as usize]
+            }
+        };
+        let mut q: std::collections::VecDeque<isize> = std::collections::VecDeque::new();
+        out.clear();
+        let r = r as isize;
+        for j in -r..n + r {
+            while let Some(&b) = q.back() {
+                if pick(at(b), at(j)) == at(j) {
+                    q.pop_back();
+                } else {
+                    break;
+                }
+            }
+            q.push_back(j);
+            let i = j - r;
+            if i >= 0 {
+                while q.front().is_some_and(|&f| f < i - r) {
+                    q.pop_front();
+                }
+                if i < n {
+                    out.push(at(*q.front().expect("window")));
+                }
+            }
+        }
+    };
+    let mut out = Vec::with_capacity(w.max(h));
+    for y in 0..h {
+        run(&data[y * w..(y + 1) * w], &mut out);
+        data[y * w..(y + 1) * w].copy_from_slice(&out);
+    }
+    let mut col = vec![0u8; h];
+    for x in 0..w {
+        for y in 0..h {
+            col[y] = data[y * w + x];
+        }
+        run(&col, &mut out);
+        for y in 0..h {
+            data[y * w + x] = out[y];
+        }
+    }
+}
+
+/// A change of the selection's edge (Select → Modify).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Modify {
+    Expand(u32),
+    Contract(u32),
+    Feather(f32),
+}
+
+impl Selection {
+    /// The selection with its edge moved out or in, or softened; `None` — nothing is left.
+    pub fn modified(&self, m: Modify, w: u32, h: u32) -> Option<Selection> {
+        let mask = self.mask(w, h);
+        let mut data = (*mask.data).clone();
+        match m {
+            Modify::Expand(r) => morph(&mut data, w as usize, h as usize, r as usize, true),
+            Modify::Contract(r) => morph(&mut data, w as usize, h as usize, r as usize, false),
+            Modify::Feather(r) => {
+                let mut f: Vec<f32> = data.iter().map(|&v| v as f32 / 255.0).collect();
+                blur(&mut f, w as usize, h as usize, r / 2.0);
+                for (d, v) in data.iter_mut().zip(f) {
+                    *d = (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+                }
+            }
+        }
+        let s = Selection::new(Shape::Pixels(Arc::new(PixelArea::new(w, h, data))), 0.0);
+        s.shape.is_meaningful().then_some(s)
+    }
+
+    /// A selection from coverage `data` (document size, 0–255); `None` — it is empty.
+    pub fn from_coverage(w: u32, h: u32, data: Vec<u8>) -> Option<Selection> {
+        let s = Selection::new(Shape::Pixels(Arc::new(PixelArea::new(w, h, data))), 0.0);
+        s.shape.is_meaningful().then_some(s)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expand_contract_and_feather_move_the_edge() {
+        let s = Selection::new(
+            Shape::Rect {
+                a: [10.0, 10.0],
+                b: [20.0, 20.0],
+            },
+            0.0,
+        );
+        let big = s.modified(Modify::Expand(3), 40, 40).unwrap().mask(40, 40);
+        assert_eq!(
+            (big.get(7, 15), big.get(6, 15), big.get(22, 22)),
+            (255, 0, 255)
+        );
+        let small = s
+            .modified(Modify::Contract(3), 40, 40)
+            .unwrap()
+            .mask(40, 40);
+        assert_eq!(
+            (small.get(13, 15), small.get(12, 15), small.get(16, 16)),
+            (255, 0, 255)
+        );
+        assert!(s.modified(Modify::Contract(6), 40, 40).is_none());
+        let soft = s
+            .modified(Modify::Feather(6.0), 40, 40)
+            .unwrap()
+            .mask(40, 40);
+        assert!((1..255).contains(&soft.get(10, 15)));
+        // Contracting keeps what touches the picture's edge.
+        let all = Selection::new(
+            Shape::Rect {
+                a: [0.0, 0.0],
+                b: [40.0, 40.0],
+            },
+            0.0,
+        );
+        assert_eq!(
+            all.modified(Modify::Contract(5), 40, 40)
+                .unwrap()
+                .mask(40, 40)
+                .get(0, 0),
+            255
+        );
+    }
 
     #[test]
     fn add_and_subtract_combine_masks() {
@@ -363,6 +522,26 @@ mod tests {
         let m = cut.mask(40, 20);
         assert_eq!((m.get(2, 5), m.get(7, 5), m.get(25, 5)), (0, 255, 255));
         assert!(Selection::combine(Some(&one), SelOp::Subtract, one.clone(), 40, 20).is_none());
+        let wide = r([0.0, 0.0], [40.0, 10.0]);
+        let mid = Selection::combine(
+            Some(&wide),
+            SelOp::Intersect,
+            r([5.0, 0.0], [25.0, 20.0]),
+            40,
+            20,
+        )
+        .unwrap()
+        .mask(40, 20);
+        assert_eq!(
+            (
+                mid.get(2, 5),
+                mid.get(10, 5),
+                mid.get(10, 15),
+                mid.get(30, 5)
+            ),
+            (0, 255, 0, 0)
+        );
+        assert!(Selection::combine(None, SelOp::Intersect, one.clone(), 40, 20).is_none());
         // The outline — 2 rectangles of 4 sides after cutting out.
         let Shape::Pixels(a) = &cut.shape else {
             panic!()

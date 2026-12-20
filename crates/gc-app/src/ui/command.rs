@@ -2,6 +2,7 @@
 //! panels. Fuzzy matching (a subsequence, a bonus for word starts and runs), ↑ / ↓ —
 //! select, Enter — run, Esc — close. Effects and presets — a try-on, as in the Library.
 use super::falloff::LensTool;
+use super::icons;
 use super::layers::Act;
 use super::library::{LibTab, fx_key, preset_key};
 use crate::presets::BUILTIN;
@@ -28,6 +29,7 @@ enum Cmd {
     SaveAs,
     Export,
     ExportAscii,
+    ExportOra,
     Undo,
     Redo,
     CopyResult,
@@ -99,13 +101,13 @@ fn entries(s: &Shell) -> Vec<Entry> {
             });
         }
     };
-    let (can_undo, can_redo) = s.tab().map_or((false, false), |t| {
-        (t.history.can_undo(), t.history.can_redo())
-    });
+    let can_undo = s.can_undo();
+    let can_redo = s.tab().is_some_and(|t| t.history.can_redo());
     add(s.tr("file-open"), "Ctrl+O", Cmd::Open, true);
     add(s.tr("file-save"), "Ctrl+S", Cmd::Save, has_doc);
     add(s.tr("file-save-as"), "Ctrl+Shift+S", Cmd::SaveAs, has_doc);
     add(s.tr("menu-export"), "Ctrl+Alt+E", Cmd::Export, has_doc);
+    add(s.tr("file-export-ora"), "", Cmd::ExportOra, has_doc);
     add(
         s.tr("file-export-ascii"),
         "",
@@ -126,7 +128,9 @@ fn entries(s: &Shell) -> Vec<Entry> {
         add(label, "A", Cmd::Library(t), has_doc);
     }
     for a in [
+        Act::NewEmpty,
         Act::NewText,
+        Act::NewColor,
         Act::NewAdjust,
         Act::PlaceImage,
         Act::Group,
@@ -197,8 +201,13 @@ fn entries(s: &Shell) -> Vec<Entry> {
         Tool::EllipseSelect,
         Tool::Lasso,
         Tool::Pen,
+        Tool::Paint,
+        Tool::Pencil,
         Tool::Brush,
         Tool::Eraser,
+        Tool::Shape,
+        Tool::Bucket,
+        Tool::Eyedropper,
     ] {
         add(
             s.tr(super::chrome::tool_key(t)),
@@ -244,7 +253,8 @@ fn run(s: &mut Shell, cmd: Cmd, label: String) {
         Cmd::SaveAs => s.save(true),
         Cmd::Export => s.open_export(),
         Cmd::ExportAscii => s.export_ascii(),
-        Cmd::Undo => s.with_tab(crate::state::DocTab::undo),
+        Cmd::ExportOra => s.export_ora(),
+        Cmd::Undo => s.undo(),
         Cmd::Redo => s.with_tab(crate::state::DocTab::redo),
         Cmd::CopyResult => s.copy_result(),
         Cmd::Paste => s.paste(),
@@ -336,7 +346,7 @@ pub fn window(ctx: &egui::Context, s: &mut Shell) {
                     ui.set_width(540.0);
                     let r = ui.add(
                         egui::TextEdit::singleline(&mut st.query)
-                            .hint_text(format!("🔍 {hint}"))
+                            .hint_text(format!("{} {hint}", icons::SEARCH))
                             .font(egui::TextStyle::Heading)
                             .desired_width(f32::INFINITY),
                     );
