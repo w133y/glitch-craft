@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Glitch Craft — dither, glitch, generate</title>
 <meta name="description" content="Glitch Craft: a layer-based editor for dithering, glitch, generative and particle effects on photos and video. Free and open source for Windows, Linux and macOS.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Crect width='8' height='8' fill='%23050403'/%3E%3Cpath fill='%23ff6a00' d='M0 6h8v2H0zM1 4h1v1H1zM3 4h1v1H3zM5 4h1v1H5zM7 4h1v1H7zM0 5h1v1H0zM2 5h1v1H2zM4 5h1v1H4zM6 5h1v1H6zM2 2h1v1H2zM6 2h1v1H6zM0 3h1v1H0zM4 3h1v1H4z'/%3E%3C/svg%3E">
+<link rel="icon" type="image/png" href="img/icon-64.png">
+<link rel="apple-touch-icon" href="img/icon-512.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Unbounded:wght@500;800;900&display=swap" rel="stylesheet">
@@ -34,7 +35,8 @@ nav{position:fixed;top:0;left:0;right:0;z-index:50;transition:background .3s,bor
 nav.solid{background:rgba(5,4,3,.82);backdrop-filter:blur(8px);border-color:var(--line)}
 nav .wrap{display:flex;align-items:center;gap:28px;height:64px}
 .logo{display:flex;align-items:center;gap:10px;text-decoration:none;font:800 15px var(--disp);letter-spacing:.04em}
-.logo canvas{width:22px;height:22px}
+.logo img{width:26px;height:26px;border-radius:6px;transition:transform .3s}
+.logo:hover img{transform:rotate(-8deg) scale(1.08)}
 nav ul{display:flex;gap:24px;list-style:none;margin-left:auto}
 nav ul a{text-decoration:none;color:var(--mute);font-size:13px;text-transform:uppercase;letter-spacing:.08em;transition:color .2s}
 nav ul a:hover{color:var(--or)}
@@ -44,7 +46,10 @@ nav ul a:hover{color:var(--or)}
 
 /* ---------- hero ---------- */
 .hero{position:relative;min-height:100svh;display:flex;align-items:center;overflow:hidden}
-#heroCanvas{position:absolute;inset:0;width:100%;height:100%}
+.hero-img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:72% 60%;animation:kb 40s ease-in-out infinite alternate;transform-origin:70% 60%}
+@keyframes kb{to{transform:scale(1.07)}}
+#heroCanvas{position:absolute;inset:0;width:100%;height:100%;mix-blend-mode:screen}
+.hero .lfade{position:absolute;top:0;bottom:0;left:0;width:72%;background-repeat:repeat-y;pointer-events:none}
 .hero .fade{position:absolute;left:0;right:0;bottom:0;height:200px;background-repeat:repeat-x;background-position:bottom left}
 .hero-in{position:relative;z-index:2;padding:120px 0 120px}
 .eyebrow{display:inline-flex;gap:10px;align-items:center;font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--or2);border:1px solid rgba(255,106,0,.35);padding:6px 12px;background:rgba(5,4,3,.6)}
@@ -66,6 +71,7 @@ h1 span{display:block}
   92%{clip-path:inset(4% 0 84% 0);transform:translateX(-12px)}
   94%{clip-path:inset(66% 0 14% 0);transform:translateX(6px)}}
 .lead{max-width:560px;font-size:17px;color:#d9cfc3}
+.lead,.term,.banner p{text-shadow:0 0 3px #000,0 0 14px #000,0 0 28px #000}
 .term{margin:26px 0 34px;font-size:15px;color:var(--mute)}
 .term b{color:var(--or);font-weight:700}
 .term .cur{display:inline-block;width:9px;height:17px;background:var(--or);vertical-align:-3px;margin-left:2px;animation:blink 1s steps(1) infinite}
@@ -105,7 +111,7 @@ h2 em{font-style:normal;color:var(--or)}
 .stat:last-child{border-right:0}
 .stat b{display:block;font:900 clamp(40px,5vw,64px)/1 var(--disp);color:var(--ink)}
 .stat b small{color:var(--or);font-size:.6em}
-.stat span{color:var(--mute);font-size:13px;text-transform:uppercase;letter-spacing:.1em}
+.stat > span{color:var(--mute);font-size:13px;text-transform:uppercase;letter-spacing:.1em}
 @media (max-width:760px){.stats{grid-template-columns:1fr 1fr}.stat:nth-child(2){border-right:0}.stat:nth-child(-n+2){border-bottom:1px solid var(--line)}}
 
 /* effect cards */
@@ -122,20 +128,31 @@ h2 em{font-style:normal;color:var(--or)}
 @media (max-width:620px){.cards{grid-template-columns:1fr}}
 
 /* gallery */
-.gallery{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:56px}
-.gallery figure{position:relative;overflow:hidden;cursor:zoom-in;background:#000;border:1px solid var(--line)}
-.gallery figure:nth-child(1),.gallery figure:nth-child(6){grid-column:span 2;grid-row:span 2}
-.gallery img{width:100%;height:100%;object-fit:cover;aspect-ratio:16/10;transition:transform .6s cubic-bezier(.2,.7,.2,1),filter .3s}
-.gallery figure:hover img{transform:scale(1.04)}
+.gallery{columns:3;column-gap:14px;margin-top:56px}
+.gallery figure{position:relative;overflow:hidden;cursor:zoom-in;background:#000;border:1px solid var(--line);margin-bottom:14px;break-inside:avoid}
+.gallery img{width:100%;height:auto;transition:transform .8s cubic-bezier(.2,.7,.2,1),filter .3s}
+.gallery figure:hover img{transform:scale(1.035)}
 .gallery figure::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(0deg,rgba(0,0,0,.35) 0 2px,transparent 2px 4px);opacity:0;transition:opacity .3s;pointer-events:none}
 .gallery figure:hover::after{opacity:1}
-.gallery figcaption{position:absolute;left:0;bottom:0;padding:8px 12px;font-size:11px;letter-spacing:.14em;text-transform:uppercase;background:#000;color:var(--ink);transform:translateY(100%);transition:transform .25s}
-.gallery figcaption::before{content:"■ ";color:var(--or)}
+.gallery figcaption{position:absolute;left:0;right:0;bottom:0;padding:12px 14px;font-size:12px;background:linear-gradient(transparent,rgba(0,0,0,.92) 40%);color:var(--ink);transform:translateY(100%);transition:transform .3s cubic-bezier(.2,.7,.2,1);z-index:1}
+.gallery figcaption b{display:block;font:800 14px var(--disp);margin-bottom:2px}
+.gallery figcaption span{color:var(--mute)}
+.gallery figcaption i{font-style:normal;color:var(--or2);float:right;font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;border:1px solid rgba(255,106,0,.35);padding:1px 6px;margin-left:8px}
 .gallery figure:hover figcaption{transform:none}
-@media (max-width:860px){.gallery{grid-template-columns:1fr 1fr}.gallery figure:nth-child(6){grid-column:span 2;grid-row:auto}}
+@media (hover:none){.gallery figcaption{transform:none}}
+@media (max-width:900px){.gallery{columns:2}}
+@media (max-width:560px){.gallery{columns:1}}
+
+/* banner */
+.banner{position:relative;height:min(78vh,720px);overflow:hidden;border-block:1px solid var(--line);display:flex;align-items:flex-end}
+.banner img{position:absolute;inset:-6% 0;width:100%;height:112%;object-fit:cover;object-position:50% 35%;will-change:transform}
+.banner .shade{position:absolute;inset:0;background-repeat:repeat-x;background-position:bottom left}
+.banner .wrap{position:relative;padding-bottom:64px}
+.banner h2{font-size:clamp(40px,7vw,104px);line-height:.95;text-transform:uppercase}
+.banner p{color:#d9cfc3;margin-top:14px;max-width:520px}
 dialog{margin:auto;border:1px solid var(--or);background:#000;padding:0;max-width:94vw;max-height:92vh}
 dialog::backdrop{background:rgba(5,4,3,.92)}
-dialog img{max-width:94vw;max-height:92vh;cursor:zoom-out}
+dialog img{max-width:94vw;max-height:92vh;cursor:zoom-out;image-rendering:pixelated}
 
 /* editor */
 .split{display:grid;grid-template-columns:1.1fr .9fr;gap:64px;align-items:center}
@@ -184,6 +201,10 @@ dialog img{max-width:94vw;max-height:92vh;cursor:zoom-out}
 /* download */
 .dl{overflow:hidden}
 .dl .glow{position:absolute;left:0;right:0;bottom:0;height:420px;background-repeat:repeat-x;background-position:bottom left;pointer-events:none}
+.app-icon{position:absolute;right:0;top:-10px;width:clamp(150px,18vw,240px);border-radius:22%;filter:drop-shadow(0 30px 60px rgba(255,106,0,.35));animation:float 7s ease-in-out infinite}
+@keyframes float{0%,100%{transform:translateY(0) rotate(-3deg)}50%{transform:translateY(-14px) rotate(2deg)}}
+@media (max-width:900px){.app-icon{position:static;margin-bottom:28px;width:120px}}
+.dl .wrap{position:relative}
 .plats{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:56px 0 40px;position:relative}
 .plat{border:1px solid var(--line);background:rgba(5,4,3,.85);padding:26px;transition:border-color .25s,transform .25s}
 .plat:hover{border-color:var(--or);transform:translateY(-4px)}
@@ -216,7 +237,7 @@ footer a:hover{color:var(--or);border-color:var(--or)}
 
 <nav id="nav">
   <div class="wrap">
-    <a class="logo" href="#top"><canvas id="logoPx" class="px" width="8" height="8"></canvas>GLITCH CRAFT</a>
+    <a class="logo" href="#top"><img src="img/icon-64.png" alt="" width="26" height="26">GLITCH CRAFT</a>
     <ul>
       <li><a href="#effects" data-i18n="nav.effects">Effects</a></li>
       <li><a href="#gallery" data-i18n="nav.gallery">Gallery</a></li>
@@ -228,7 +249,9 @@ footer a:hover{color:var(--or);border-color:var(--or)}
 </nav>
 
 <header class="hero" id="top">
+  <img class="hero-img px" src="img/hero-isle.png" alt="">
   <canvas id="heroCanvas" class="px" aria-hidden="true"></canvas>
+  <div class="lfade" id="lfade" aria-hidden="true"></div>
   <div class="fade" data-band="fade" aria-hidden="true"></div>
   <div class="wrap hero-in">
     <div class="eyebrow"><i></i><span data-i18n="hero.eyebrow">v1.3.0 · free &amp; open source · Windows · Linux · macOS</span></div>
@@ -283,20 +306,29 @@ footer a:hover{color:var(--or);border-color:var(--or)}
   <div class="wrap">
     <div class="kicker reveal" data-i18n="g.kicker">Gallery</div>
     <h2 class="reveal" data-i18n="g.title">Made in <em>Glitch Craft</em></h2>
-    <p class="sub reveal" data-i18n="g.sub">One scene, eight looks. Each is a stack of layers you can open, tweak and animate.</p>
+    <p class="sub reveal" data-i18n="g.sub">Old masters of the dark, run through Glitch Craft. Each picture is one effect layer over a public-domain engraving or painting, in a black-and-ember palette.</p>
     <div class="gallery">
-      <figure class="reveal"><img src="img/01-classic-1bit.png" alt="" loading="lazy"><figcaption data-i18n="g1">Classic 1-bit</figcaption></figure>
-      <figure class="reveal" style="--d:.05s"><img src="img/02-newsprint.png" alt="" loading="lazy"><figcaption data-i18n="g2">Newsprint</figcaption></figure>
-      <figure class="reveal" style="--d:.1s"><img src="img/03-pixel-sort.png" alt="" loading="lazy"><figcaption data-i18n="g3">Pixel sort</figcaption></figure>
-      <figure class="reveal" style="--d:.05s"><img src="img/04-two-ink-riso.png" alt="" loading="lazy"><figcaption data-i18n="g4">Two-ink riso</figcaption></figure>
-      <figure class="reveal" style="--d:.1s"><img src="img/05-low-poly.png" alt="" loading="lazy"><figcaption data-i18n="g5">Low poly</figcaption></figure>
-      <figure class="reveal"><img src="img/06-ascii-print.png" alt="" loading="lazy"><figcaption data-i18n="g6">ASCII print</figcaption></figure>
-      <figure class="reveal" style="--d:.05s"><img src="img/07-vhs.png" alt="" loading="lazy"><figcaption>VHS</figcaption></figure>
-      <figure class="reveal" style="--d:.1s"><img src="img/08-data-glitch.png" alt="" loading="lazy"><figcaption data-i18n="g8">Data glitch</figcaption></figure>
+      <figure class="reveal" style="--d:0.00s"><img src="img/knight.png" alt="Knight, Death and the Devil, Albrecht Dürer, 1513" loading="lazy"><figcaption><i>Floyd–Steinberg</i><b data-i18n="gt.knight">Knight, Death and the Devil</b><span>Albrecht Dürer, 1513</span></figcaption></figure>
+      <figure class="reveal" style="--d:0.06s"><img src="img/triumph.png" alt="The Triumph of Death, Pieter Bruegel the Elder, c. 1562" loading="lazy"><figcaption><i>Bayer 4×4</i><b data-i18n="gt.triumph">The Triumph of Death</b><span>Pieter Bruegel the Elder, c. 1562</span></figcaption></figure>
+      <figure class="reveal" style="--d:0.12s"><img src="img/horsemen.png" alt="The Four Horsemen, Albrecht Dürer, 1498" loading="lazy"><figcaption><i>Atkinson</i><b data-i18n="gt.horsemen">The Four Horsemen</b><span>Albrecht Dürer, 1498</span></figcaption></figure>
+      <figure class="reveal" style="--d:0.00s"><img src="img/ruins.png" alt="Idylls of the King, Gustave Doré, 1868" loading="lazy"><figcaption><i>Atkinson-VHS</i><b data-i18n="gt.ruins">Idylls of the King</b><span>Gustave Doré, 1868</span></figcaption></figure>
+      <figure class="reveal" style="--d:0.06s"><img src="img/hell.png" alt="Hell, Hieronymus Bosch, c. 1500" loading="lazy"><figcaption><i>Glitch</i><b data-i18n="gt.hell">Hell</b><span>Hieronymus Bosch, c. 1500</span></figcaption></figure>
+      <figure class="reveal" style="--d:0.12s"><img src="img/castle.png" alt="Idylls of the King, Gustave Doré, 1868" loading="lazy"><figcaption><i>Bit Tone</i><b data-i18n="gt.castle">Idylls of the King</b><span>Gustave Doré, 1868</span></figcaption></figure>
+      <figure class="reveal" style="--d:0.00s"><img src="img/skeletons.png" alt="The Triumph of Death, detail, Pieter Bruegel the Elder" loading="lazy"><figcaption><i>Stucki lines</i><b data-i18n="gt.skeletons">The Triumph of Death, detail</b><span>Pieter Bruegel the Elder</span></figcaption></figure>
+      <figure class="reveal" style="--d:0.06s"><img src="img/hero-isle.png" alt="Isle of the Dead, Arnold Böcklin, 1883" loading="lazy"><figcaption><i>Bayer 8×8</i><b data-i18n="gt.hero-isle">Isle of the Dead</b><span>Arnold Böcklin, 1883</span></figcaption></figure>
     </div>
   </div>
 </section>
 <dialog id="lb"><img alt=""></dialog>
+
+<div class="banner" aria-label="The Triumph of Death">
+  <img class="px" id="bannerImg" src="img/triumph.png" alt="">
+  <div class="shade" data-band="shade"></div>
+  <div class="wrap">
+    <h2 class="reveal" data-i18n="b.title">Old masters.<br><em>New noise.</em></h2>
+    <p class="reveal" data-i18n="b.sub">Engravings, woodcuts and oil, broken down into pixels you control.</p>
+  </div>
+</div>
 
 <section id="editor">
   <div class="wrap split">
@@ -320,7 +352,7 @@ footer a:hover{color:var(--or);border-color:var(--or)}
       <div class="row"><span class="eye"></span><canvas class="px" data-thumb="glitch" width="44" height="30"></canvas><span class="nm">Glitch shift<small>style</small></span><span class="fx">fx</span></div>
       <div class="row"><span class="eye"></span><canvas class="px" data-thumb="halftone" width="44" height="30"></canvas><span class="nm">Halftone 45°<small>effect · clipped</small></span><span class="fx">fx</span></div>
       <div class="row indent"><span class="eye"></span><canvas class="px" data-thumb="dither" width="44" height="30"></canvas><span class="nm">Floyd–Steinberg<small>effect · amber 4</small></span></div>
-      <div class="row"><span class="eye"></span><canvas class="px" data-thumb="photo" width="44" height="30"></canvas><span class="nm">scene.png<small>image</small></span></div>
+      <div class="row"><span class="eye"></span><canvas class="px" data-thumb="photo" width="44" height="30"></canvas><span class="nm">knight.png<small>image · Dürer, 1513</small></span></div>
     </div>
   </div>
 </section>
@@ -334,12 +366,12 @@ footer a:hover{color:var(--or);border-color:var(--or)}
       <p class="sub reveal" data-i18n="ai.sub">The download includes glitch-craft-mcp, an MCP server. Claude and other MCP clients can drive the running app, or process images without opening it.</p>
     </div>
     <div class="chat reveal" id="chat" aria-label="example">
-      <p class="u" data-i18n="ch1">make this photo look like a two-ink riso print</p>
-      <p class="t" data-i18n="ch2">adding layer: Riso, 2 inks (fluorescent orange, blue)</p>
-      <p class="t" data-i18n="ch3">adding layer style: Glitch shift, 4 px</p>
+      <p class="u" data-i18n="ch1">turn Dürer's knight into a glowing ember negative</p>
+      <p class="t" data-i18n="ch2">adding layer: Floyd–Steinberg, palette #050403 / #ff6a00</p>
+      <p class="t" data-i18n="ch3">adding layer style: Outer glow, ember</p>
       <p class="ok" data-i18n="ch4">done: 2 layers, you can tweak them in the app</p>
-      <p class="u" data-i18n="ch5">now loop it as a 3-second GIF</p>
-      <p class="ok" data-i18n="ch6">exported riso-loop.gif</p>
+      <p class="u" data-i18n="ch5">now make the embers flicker, 3-second loop</p>
+      <p class="ok" data-i18n="ch6">exported knight-embers.gif</p>
     </div>
   </div>
 </section>
@@ -347,6 +379,7 @@ footer a:hover{color:var(--or);border-color:var(--or)}
 <section class="dl" id="download">
   <div class="glow" data-band="glow" aria-hidden="true"></div>
   <div class="wrap">
+    <img class="app-icon" src="img/icon-512.png" alt="Glitch Craft icon" loading="lazy">
     <div class="kicker reveal" data-i18n="d.kicker">Download</div>
     <h2 class="reveal" data-i18n="d.title">Free. Open source. <em>Pay what you want.</em></h2>
     <p class="sub reveal" data-i18n="d.sub">Works offline: no update checks, no telemetry. If it is useful to you, a coffee on Ko-fi keeps it going.</p>
@@ -369,6 +402,7 @@ footer a:hover{color:var(--or);border-color:var(--or)}
 <footer>
   <div class="wrap">
     <span>© Glitch Craft · <span data-i18n="ft.lic">free software under the</span> <a href="https://www.gnu.org/licenses/gpl-3.0.html" target="_blank" rel="noopener">GPL-3.0-or-later</a></span>
+    <span data-i18n="ft.art">Artworks by Dürer, Bruegel, Bosch, Böcklin and Doré: public domain, via <a href="https://commons.wikimedia.org" target="_blank" rel="noopener">Wikimedia Commons</a>.</span>
     <span><a href="https://github.com/w133y/glitch-craft" target="_blank" rel="noopener">GitHub</a> · <a href="https://ko-fi.com/w1z4rdd" target="_blank" rel="noopener">Ko-fi</a></span>
   </div>
 </footer>
@@ -424,10 +458,6 @@ function dither(img, w, h, field, method, pal){
   }
 }
 
-/* ---------- logo ---------- */
-{ const c=$('#logoPx'), x=c.getContext('2d'), im=x.createImageData(8,8);
-  dither(im,8,8,(px,py)=>py/7*1.05,'bayer4',['#050403','#ff6a00'].map(rgb)); x.putImageData(im,0,0); }
-
 /* ---------- hero: animated dithered glow ---------- */
 const hero = $('#heroCanvas'), hx = hero.getContext('2d');
 const HPAL = ['#050403','#1c0a02','#4a1800','#a33a00','#ff6a00','#ffa040','#ffe2c4'].map(rgb);
@@ -452,7 +482,7 @@ function heroField(t){
     for (const [bx,by,r,a] of b){ const dx=(u-bx)*ar, dy=v-by; s += a*Math.exp(-(dx*dx+dy*dy)/(r*r)); }
     s += .05 * Math.sin(u*14 + v*6 - t*.6);
     s *= .35 + .65*Math.min(1, u*1.4);          // keep the text side darker
-    return s * .92 - .04;
+    return s * .78 - .08;
   };
 }
 function drawHero(t){ dither(him, hw, hh, heroField(t), 'bayer8', HPAL); hx.putImageData(him,0,0); }
@@ -469,6 +499,7 @@ const T = [5,4,3,0], BG = [5,4,3,255];
 const BANDS = {
   fade:    { h:50, s:4, pal:[T,BG], f:v=>v },
   divider: { h:12, s:4, pal:[T,[74,24,0,255],[255,106,0,255]], f:v=>Math.pow(1-Math.abs(v-.5)*2, 1.6) },
+  shade:   { h:90, s:4, pal:[T,[5,4,3,255]], f:v=>Math.pow(v,1.6)*.97 },
   glow:    { h:105, s:4, pal:[T,[28,10,2,255],[74,24,0,255],[163,58,0,255],[255,106,0,255]], f:v=>Math.pow(v,2.4)*.95 },
 };
 for (const el of $$('[data-band]')){
@@ -477,6 +508,15 @@ for (const el of $$('[data-band]')){
   el.style.backgroundSize = `${8*b.s}px ${b.h*b.s}px`;
   el.style.imageRendering = 'pixelated';
 }
+
+function sizeLfade(){
+  const el = $('#lfade'), k = 4, w = Math.max(2, Math.ceil(el.clientWidth / k));
+  const c = document.createElement('canvas'); c.width = w; c.height = 8;
+  const x = c.getContext('2d'), im = x.createImageData(w, 8);
+  dither(im, w, 8, px => .94 * (1 - Math.pow(px / (w - 1), 1.15)), 'bayer8', [T, BG]); x.putImageData(im, 0, 0);
+  el.style.backgroundImage = `url(${c.toDataURL()})`; el.style.backgroundSize = `${w*k}px ${8*k}px`; el.style.imageRendering = 'pixelated';
+}
+sizeLfade(); addEventListener('resize', sizeLfade);
 
 /* ---------- effect cards ---------- */
 const CARDS = {
@@ -536,6 +576,12 @@ function loop(now){
 }
 if (!RM) requestAnimationFrame(loop);
 
+/* ---------- banner parallax ---------- */
+const bImg = $('#bannerImg'), banner = bImg.parentElement;
+const para = () => { const r = banner.getBoundingClientRect(); if (r.bottom < 0 || r.top > innerHeight) return;
+  const p = (r.top + r.height/2 - innerHeight/2) / innerHeight; bImg.style.transform = `translateY(${p * -6}%)`; };
+if (!RM){ addEventListener('scroll', para, {passive:true}); para(); }
+
 /* ---------- nav ---------- */
 const nav = $('#nav');
 const onScroll = () => nav.classList.toggle('solid', scrollY > 40);
@@ -593,8 +639,10 @@ const UK = {
   'c4.h':'Фото й матеріали','c4.p':'Плівкове зерно й засвіти, скло, вода, вогонь, кристали й метали.',
   'c5.h':'Генеративні','c5.p':'Плитки Трюше й Пенроуза, патерни Тюрінга, ріст, бруд і зношеність.',
   'c6.h':'Анімовані','c6.p':'Цифровий дощ, сніг, конфеті, жарини, VHS-трекінг, рухи камери. Кожна анімація зациклюється без шва.',
-  'g.kicker':'Галерея','g.title':'Зроблено в <em>Glitch Craft</em>','g.sub':'Одна сцена, вісім образів. Кожен це набір шарів, які можна відкрити, підкрутити й анімувати.',
-  'g1':'Класичний 1-біт','g2':'Газетний друк','g3':'Сортування пікселів','g4':'Різо у дві фарби','g5':'Low poly','g6':'ASCII-друк','g8':'Глітч даних',
+  'g.kicker':'Галерея','g.title':'Зроблено в <em>Glitch Craft</em>','g.sub':'Старі майстри темряви, пропущені крізь Glitch Craft. Кожна картина це один шар ефекту поверх гравюри чи полотна із суспільного надбання, у палітрі чорного й жарини.',
+  'gt.knight':'Лицар, Смерть і Диявол','gt.triumph':'Тріумф смерті','gt.horsemen':'Четверо вершників','gt.ruins':'Королівські ідилії','gt.hell':'Пекло','gt.castle':'Королівські ідилії','gt.skeletons':'Тріумф смерті, фрагмент','gt.hero-isle':'Острів мертвих',
+  'b.title':'Старі майстри.<br><em>Новий шум.</em>','b.sub':'Гравюри, ксилографії й олія, розібрані на пікселі, якими керуєте ви.',
+  'ft.art':'Твори Дюрера, Брейгеля, Босха, Бёкліна й Доре: суспільне надбання, з <a href="https://commons.wikimedia.org" target="_blank" rel="noopener">Wikimedia Commons</a>.',
   'e.kicker':'Редактор','e.title':'Справжній редактор <em>навколо</em> них',
   'f1.b':'Шари','f1.s':'Режими накладання, непрозорість, маски, обтравка й групи. Ефект може діяти на все під ним або лише на одне зображення.',
   'f2.b':'Стилі шару','f2.s':'Тінь, світіння, обведення, фаска, глітч-зсув. І на частинкових ефектах теж.',
@@ -606,8 +654,8 @@ const UK = {
   'f8.b':'Експорт','f8.s':'PNG, JPEG, WebP, TIFF, GIF, MP4, WebM у будь-якому розмірі. PSD відкривається з шарами; шари експортуються в OpenRaster.',
   'p.layers':'Шари',
   'ai.title':'Працює з <em>AI</em>-асистентами','ai.sub':'У комплекті є glitch-craft-mcp, MCP-сервер. Claude та інші MCP-клієнти можуть керувати запущеною програмою або обробляти зображення, не відкриваючи її.',
-  'ch1':'зроби це фото схожим на різо-друк у дві фарби','ch2':'додаю шар: Різо, 2 фарби (флуоресцентна помаранчева, синя)','ch3':'додаю стиль шару: Глітч-зсув, 4 px',
-  'ch4':'готово: 2 шари, їх можна підкрутити в програмі','ch5':'тепер зацикли це в GIF на 3 секунди','ch6':'експортовано riso-loop.gif',
+  'ch1':'перетвори лицаря Дюрера на жевріючий негатив','ch2':'додаю шар: Флойд–Стейнберг, палітра #050403 / #ff6a00','ch3':'додаю стиль шару: Зовнішнє світіння, жарина',
+  'ch4':'готово: 2 шари, їх можна підкрутити в програмі','ch5':'тепер хай жарини мерехтять, петля на 3 секунди','ch6':'експортовано knight-embers.gif',
   'd.kicker':'Завантаження','d.title':'Безкоштовно. Відкритий код. <em>Платіть скільки хочете.</em>',
   'd.sub':'Працює офлайн: без перевірок оновлень і без телеметрії. Якщо програма вам корисна, кава на Ko-fi допомагає їй розвиватися.',
   'w1':'Windows 10 і 11, 64-біт','w2':'.zip: розпакуйте й запустіть glitch-craft.exe','w3':'Збірка AVX2, швидша на процесорах від 2013 року',
@@ -618,7 +666,7 @@ const UK = {
 };
 const EN = {};
 $$('[data-i18n]').forEach(el => EN[el.dataset.i18n] = el.innerHTML);
-let lang = localStorage.getItem('gc-lang') || (navigator.language || '').startsWith('uk') ? (localStorage.getItem('gc-lang') || 'uk') : 'en';
+let lang = localStorage.getItem('gc-lang') || ((navigator.language || '').startsWith('uk') ? 'uk' : 'en');
 function setLang(l){
   lang = l; localStorage.setItem('gc-lang', l); document.documentElement.lang = l;
   const dict = l === 'uk' ? UK : EN;

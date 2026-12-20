@@ -17,6 +17,7 @@ pub mod i18n;
 pub mod image_export;
 pub mod layer_ops;
 mod layer_thumbs;
+pub mod links;
 pub mod mask_paint;
 pub mod memory;
 pub mod ora_export;
@@ -695,6 +696,15 @@ impl Shell {
         }
     }
 
+    /// "Video needs FFmpeg" and how to install it on this system.
+    pub fn no_ffmpeg_text(&self) -> String {
+        format!(
+            "{} {}",
+            self.tr("msg-no-ffmpeg"),
+            self.tr(links::ffmpeg_how_key())
+        )
+    }
+
     /// FFmpeg (searched once).
     pub fn video_tools(&mut self) -> Option<Arc<gc_video::Tools>> {
         self.video_tools
@@ -731,7 +741,7 @@ impl Shell {
                 // GIF without FFmpeg — as a regular image (the first frame).
                 None if is_gif => {}
                 None => {
-                    let text = self.tr("msg-no-ffmpeg");
+                    let text = self.no_ffmpeg_text();
                     self.notify(text, true);
                     return;
                 }
@@ -2547,7 +2557,7 @@ impl Shell {
     pub fn start_anim_export(&mut self, out: PathBuf) {
         let tools = self.video_tools();
         if tools.is_none() && !self.export.png_frames {
-            let text = self.tr("msg-no-ffmpeg");
+            let text = self.no_ffmpeg_text();
             self.notify(text, true);
             return;
         }

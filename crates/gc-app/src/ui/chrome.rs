@@ -1789,6 +1789,37 @@ pub fn about(ctx: &egui::Context, s: &mut Shell) {
                     .small()
                     .color(theme::TEXT_DIM),
             );
+            // Links open in the browser only when clicked.
+            let l = &crate::links::LINKS;
+            ui.add_space(6.0);
+            ui.hyperlink_to(s.tr("about-source"), l.github);
+            ui.separator();
+            ui.label(RichText::new(s.tr("about-support")).strong());
+            ui.label(s.tr("about-support-text"));
+            ui.horizontal(|ui| {
+                ui.hyperlink_to(s.tr("about-itch"), l.itch);
+                ui.label("·");
+                ui.hyperlink_to(s.tr("about-kofi"), l.kofi);
+            });
+            ui.separator();
+            // FFmpeg is looked for on disk only (once).
+            let found = s.video_tools().is_some();
+            ui.horizontal(|ui| {
+                ui.label(s.tr("about-ffmpeg"));
+                if found {
+                    ui.colored_label(theme::TEXT, s.tr("about-ffmpeg-found"));
+                } else {
+                    ui.colored_label(theme::WARN, s.tr("about-ffmpeg-missing"));
+                }
+            });
+            if !found {
+                ui.label(
+                    RichText::new(s.tr(crate::links::ffmpeg_how_key()))
+                        .small()
+                        .color(theme::TEXT_DIM),
+                );
+                ui.hyperlink_to("ffmpeg.org", l.ffmpeg);
+            }
         });
     s.show_about = open;
 }

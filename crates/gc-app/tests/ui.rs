@@ -5246,7 +5246,6 @@ fn a_window_over_the_canvas_keeps_the_mouse() {
 /// Enter that ends typing a number in the New Document window does not create the document.
 #[test]
 fn enter_in_a_number_field_of_a_new_document_does_not_create_it() {
-    use egui_kittest::kittest::Queryable;
     let mut h = harness();
     h.state_mut().shell.set_lang(Lang::En);
     h.state_mut().shell.new_dialog = Some(gc_app::ui::new_doc::NewDialog::default());
@@ -5501,4 +5500,25 @@ fn a_formula_effect_shows_its_mistake_and_names_its_sliders() {
     h.get_by_label("Strength");
     h.get_by_label("Size");
     h.get_by_label("p3");
+}
+
+#[test]
+fn about_shows_the_version_and_links_that_open_only_on_a_click() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    for (lang, name, support) in [
+        (Lang::En, "65-about-en", "Support the project"),
+        (Lang::Uk, "65-about-uk", "Підтримати проєкт"),
+    ] {
+        h.state_mut().shell.set_lang(lang);
+        h.state_mut().shell.show_about = true;
+        settle(&mut h);
+        assert!(h.query_by_label(support).is_some(), "{lang:?}");
+        assert!(h.query_by_label("Ko-fi").is_some());
+        // Nothing was asked of the network: no link was opened.
+        assert!(h.ctx.output(|o| o.commands.is_empty()), "{lang:?}");
+        snap(&mut h, name);
+    }
+    let links = &gc_app::links::LINKS;
+    assert_eq!(links.kofi, "https://ko-fi.com/w1z4rdd");
 }
