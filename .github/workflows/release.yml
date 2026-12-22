@@ -9,10 +9,13 @@ on:
     tags: ['v*']
   workflow_dispatch:
     inputs:
-      itch_suffix:
-        description: 'Appended to every itch.io channel, e.g. "-test" (empty: the real channels)'
-        type: string
-        default: '-test'
+      # A choice, not free text: a text input left empty in the Run workflow form arrives
+      # with its default instead.
+      itch_channels:
+        description: 'itch.io channels: "test" adds "-test" to every channel name, "real" pushes to the real ones'
+        type: choice
+        options: [test, real]
+        default: test
       itch_target:
         description: 'itch.io project user/game instead of the ITCH_TARGET variable (e.g. a draft test project)'
         type: string
@@ -172,7 +175,8 @@ jobs:
       # butler reads the key from this variable; it is never printed.
       BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
       TARGET: ${{ inputs.itch_target || vars.ITCH_TARGET }}
-      SUFFIX: ${{ inputs.itch_suffix }}
+      # A tag goes to the real channels; a run by hand to the test ones unless "real" is chosen.
+      SUFFIX: ${{ github.event_name == 'workflow_dispatch' && inputs.itch_channels != 'real' && '-test' || '' }}
       SIGNED: ${{ needs.windows.outputs.signed }}
     steps:
       - name: Without the key there is nothing to push
