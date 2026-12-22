@@ -124,7 +124,10 @@ jobs:
         with: { name: itch-linux, path: itch-linux.tar }
 
   macos:
-    runs-on: macos-latest
+    # Intel: the Apple Silicon runners (macos-latest) were out of capacity for hours ("The job
+    # was not acquired by Runner of type hosted"). The script builds both architectures on
+    # either, so the app and the disk image stay universal. The label lasts until fall 2027.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
