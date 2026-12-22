@@ -45,7 +45,11 @@ codesign "${OPTS[@]}" --sign "$SIGN_ID" "$APP"
 DMG="$OUT/glitch-craft-$VERSION-macos-universal.dmg"
 STAGE="$OUT/dmg"
 mkdir -p "$STAGE" && cp -R "$APP" "$STAGE/" && ln -s /Applications "$STAGE/Applications"
-hdiutil create -volname "Glitch Craft" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
+# The image size is given, with room to spare: left to itself hdiutil sometimes sizes the image
+# too small for the app ("create failed - No space left on device" with the disk half empty).
+SIZE_MB=$(( $(du -sm "$STAGE" | cut -f1) * 5 / 4 + 20 ))
+hdiutil create -volname "Glitch Craft" -srcfolder "$STAGE" -fs HFS+ -size "${SIZE_MB}m" \
+  -ov -format UDZO "$DMG" >/dev/null
 rm -rf "$STAGE"
 
 if [ -n "${MACOS_NOTARY_PROFILE:-}" ] && [ "$SIGN_ID" != "-" ]; then
