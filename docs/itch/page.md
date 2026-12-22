@@ -16,7 +16,7 @@ Dither, glitch and generate: a layer-based effects editor for photos and video.
 - **Classification:** Tools
 - **Genre (category):** Other. Tools have no genres; if a field asks for one, use "Other".
 - **Release status:** Released
-- **Pricing:** $0 or donate (pay what you want), with a suggested amount of your choice
+- **Pricing:** $0 or donate, with a suggested amount of your choice
 
 ## Tags (10)
 
@@ -31,7 +31,7 @@ dithering, glitch, glitch-art, pixel-art, image-editing, generative, halftone, a
 
 **Glitch Craft** turns photos and video into dithered, glitched, printed and generative art, right on your computer. Stack effects as layers, tweak every setting live, and export stills, GIFs or video.
 
-It is free and open source. Pay what you want if it is useful to you. The money keeps it going.
+It is free and open source. If it is useful to you, a donation keeps it going.
 
 ### 183 effects in six sections
 

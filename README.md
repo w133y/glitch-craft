@@ -25,7 +25,7 @@ A layer-based editor for dithering, glitch, generative and particle effects on p
 
 ## Download
 
-Get Glitch Craft on **[itch.io](https://itch.io/)** <!-- TODO: the project page --> — pay what you want, from nothing up. The same free builds are also on [GitHub Releases](../../releases).
+Get Glitch Craft on **[itch.io](https://itch.io/)** <!-- TODO: the project page --> — free, with an optional donation. The same free builds are also on [GitHub Releases](../../releases).
 
 On itch.io the [itch app](https://itch.io/app) installs and updates it for you; the channels are `windows`, `windows-avx2`, `linux`, `linux-appimage` and `mac`.
 
@@ -47,7 +47,7 @@ On Linux the app needs a Vulkan or OpenGL driver (any current Mesa or vendor dri
 
 ## Support the project
 
-Glitch Craft is free and stays free. If it is useful to you, you can pay what you want for it on [itch.io](https://itch.io/) <!-- TODO: the project page --> or buy me a coffee on [Ko-fi](https://ko-fi.com/w1z4rdd). Bug reports and ideas are welcome in [Issues](../../issues).
+Glitch Craft is free and stays free. If it is useful to you, you can leave a donation on [itch.io](https://itch.io/) <!-- TODO: the project page --> or buy me a coffee on [Ko-fi](https://ko-fi.com/w1z4rdd). Bug reports and ideas are welcome in [Issues](../../issues).
 
 ## Build from source
 

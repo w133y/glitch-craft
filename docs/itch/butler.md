@@ -3,7 +3,7 @@
 ## 1. Проєкт на itch.io
 1. Увійди на itch.io → **Dashboard → Create new project**.
 2. **Kind of project:** Downloadable. **Classification:** Tools.
-3. **Pricing:** *Donation* або *$0 or donate* («заплати скільки хочеш», мінімум 0).
+3. **Pricing:** *Donation* або *$0 or donate* (безкоштовно, донат за бажанням, мінімум 0).
    Рекомендована сума — на твій розсуд.
 4. **Visibility:** поки *Draft* — сторінку видно лише тобі, поки не перевіриш завантаження.
 5. Адреса буде `https://<user>.itch.io/glitch-craft` → значення для `ITCH_TARGET`: `<user>/glitch-craft`.

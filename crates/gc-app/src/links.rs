@@ -4,7 +4,7 @@
 pub struct Links {
     /// The source code.
     pub github: &'static str,
-    /// The downloads page ("pay what you want").
+    /// The downloads page (free, with an optional donation).
     pub itch: &'static str,
     /// Donations.
     pub kofi: &'static str,
