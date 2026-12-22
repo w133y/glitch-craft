@@ -127,6 +127,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - name: Room on the disk
+        # Two release builds and the disk image hardly fit on the runner's disk ("hdiutil:
+        # create failed - No space left on device"): drop the SDKs this build does not use.
+        run: |
+          df -h /
+          sudo rm -rf ~/Library/Android ~/.dotnet /usr/local/share/dotnet ~/hostedtoolcache /Users/runner/hostedtoolcache
+          df -h /
       - name: Build the app and the disk image
         run: packaging/macos/build-app.sh
       - name: A folder for itch.io
