@@ -25,9 +25,9 @@ A layer-based editor for dithering, glitch, generative and particle effects on p
 
 ## Download
 
-Get Glitch Craft on **[itch.io](https://itch.io/)** <!-- TODO: the project page --> — free, with an optional donation. The same free builds are also on [GitHub Releases](../../releases).
+Get Glitch Craft on **[itch.io](https://w1z4r-d.itch.io/glitch-craft)** — free, with an optional donation. [GitHub Releases](../../releases) hold the source code of every version.
 
-On itch.io the [itch app](https://itch.io/app) installs and updates it for you; the channels are `windows`, `windows-avx2`, `linux`, `linux-appimage` and `mac`.
+On itch.io the [itch app](https://itch.io/app) installs and updates it for you; the channels are `windows`, `windows-avx2`, `linux`, `linux-appimage`, `linux-deb`, `linux-rpm` and `mac`.
 
 | System | Package |
 |---|---|
@@ -37,7 +37,7 @@ On itch.io the [itch app](https://itch.io/app) installs and updates it for you; 
 | Any Linux | `.AppImage`: make it executable and run it |
 | Arch, Manjaro | build with `makepkg -si` from [`packaging/arch`](packaging/arch/PKGBUILD) |
 | Flatpak | manifest in [`packaging/flatpak`](packaging/flatpak/io.github.w133y.GlitchCraft.yml) |
-| macOS 11+ (Apple Silicon and Intel) | `.dmg` (a Homebrew cask is in [`packaging/homebrew`](packaging/homebrew/glitch-craft.rb)) |
+| macOS 11+ (Apple Silicon and Intel) | `Glitch Craft.app`: move it to Applications |
 
 For photos nothing else is needed. **FFmpeg** is required only to open and export video and to export animations: on Windows run `winget install Gyan.FFmpeg` (or put `ffmpeg.exe` and `ffprobe.exe` next to the app, in `ffmpeg\bin`, or on `PATH`), on macOS `brew install ffmpeg`, on Linux install the `ffmpeg` package. **Help → About** shows whether it was found.
 
@@ -47,7 +47,7 @@ On Linux the app needs a Vulkan or OpenGL driver (any current Mesa or vendor dri
 
 ## Support the project
 
-Glitch Craft is free and stays free. If it is useful to you, you can leave a donation on [itch.io](https://itch.io/) <!-- TODO: the project page --> or buy me a coffee on [Ko-fi](https://ko-fi.com/w1z4rdd). Bug reports and ideas are welcome in [Issues](../../issues).
+Glitch Craft is free and stays free. If it is useful to you, you can leave a donation on [itch.io](https://w1z4r-d.itch.io/glitch-craft) or buy me a coffee on [Ko-fi](https://ko-fi.com/w1z4rdd). Bug reports and ideas are welcome in [Issues](../../issues).
 
 ## Build from source
 
@@ -66,7 +66,7 @@ cargo test --workspace            # tests
 | AppImage | `packaging/linux/build-appimage.sh` (needs `appimagetool`) |
 | macOS `.app` and `.dmg` | `packaging/macos/build-app.sh` on a Mac |
 
-Pushing a `v*` tag builds every package on GitHub Actions into a draft release.
+Pushing a `v*` tag builds every package on GitHub Actions, pushes them to itch.io and makes a draft release with the source code.
 
 | Crate | Role |
 |---|---|

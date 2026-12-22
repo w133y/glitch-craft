@@ -1,8 +1,8 @@
-# Builds the packages for every system when a version tag (v1.2.0…) is pushed and puts
-# them into a draft release, to check and publish by hand. With itch.io set up (the secret
-# BUTLER_API_KEY and the variable ITCH_TARGET, see docs/itch/butler.md) the same builds are
-# also pushed to itch.io. Run by hand (workflow_dispatch) it builds and, optionally, pushes
-# to itch.io test channels, but makes no GitHub release.
+# Builds the packages for every system when a version tag (v1.2.0…) is pushed, makes a draft
+# release with only the source code, to fill in and publish by hand, and, with itch.io set up
+# (the secret BUTLER_API_KEY and the variable ITCH_TARGET, see docs/itch/butler.md), pushes
+# the builds to itch.io. Run by hand (workflow_dispatch) it builds and, optionally, pushes to
+# itch.io, to test channels by default, but makes no GitHub release.
 name: Release
 on:
   push:
@@ -32,7 +32,7 @@ jobs:
       # README.md); without them the programs are packed unsigned.
       SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
     outputs:
-      # "true" only when SignPath signed the programs: itch.io gets Windows builds only then.
+      # "true" only when SignPath signed the programs.
       signed: ${{ steps.sign.outcome == 'success' }}
     steps:
       - uses: actions/checkout@v4
@@ -145,18 +145,14 @@ jobs:
 
   release:
     needs: [windows, linux, macos]
-    # Only a version tag makes a (draft) release; a run by hand only builds.
+    # Only a version tag makes a (draft) release; a run by hand only builds. The release holds
+    # only the source code: the programs are downloaded from itch.io.
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
-        with: { path: dist, pattern: "pkg-*", merge-multiple: true }
-      - name: Checksums
-        run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
       - uses: softprops/action-gh-release@v2
         with:
           draft: true
-          files: dist/*
 
   itch:
     needs: [windows, linux, macos]
@@ -182,21 +178,23 @@ jobs:
         if: env.BUTLER_API_KEY != ''
         with: { path: in, pattern: "itch-*", merge-multiple: true }
       - uses: actions/download-artifact@v4
-        if: env.BUTLER_API_KEY != '' && env.SIGNED == 'true'
+        if: env.BUTLER_API_KEY != ''
         with: { path: in/windows-zips, name: pkg-windows }
+      - uses: actions/download-artifact@v4
+        if: env.BUTLER_API_KEY != ''
+        with: { path: in/linux-pkgs, name: pkg-linux }
       - name: Folders for the channels
         if: env.BUTLER_API_KEY != ''
         run: |
           mkdir -p ch
           tar -xf in/itch-linux.tar -C ch
           tar -xf in/itch-mac.tar -C ch
-          if [ "$SIGNED" = true ]; then
-            for z in in/windows-zips/*-windows-x64.zip; do unzip -q "$z" -d ch/windows; done
-            for z in in/windows-zips/*-windows-x64-avx2.zip; do unzip -q "$z" -d ch/windows-avx2; done
-          else
-            echo "::warning::The Windows programs are not signed, so they are not pushed to itch.io."
+          for z in in/windows-zips/*-windows-x64.zip; do unzip -q "$z" -d ch/windows; done
+          for z in in/windows-zips/*-windows-x64-avx2.zip; do unzip -q "$z" -d ch/windows-avx2; done
+          if [ "$SIGNED" != true ]; then
+            echo "::notice::The Windows programs are not signed: SmartScreen may warn on the first start."
           fi
-          ls -la ch/*
+          ls -la ch/* in/linux-pkgs
       - name: butler
         if: env.BUTLER_API_KEY != ''
         run: |
@@ -207,14 +205,25 @@ jobs:
       - name: Push
         if: env.BUTLER_API_KEY != ''
         run: |
-          # The version shown on itch.io: the tag; for a run by hand, the Cargo.toml version and the commit.
+          # The version shown on itch.io: the tag; for a run by hand, the Cargo.toml version,
+          # with the commit when it goes to test channels.
+          cv="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             v=$GITHUB_REF_NAME
+          elif [ -z "$SUFFIX" ]; then
+            v="v$cv"
           else
-            v="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)-${GITHUB_SHA::7}"
+            v="$cv-${GITHUB_SHA::7}"
           fi
           for ch in windows windows-avx2 linux linux-appimage mac; do
             [ -d "ch/$ch" ] || continue
             echo "Pushing $ch$SUFFIX, version $v"
             butler-bin/butler push "ch/$ch" "$TARGET:$ch$SUFFIX" --userversion "$v"
+          done
+          # The .deb and .rpm packages go as they are, one file per channel: a download from
+          # the website gets the file itself.
+          for p in deb rpm; do
+            f=$(ls in/linux-pkgs/*.$p)
+            echo "Pushing linux-$p$SUFFIX ($(basename "$f")), version $v"
+            butler-bin/butler push "$f" "$TARGET:linux-$p$SUFFIX" --userversion "$v"
           done

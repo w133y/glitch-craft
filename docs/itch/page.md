@@ -72,7 +72,7 @@ The download includes `glitch-craft-mcp`, an MCP server. Claude and other MCP cl
 
 - **With the itch app:** press Install, then Launch.
 - **Windows:** unzip anywhere and run `glitch-craft.exe`. The programs are not signed yet, so SmartScreen may warn about an unknown publisher. Click **More info → Run anyway**.
-- **Linux:** `linux` is a folder with the programs; run `glitch-craft`. `linux-appimage` is a single file: make it executable (`chmod +x GlitchCraft.AppImage`) and run it. `.deb` and `.rpm` packages are on GitHub Releases.
+- **Linux:** `linux` is a folder with the programs; run `glitch-craft`. `linux-appimage` is a single file: make it executable (`chmod +x GlitchCraft.AppImage`) and run it. `linux-deb` and `linux-rpm` are the `.deb` and `.rpm` packages: `sudo apt install ./glitch-craft_*.deb` or `sudo dnf install ./glitch-craft-*.rpm`.
 - **macOS:** move `Glitch Craft.app` to Applications. The app is not notarized by Apple yet, so the first start needs one extra step:
   - **macOS 11–14:** right-click the app → **Open** → **Open**.
   - **macOS 15 and later:** when macOS says it cannot verify the app, press **Done**. Then open **System Settings → Privacy & Security** and click **Open Anyway** at the bottom.

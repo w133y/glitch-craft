@@ -6,10 +6,11 @@
 3. **Pricing:** *Donation* або *$0 or donate* (безкоштовно, донат за бажанням, мінімум 0).
    Рекомендована сума — на твій розсуд.
 4. **Visibility:** поки *Draft* — сторінку видно лише тобі, поки не перевіриш завантаження.
-5. Адреса буде `https://<user>.itch.io/glitch-craft` → значення для `ITCH_TARGET`: `<user>/glitch-craft`.
+5. Адреса: `https://w1z4r-d.itch.io/glitch-craft` → значення для `ITCH_TARGET`: `w1z4r-d/glitch-craft`.
 6. Опис, теги і категорія — у [page.md](page.md).
 
-Канали, які пушить CI: `windows`, `windows-avx2`, `linux`, `linux-appimage`, `mac`. Після першого
+Канали, які пушить CI: `windows`, `windows-avx2`, `linux`, `linux-appimage`, `linux-deb`, `linux-rpm`,
+`mac`. `linux-deb` і `linux-rpm` — це самі файли `.deb` і `.rpm`: з сайту завантажується файл, а не архів. Після першого
 пушу на сторінці редагування в кожного файлу постав позначку ОС (зазвичай itch ставить сам за
 назвою каналу) і, за бажанням, приховай `windows-avx2` чи `linux` як «додаткові».
 
@@ -20,11 +21,11 @@
 ## 3. Секрет і змінна в GitHub
 `github.com/w133y/glitch-craft` → **Settings → Secrets and variables → Actions**:
 - вкладка **Secrets** → *New repository secret*: `BUTLER_API_KEY` = ключ з п. 2;
-- вкладка **Variables** → *New repository variable*: `ITCH_TARGET` = `<user>/glitch-craft`.
+- вкладка **Variables** → *New repository variable*: `ITCH_TARGET` = `w1z4r-d/glitch-craft`.
 
 Без змінної джоба `itch` пропускається; без секрету вона проходить зеленою з приміткою і нічого не
-пушить. Windows пушиться лише тоді, коли SignPath підписав програми (`SIGNPATH_API_TOKEN`
-і `SIGNPATH_ORGANIZATION_ID`); без підпису — попередження в лозі, Linux і macOS пушаться.
+пушить. Windows пушиться завжди; поки SignPath не підписує програми (`SIGNPATH_API_TOKEN`
+і `SIGNPATH_ORGANIZATION_ID`), у лозі є примітка, а SmartScreen при першому запуску попереджає.
 
 ## 4. Перевірити, не випускаючи реліз
 **Actions → Release → Run workflow** (гілка будь-яка):
@@ -33,11 +34,12 @@
   щоб тестові файли не з'явились на справжній сторінці.
 
 Ручний запуск **не створює** релізу на GitHub (джоба `release` іде лише для тегу). Версія на itch
-буде `<версія з Cargo.toml>-<коміт>`. Тестові канали потім видали на сторінці редагування
+буде `<версія з Cargo.toml>-<коміт>`. З порожнім `itch_suffix` ручний запуск пушить у справжні канали
+з версією `v<версія з Cargo.toml>`: так можна залити версію, тег якої вже є. Тестові канали потім видали на сторінці редагування
 проєкту (кнопка біля файлу) або вимкни весь тестовий проєкт.
 
-Справжній випуск: тег `v1.2.1` → чернетка релізу на GitHub + пуш на itch у канали без суфікса,
-версія = тег.
+Справжній випуск: тег `v1.2.1` → пуш на itch у канали без суфікса (версія = тег) і чернетка
+релізу на GitHub лише з вихідним кодом: програми качають з itch.io.
 
 ## 5. butler локально (необов'язково)
 - Windows: завантаж butler з <https://itchio.itch.io/butler> (або `https://broth.itch.zone/butler/windows-amd64/LATEST/archive/default`),

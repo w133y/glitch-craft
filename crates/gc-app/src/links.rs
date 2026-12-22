@@ -14,8 +14,7 @@ pub struct Links {
 
 pub const LINKS: Links = Links {
     github: "https://github.com/w133y/glitch-craft",
-    // TODO: the real itch.io page once the project is made there.
-    itch: "https://itch.io/",
+    itch: "https://w1z4r-d.itch.io/glitch-craft",
     kofi: "https://ko-fi.com/w1z4rdd",
     ffmpeg: "https://ffmpeg.org/download.html",
 };
