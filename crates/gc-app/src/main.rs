@@ -54,7 +54,14 @@ fn check_cpu() {
 
 /// The window and taskbar icon (the same picture as the packages use).
 fn window_icon() -> egui::IconData {
-    let png = include_bytes!("../../../packaging/icon/glitch-craft-256.png");
+    // (there the window takes it from the program itself: see `drawn_icons`)
+    if cfg!(all(windows, target_env = "msvc")) {
+        return egui::IconData::default();
+    }
+    #[cfg(not(target_os = "macos"))]
+    let png = include_bytes!("../../../packaging/icon/glitch-craft-64.png");
+    #[cfg(target_os = "macos")]
+    let png = include_bytes!("../../../packaging/icon/glitch-craft-512.png");
     let img = image::load_from_memory(png)
         .expect("the bundled icon is a valid PNG")
         .into_rgba8();
@@ -62,6 +69,46 @@ fn window_icon() -> egui::IconData {
         width: img.width(),
         height: img.height(),
         rgba: img.into_raw(),
+    }
+}
+
+/// Gives the window the icons that `build.rs` put into the program, each drawn for its size.
+/// eframe would shrink one picture to 16 px, and dither turns to mush there.
+#[cfg(all(windows, target_env = "msvc"))]
+fn drawn_icons(cc: &eframe::CreationContext) {
+    use std::ffi::c_void;
+    use wgpu::rwh::{HasWindowHandle, RawWindowHandle};
+    type Handle = *mut c_void;
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetDpiForWindow(window: Handle) -> u32;
+        fn GetSystemMetricsForDpi(index: i32, dpi: u32) -> i32;
+        fn LoadImageW(from: Handle, id: usize, kind: u32, w: i32, h: i32, flags: u32) -> Handle;
+        fn SendMessageW(window: Handle, message: u32, w: usize, l: isize) -> isize;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetModuleHandleW(name: *const u16) -> Handle;
+    }
+    const IMAGE_ICON: u32 = 1;
+    const WM_SETICON: u32 = 0x80;
+    /// The number of the icon in `build.rs`.
+    const ID: usize = 1;
+    let Ok(RawWindowHandle::Win32(window)) = cc.window_handle().map(|h| h.as_raw()) else {
+        return;
+    };
+    let window = window.hwnd.get() as Handle;
+    // ICON_SMALL with SM_CXSMICON, ICON_BIG with SM_CXICON.
+    for (which, metric) in [(0, 49), (1, 11)] {
+        // SAFETY: a live window of this thread, and an icon that stays loaded until the exit.
+        unsafe {
+            let n = GetSystemMetricsForDpi(metric, GetDpiForWindow(window));
+            let program = GetModuleHandleW(std::ptr::null());
+            let icon = LoadImageW(program, ID, IMAGE_ICON, n, n, 0);
+            if !icon.is_null() {
+                SendMessageW(window, WM_SETICON, which, icon as isize);
+            }
+        }
     }
 }
 
@@ -93,6 +140,10 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Glitch Craft",
         options,
-        Box::new(|cc| Ok(Box::new(gc_app::GlitchApp::new(cc)))),
+        Box::new(|cc| {
+            #[cfg(all(windows, target_env = "msvc"))]
+            drawn_icons(cc);
+            Ok(Box::new(gc_app::GlitchApp::new(cc)))
+        }),
     )
 }

@@ -25,13 +25,12 @@ done
 sed "s/@VERSION@/$VERSION/g" packaging/macos/Info.plist > "$APP/Contents/Info.plist"
 cp LICENSE THIRD-PARTY-LICENSES.txt "$APP/Contents/Resources/"
 
-# The icon: every size macOS asks for, from the 1024 px picture.
+# The icon: every size macOS asks for, each from its own drawing.
 ICONSET="$OUT/GlitchCraft.iconset"
 mkdir -p "$ICONSET"
 for n in 16 32 128 256 512; do
-  sips -z $n $n packaging/icon/glitch-craft-1024.png --out "$ICONSET/icon_${n}x${n}.png" >/dev/null
-  sips -z $((n * 2)) $((n * 2)) packaging/icon/glitch-craft-1024.png \
-    --out "$ICONSET/icon_${n}x${n}@2x.png" >/dev/null
+  cp "packaging/icon/glitch-craft-$n.png" "$ICONSET/icon_${n}x${n}.png"
+  cp "packaging/icon/glitch-craft-$((n * 2)).png" "$ICONSET/icon_${n}x${n}@2x.png"
 done
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/GlitchCraft.icns"
 rm -rf "$ICONSET"
