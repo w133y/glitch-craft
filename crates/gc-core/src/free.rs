@@ -165,6 +165,17 @@ pub fn warp_image(
     (out, bx as i32, by as i32)
 }
 
+/// The shift between two boxes that differ only by a move over whole pixels.
+pub fn whole_shift(from: &Frame, to: &Frame) -> Option<[i32; 2]> {
+    if from.half != to.half || from.angle != to.angle {
+        return None;
+    }
+    let d = [to.center[0] - from.center[0], to.center[1] - from.center[1]];
+    d.iter()
+        .all(|v| (v - v.round()).abs() < 1e-2)
+        .then(|| d.map(|v| v.round() as i32))
+}
+
 /// Layer `orig` (in its state at the start of the transform with box `from`) after box `to`.
 /// Effects, adjustments and groups do not change.
 pub fn transform_layer(orig: &Layer, from: &Frame, to: &Frame) -> Layer {
@@ -179,9 +190,14 @@ pub fn transform_layer(orig: &Layer, from: &Frame, to: &Frame) -> Layer {
     match &mut l.kind {
         LayerKind::Image(im) => {
             let outline = im.corners().map(pt);
-            let (img, x, y) = warp_image(&im.image, im.x, im.y, from, to, None);
-            im.image = img.into();
-            (im.x, im.y) = (x, y);
+            if let Some([dx, dy]) = whole_shift(from, to) {
+                // Only moved: the same pixels, not a copy of them.
+                (im.x, im.y) = (im.x + dx, im.y + dy);
+            } else {
+                let (img, x, y) = warp_image(&im.image, im.x, im.y, from, to, None);
+                im.image = img.into();
+                (im.x, im.y) = (x, y);
+            }
             im.set_corners(outline);
         }
         LayerKind::Text(tx) => {
@@ -298,7 +314,15 @@ mod tests {
         assert_eq!(same, l);
         let mut to = from;
         to.center[0] += 7.0;
-        assert_eq!(pos(&transform_layer(&l, &from, &to)), (40, 20, 17, 5));
+        let moved = transform_layer(&l, &from, &to);
+        assert_eq!(pos(&moved), (40, 20, 17, 5));
+        let (LayerKind::Image(a), LayerKind::Image(b)) = (&l.kind, &moved.kind) else {
+            unreachable!()
+        };
+        assert!(
+            crate::Shared::ptr_eq(&a.image, &b.image),
+            "a move keeps the pixels"
+        );
         let to = Frame {
             half: [40.0, 5.0],
             ..from

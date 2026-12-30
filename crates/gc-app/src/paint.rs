@@ -9,7 +9,7 @@
 //! strongest coverage it got, over what it was before the stroke.
 use crate::mask_paint::falloff;
 use crate::state::DocTab;
-use gc_core::history::{AddLayer, Batch, ReplaceLayer};
+use gc_core::history::{AddLayer, Batch, stroke_step};
 use gc_core::{Document, Image, ImageLayer, Layer, LayerId, LayerKind, Mask};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -410,6 +410,8 @@ pub struct PaintOverlay {
     pub dirty: std::collections::HashSet<(i64, i64)>,
     /// The document generation with the whole stroke in it (set when the stroke ends).
     pub until: u64,
+    /// How much of the paint the picture under it already has (0–255), by the same squares.
+    shown: std::collections::HashMap<(i64, i64), Vec<u8>>,
 }
 
 pub const OVERLAY_TILE: u32 = 256;
@@ -424,9 +426,33 @@ impl PaintOverlay {
             .entry(key)
             .or_insert_with(|| Image::new(OVERLAY_TILE, OVERLAY_TILE));
         let (u, v) = (x.rem_euclid(t) as u32, y.rem_euclid(t) as u32);
+        let had = self
+            .shown
+            .get(&key)
+            .map_or(0.0, |s| s[(v * OVERLAY_TILE + u) as usize] as f32 / 255.0);
+        // Over the paint that is there: as much as is missing.
+        let a = if had < 1.0 {
+            (a - had) / (1.0 - had)
+        } else {
+            0.0
+        };
         let a = (a.clamp(0.0, 1.0) * 255.0).round() as u8;
         tile.put_pixel(u, v, image::Rgba([color[0], color[1], color[2], a]));
         self.dirty.insert(key);
+    }
+
+    /// The picture under it has everything painted so far (a pause in the stroke): only what
+    /// is painted next goes over it, or soft paint would be there twice.
+    pub fn taken(&mut self) {
+        let n = (OVERLAY_TILE * OVERLAY_TILE) as usize;
+        for (key, tile) in self.tiles.drain() {
+            let had = self.shown.entry(key).or_insert_with(|| vec![0; n]);
+            for (h, p) in had.iter_mut().zip(tile.pixels()) {
+                let (a, b) = (*h as u32, p[3] as u32);
+                *h = (a + b - (a * b + 127) / 255) as u8;
+            }
+        }
+        self.dirty.clear();
     }
 }
 
@@ -631,7 +657,8 @@ impl DocTab {
         let was_selected = self.selected;
         let cell = grid.filter(|_| tip == Tip::Square);
         let target = self.selected.and_then(|id| match &self.doc.find(id)?.kind {
-            LayerKind::Image(im) => Some((id, im.frame.is_none())),
+            // Rounded corners of a turned picture follow its outline: rasterize it first.
+            LayerKind::Image(im) => Some((id, im.frame.is_none() || im.round == 0.0)),
             _ => None,
         });
         let (id, before) = match target {
@@ -713,10 +740,14 @@ impl DocTab {
             return;
         };
         ps.dabs.to(&mut im.image, p);
+        // Paint may be beyond the outline of a turned picture: its box is the picture's
+        // rectangle from now on.
+        if ps.dabs.touched {
+            im.frame = None;
+        }
         self.changed();
     }
 
-    /// Finish a stroke: one history step (with the layer it made, if it made one).
     /// The stroke being painted, or the last one until the render with it is shown.
     pub fn paint_overlay_mut(&mut self) -> Option<&mut PaintOverlay> {
         match &mut self.paint {
@@ -725,6 +756,7 @@ impl DocTab {
         }
     }
 
+    /// Finish a stroke: one history step (with the layer it made, if it made one).
     pub(crate) fn end_paint(&mut self) {
         let Some(mut ps) = self.paint.take() else {
             return;
@@ -735,9 +767,9 @@ impl DocTab {
         self.paint_overlay = ps.dabs.touched.then_some(overlay);
         match ps.before {
             Some(before) => {
-                if self.doc.find(ps.id).is_some_and(|now| *now != before) {
-                    self.history
-                        .record(Box::new(ReplaceLayer::new(before, "Paint")));
+                let now = self.doc.find(ps.id);
+                if let Some(step) = now.and_then(|now| stroke_step(before, now, "Paint")) {
+                    self.history.record(step);
                 }
             }
             None if !ps.dabs.touched => {
@@ -1320,5 +1352,23 @@ mod tests {
         t.paint_to([-200.0, -200.0]);
         t.end_stroke();
         assert_eq!(t.doc.layers.len(), 2);
+    }
+
+    #[test]
+    fn paint_the_picture_already_has_is_not_added_again() {
+        let mut o = PaintOverlay::default();
+        o.put(5, 5, [255, 0, 0], 0.5);
+        assert_eq!(o.tiles[&(0, 0)].get_pixel(5, 5).0[3], 128);
+        o.taken();
+        assert!(o.tiles.is_empty() && o.dirty.is_empty());
+        // The same coverage again — nothing more; a stronger one — the rest of it.
+        o.put(5, 5, [255, 0, 0], 0.5);
+        assert_eq!(o.tiles[&(0, 0)].get_pixel(5, 5).0[3], 0);
+        o.put(5, 5, [255, 0, 0], 0.75);
+        let a = o.tiles[&(0, 0)].get_pixel(5, 5).0[3] as f32 / 255.0;
+        assert!((1.0 - 0.5 * (1.0 - a) - 0.75).abs() < 0.01, "{a}");
+        o.taken();
+        o.put(5, 5, [255, 0, 0], 0.75);
+        assert!(o.tiles[&(0, 0)].get_pixel(5, 5).0[3] <= 1);
     }
 }

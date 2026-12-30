@@ -240,7 +240,22 @@ pub fn picker(ui: &mut egui::Ui, id: egui::Id, c: &mut Rgb) -> bool {
 /// `color_edit_button_srgb`: the response is "changed" when the colour was changed.
 pub fn edit_srgb(ui: &mut egui::Ui, srgb: &mut [u8; 3]) -> egui::Response {
     let size = ui.spacing().interact_size;
-    let (r, mut resp) = ui.allocate_exact_size(vec2(size.x.max(32.0), size.y), Sense::click());
+    let (r, resp) = ui.allocate_exact_size(vec2(size.x.max(32.0), size.y), Sense::click());
+    swatch(ui, r, resp, srgb)
+}
+
+/// The same swatch in a place of its own.
+pub fn edit_in(ui: &mut egui::Ui, r: Rect, id: egui::Id, srgb: &mut [u8; 3]) -> egui::Response {
+    let resp = ui.interact(r, id, Sense::click());
+    swatch(ui, r, resp, srgb)
+}
+
+fn swatch(
+    ui: &mut egui::Ui,
+    r: Rect,
+    mut resp: egui::Response,
+    srgb: &mut [u8; 3],
+) -> egui::Response {
     let popup_id = resp.id.with("gc-color-popup");
     let open = egui::Popup::is_id_open(ui.ctx(), popup_id);
     let p = ui.painter();

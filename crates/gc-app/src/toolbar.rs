@@ -33,17 +33,23 @@ pub struct Layout {
 }
 
 impl Default for Layout {
-    /// Every tool on its own, in three blocks: moving and looking, selecting, painting.
+    /// Every tool on its own (dodge and burn share a button, as in Photoshop), in three
+    /// blocks: moving and looking, selecting, painting.
     fn default() -> Self {
         use Tool::*;
         let block = |ts: &[Tool]| ts.iter().map(|&t| Slot::one(t)).collect();
-        Self {
+        let mut l = Self {
             blocks: vec![
                 block(&[Move, Crop, Text, Hand, Zoom]),
                 block(&[RectSelect, EllipseSelect, Lasso, Pen, MagicWand]),
-                block(&[Paint, Pencil, Brush, Eraser, Shape, Bucket, Eyedropper]),
+                block(&[
+                    Paint, Pencil, Brush, Eraser, Dodge, Burn, Liquify, Shape, Bucket, Eyedropper,
+                ]),
             ],
-        }
+        };
+        l.group_with(Burn, Dodge);
+        l.show(Dodge);
+        l
     }
 }
 
@@ -236,7 +242,7 @@ mod tests {
         // To another block, at its start.
         l.move_to(Eyedropper, 0, 0);
         assert_eq!(faces(&l)[0][0], Eyedropper);
-        assert_eq!(faces(&l)[2].len(), 6);
+        assert_eq!(faces(&l)[2].len(), 8);
         // Out of a group.
         l.group_with(Bucket, Shape);
         l.move_to(Bucket, 1, 99);

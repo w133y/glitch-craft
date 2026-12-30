@@ -554,7 +554,7 @@ impl KernelSource for FractalSource {
 pub struct FractalDiffusion;
 static FRACTAL_META: EffectMeta = meta(
     "fractal-diffusion",
-    "FractalDiffusion Diffusion",
+    "Fractal Diffusion",
     "Error diffusion whose weights follow fractal noise: cloudy, uneven grain.",
     &[slider("strength", "Strength", 0.0, 100.0, 1.0, 75.0)],
 );

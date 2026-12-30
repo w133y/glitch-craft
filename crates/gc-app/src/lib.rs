@@ -4,6 +4,7 @@ pub const APP_ID: &str = "io.github.w133y.GlitchCraft";
 
 pub mod ai;
 pub mod anim;
+pub mod around;
 pub mod autosave;
 pub mod canvas;
 mod clipboard;
@@ -20,6 +21,7 @@ mod layer_thumbs;
 pub mod links;
 pub mod mask_paint;
 pub mod memory;
+pub mod moving;
 pub mod ora_export;
 pub mod paint;
 pub mod palettes;
@@ -31,6 +33,7 @@ pub mod recent;
 pub mod recent_docs;
 pub mod recent_thumbs;
 pub mod resources;
+pub mod retouch;
 pub mod samples;
 pub mod selection;
 pub mod settings;
@@ -90,10 +93,16 @@ pub enum Tool {
     Shape,
     Bucket,
     Eyedropper,
+    /// Lightens where it paints, on the picture's own pixels (see `retouch`).
+    Dodge,
+    /// Darkens.
+    Burn,
+    /// Pushes, twirls, shrinks and blows out the picture.
+    Liquify,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 17] = [
+    pub const ALL: [Tool; 20] = [
         Tool::Move,
         Tool::Hand,
         Tool::Zoom,
@@ -111,6 +120,9 @@ impl Tool {
         Tool::Shape,
         Tool::Bucket,
         Tool::Eyedropper,
+        Tool::Dodge,
+        Tool::Burn,
+        Tool::Liquify,
     ];
 }
 
@@ -277,8 +289,6 @@ pub struct Shell {
     pub guides: ui::guides::Guides,
     /// A free transform in progress (Ctrl+T).
     pub xform: Option<ui::xform::Session>,
-    /// The last removed selection (Ctrl+Shift+D brings it back).
-    pub last_selection: Option<(u64, selection::Selection)>,
     /// Apply a workspace (panel layout) at the end of the frame.
     pub workspace: Option<ui::Workspace>,
     accel: Option<Arc<dyn gc_algos::Accel>>,
@@ -304,6 +314,19 @@ pub struct Shell {
     /// The colour brush and the pencil.
     pub paint_brush: paint::PaintOpts,
     pub pencil: paint::PaintOpts,
+    /// Dodge and Burn (one brush for both), Liquify.
+    pub tone: retouch::ToneOpts,
+    pub warp: retouch::WarpOpts,
+    /// The brush being changed with the mouse; the last digit typed for its strength.
+    pub brush_resize: Option<ui::brushes::Resize>,
+    pub digit: Option<(f64, u32)>,
+    /// Shift keeps the stroke to one axis.
+    pub stroke_axis: ui::brushes::Axis,
+    /// A retouching stroke was refused at this press; whose pixels were last retouched.
+    pub retouch_refused: bool,
+    pub retouch_said: Option<(u64, retouch::Pixels)>,
+    /// The tool a held key stands in for the picked one with (Ctrl — Move, Alt — eyedropper).
+    pub borrowed: Option<Tool>,
     /// The pencil follows the big pixels of a dithered picture.
     pub pencil_grid: bool,
     /// The grid of big pixels under the pointer last seen with the pencil.
@@ -317,8 +340,9 @@ pub struct Shell {
     overlay_tex: (u64, HashMap<(i64, i64), TextureHandle>),
     /// Feathering of a new selection, document pixels.
     pub feather: f32,
-    /// The points of the selection being dragged (document coordinates).
-    pub sel_drag: Option<Vec<[f32; 2]>>,
+    /// The area being selected; the outline of the selection being moved.
+    pub sel_drag: Option<ui::tools::SelDrag>,
+    pub sel_move: Option<ui::tools::SelMove>,
     /// How to combine the selection being dragged with the existing one (Shift / Alt at the start).
     pub sel_op: selection::SelOp,
     /// The selection mode chosen in the options bar (new / add / subtract / intersect).
@@ -328,8 +352,11 @@ pub struct Shell {
     /// Magic wand: tolerance 0–255 and contiguous area only.
     pub wand_tolerance: f32,
     pub wand_contiguous: bool,
-    /// The current colour (see `fill`).
+    /// The current colour (see `fill`), the second one (X swaps them), and the one before the
+    /// eyedropper went down.
     pub color: gc_palette::Rgb,
+    pub color_back: gc_palette::Rgb,
+    pub picked_over: Option<gc_palette::Rgb>,
     pub shape: ui::shapes::ShapeOpts,
     /// The shape being dragged: from, to (document pixels).
     pub shape_drag: Option<([f32; 2], [f32; 2])>,
@@ -337,14 +364,16 @@ pub struct Shell {
     pub bucket_contiguous: bool,
     /// The wand takes the colour from the result (as seen on the canvas), not from the original photo.
     pub wand_result: bool,
-    /// The path the Pen is drawing now, and what is being dragged with it.
-    pub pen: Option<ui::pen::PenDraft>,
+    /// What is being dragged with the pen (the path it draws is the tab's `pen`), and where
+    /// its right-click menu was opened.
     pub pen_drag: Option<ui::pen::PenDrag>,
+    pub pen_menu: Option<(ui::pen::PenTarget, usize)>,
+    /// Where on the picture the right-click menu was opened.
+    pub menu_at: Option<[f32; 2]>,
     /// Pen corner rounding, 0–100 %.
     pub pen_round: f32,
-    /// Dragging an image layer with the Move tool:
-    /// (layer, its position at the start, the press point in document coordinates).
-    pub move_drag: Option<(LayerId, [i32; 2], [f32; 2])>,
+    /// Dragging layers with the Move tool.
+    pub move_drag: Option<ui::tools::MoveDrag>,
     /// Dragging a blend handle on the canvas.
     pub falloff_drag: Option<ui::falloff::HandleDrag>,
     /// The text box handles being dragged.
@@ -375,6 +404,17 @@ pub struct Shell {
     /// The panels currently in the layout (for the "Window" menu), and a request to show / hide.
     pub open_panels: Vec<ui::Panel>,
     pub toggle_panel: Option<ui::Panel>,
+    /// The panels in windows over the canvas; where every panel is (this frame).
+    pub floating: Vec<ui::Panel>,
+    pub panel_rects: Vec<(ui::Panel, egui::Rect)>,
+    /// Pin a panel over the canvas or put it back in the dock at the end of the frame.
+    pub pin_panel: Option<ui::Panel>,
+    /// The right-click menu of a panel, open at this place.
+    pub panel_menu: Option<(ui::panels::What, egui::Pos2)>,
+    pub bar_drag: Option<ui::panels::BarDrag>,
+    pub tab_drag: Option<ui::panels::TabDrag>,
+    /// One panel in all the room (Tab).
+    pub solo: Option<ui::panels::Solo>,
     pub palettes: palettes::Library,
     pub palette_editor: palettes::Editor,
     /// AI control (MCP): bridge, settings, dialog.
@@ -461,7 +501,6 @@ impl Shell {
             crop_prefs: Default::default(),
             guides: Default::default(),
             xform: None,
-            last_selection: None,
             compare: None,
             source_tex: None,
             workspace: None,
@@ -473,25 +512,37 @@ impl Shell {
             brush: mask_paint::Brush::default(),
             paint_brush: paint::PaintOpts::BRUSH,
             pencil: paint::PaintOpts::PENCIL,
+            tone: Default::default(),
+            warp: Default::default(),
+            brush_resize: None,
+            digit: None,
+            stroke_axis: Default::default(),
+            retouch_refused: false,
+            retouch_said: None,
+            borrowed: None,
             pencil_grid: true,
             pencil_hover: None,
             pencil_cache: None,
             overlay_tex: (0, HashMap::new()),
             feather: 0.0,
             sel_drag: None,
+            sel_move: None,
             sel_op: selection::SelOp::Replace,
             sel_mode: selection::SelOp::Replace,
             sel_modify_px: 5.0,
             wand_tolerance: 32.0,
             wand_contiguous: true,
             color: gc_palette::Rgb(255, 255, 255),
+            color_back: gc_palette::Rgb(0, 0, 0),
+            picked_over: None,
             shape: Default::default(),
             shape_drag: None,
             bucket_tolerance: 32.0,
             bucket_contiguous: true,
             wand_result: true,
-            pen: None,
             pen_drag: None,
+            pen_menu: None,
+            menu_at: None,
             pen_round: 0.0,
             move_drag: None,
             falloff_drag: None,
@@ -514,6 +565,13 @@ impl Shell {
             focus_panel: None,
             open_panels: Vec::new(),
             toggle_panel: None,
+            floating: Vec::new(),
+            panel_rects: Vec::new(),
+            pin_panel: None,
+            panel_menu: None,
+            bar_drag: None,
+            tab_drag: None,
+            solo: None,
             palettes: palettes::Library::load(palettes::Library::default_dir()),
             palette_editor: palettes::Editor::default(),
             ai: Default::default(),
@@ -641,6 +699,11 @@ impl Shell {
 
     pub fn tab_mut(&mut self) -> Option<&mut DocTab> {
         self.tabs.get_mut(self.active)
+    }
+
+    pub fn toggle_fullscreen(&mut self, ctx: &egui::Context) {
+        let on = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!on));
     }
 
     pub fn notify(&mut self, text: String, error: bool) {
@@ -1587,7 +1650,9 @@ impl Shell {
         let Some(tab) = self.tabs.get(self.active) else {
             return;
         };
-        let dragging = tab.edit.is_open() && ctx.input(|i| i.pointer.any_down());
+        // Whatever changes the document while a button is down: a slider, a layer being moved
+        // or transformed, a stroke. The brush in colour shows its stroke by itself.
+        let dragging = tab.paint.is_none() && ctx.input(|i| i.pointer.any_down());
         let playing = tab.video.as_ref().is_some_and(|v| v.playing()) || tab.anim.playing();
         let interactive = dragging || playing;
         // A reduced preview — only for video playback: dithering depends on resolution,
@@ -1601,6 +1666,16 @@ impl Shell {
             && g == tab.generation
             && (fin || interactive)
         {
+            return;
+        }
+        // Shown already, in full: only the button was released.
+        if !interactive
+            && r.requested == Some((tab.generation, false))
+            && r.shown_generation == tab.generation
+            && !r.preview
+            && !self.worker.busy()
+        {
+            r.requested = Some((tab.generation, true));
             return;
         }
         let in_flight_interactive = self.worker.busy() && self.tickets.back().is_some_and(|t| t.3);
@@ -1667,7 +1742,7 @@ impl Shell {
         // value that finished right at the moment of release would be a "jump back".
         let interactive = ctx.input(|i| i.pointer.any_down());
         let outdated = self.tabs.iter().find(|t| t.uid == uid).is_some_and(|t| {
-            let live = (t.edit.is_open() && interactive)
+            let live = (t.paint.is_none() && interactive)
                 || t.video.as_ref().is_some_and(|v| v.playing())
                 || t.anim.playing();
             generation != t.generation && !live
@@ -1970,6 +2045,30 @@ impl Shell {
         if pressed(sc(Modifiers::NONE, Key::F1)) {
             self.show_shortcuts = !self.show_shortcuts;
         }
+        if pressed(sc(Modifiers::NONE, Key::F11))
+            || (!typing && pressed(sc(Modifiers::NONE, Key::F)))
+        {
+            self.toggle_fullscreen(ctx);
+        }
+        // Tab hides the panels, unless it goes between the controls (one of them has the focus,
+        // or a window is open).
+        if !typing
+            && ctx.memory(|m| m.focused().is_none())
+            && !ctx.input(|i| i.modifiers.command)
+            && !egui::Popup::is_any_open(ctx)
+        {
+            let around = pressed(sc(Modifiers::SHIFT, Key::Tab));
+            if around || pressed(sc(Modifiers::NONE, Key::Tab)) {
+                ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+                ui::panels::toggle_solo(self, ui::Panel::Canvas, around);
+            }
+            if pressed(sc(Modifiers::NONE, Key::Backtick))
+                && (self.solo.is_some() || ui::panels::under_pointer(self, ctx).is_some())
+            {
+                let p = ui::panels::under_pointer(self, ctx).unwrap_or(ui::Panel::Canvas);
+                ui::panels::toggle_solo(self, p, true);
+            }
+        }
         if pressed(sc(Modifiers::COMMAND | Modifiers::ALT, Key::E)) {
             self.open_export();
         }
@@ -2014,7 +2113,7 @@ impl Shell {
                 }
             }
             if pressed(sc(cmd_shift, Key::Z)) || pressed(sc(cmd, Key::Y)) {
-                self.with_tab(DocTab::redo);
+                self.redo();
             }
             if pressed(sc(cmd, Key::Z)) {
                 self.undo();
@@ -2035,18 +2134,32 @@ impl Shell {
             let video = self.tab().is_some_and(|t| t.video.is_some());
             if spiral && !video && pressed(sc(Modifiers::NONE, Key::O)) {
                 self.guides.turn = (self.guides.turn + 1) % 4;
+            } else if !video && pressed(sc(Modifiers::NONE, Key::O)) {
+                // Pressing O again toggles dodge ↔ burn.
+                self.tool = if self.tool == Tool::Dodge {
+                    Tool::Burn
+                } else {
+                    Tool::Dodge
+                };
+            }
+            if pressed(sc(Modifiers::NONE, Key::X)) {
+                std::mem::swap(&mut self.color, &mut self.color_back);
+            }
+            if pressed(sc(Modifiers::NONE, Key::D)) {
+                self.color = gc_palette::Rgb(0, 0, 0);
+                self.color_back = gc_palette::Rgb(255, 255, 255);
             }
             if pressed(sc(cmd_shift, Key::C)) {
                 self.copy_result();
             }
             self.clipboard_events(ctx);
             // The pen draft intercepts Enter / Esc / Backspace / Delete.
-            if self.pen.is_some() {
+            let drawing = self.tool == Tool::Pen && self.tab().is_some_and(|t| t.pen.is_some());
+            if drawing {
                 if pressed(sc(Modifiers::NONE, Key::Enter)) {
-                    ui::pen::finish(self);
+                    ui::pen::finish(self, false);
                 } else if pressed(sc(Modifiers::NONE, Key::Escape)) {
-                    self.pen = None;
-                    self.pen_drag = None;
+                    ui::pen::cancel(self);
                 } else if pressed(sc(Modifiers::NONE, Key::Backspace))
                     || pressed(sc(Modifiers::NONE, Key::Delete))
                 {
@@ -2063,7 +2176,7 @@ impl Shell {
             }
             // With a selection, as in Photoshop: Delete / Backspace clear the selected area,
             // Ctrl+J / Ctrl+Shift+J make a layer of it (copied / cut out).
-            if self.tab().is_some_and(|t| t.selection.is_some()) && self.pen.is_none() {
+            if self.tab().is_some_and(|t| t.selection.is_some()) && !drawing {
                 if pressed(sc(del, Key::Delete)) || pressed(sc(del, Key::Backspace)) {
                     ui::select_menu::clear(self);
                 }
@@ -2142,9 +2255,23 @@ impl Shell {
             if pressed(sc(cmd, Key::A)) {
                 ui::select_menu::select_all(self);
             }
-            let (tool, size) = ctx.input(|i| {
+            // [ ] — the size of the brush, with Shift — its hardness.
+            let (down, up, harder) = ctx.input(|i| {
+                let m = i.modifiers;
+                let on = m.is_none() || m.shift_only();
+                (
+                    on && (i.key_pressed(Key::OpenBracket) || i.key_pressed(Key::OpenCurlyBracket)),
+                    on && (i.key_pressed(Key::CloseBracket)
+                        || i.key_pressed(Key::CloseCurlyBracket)),
+                    m.shift,
+                )
+            });
+            if down || up {
+                ui::brushes::step(self, up, harder);
+            }
+            let (tool, drop) = ctx.input(|i| {
                 let mut tool = None;
-                let mut size = 1.0f32;
+                let mut drop = false;
                 if i.modifiers.is_none() {
                     for (k, t) in [
                         (Key::V, Tool::Move),
@@ -2159,6 +2286,7 @@ impl Shell {
                         (Key::C, Tool::Crop),
                         (Key::U, Tool::Shape),
                         (Key::G, Tool::Bucket),
+                        (Key::R, Tool::Liquify),
                     ] {
                         if i.key_pressed(k) {
                             tool = Some(t);
@@ -2184,41 +2312,20 @@ impl Shell {
                             Tool::RectSelect
                         });
                     }
-                    if i.key_pressed(Key::OpenBracket) {
-                        size = 1.0 / 1.25;
-                    }
-                    if i.key_pressed(Key::CloseBracket) {
-                        size = 1.25;
-                    }
                     if i.key_pressed(Key::Escape) && self.try_on.is_none() {
-                        size = 0.0;
+                        drop = true;
                     }
                 }
-                (tool, size)
+                (tool, drop)
             });
             if let Some(t) = tool {
                 self.tool = t;
             }
-            if size == 0.0 {
-                self.sel_drag = None;
-                self.deselect();
-            } else if size != 1.0 {
-                match self.tool {
-                    Tool::Paint => {
-                        let b = &mut self.paint_brush;
-                        b.size = (b.size * size).clamp(1.0, 1000.0);
-                    }
-                    Tool::Pencil => {
-                        // Whole pixels: always at least one step.
-                        let p = &mut self.pencil;
-                        let n = if size > 1.0 {
-                            p.size + 1.0
-                        } else {
-                            p.size - 1.0
-                        };
-                        p.size = n.clamp(1.0, 64.0);
-                    }
-                    _ => self.brush.radius = (self.brush.radius * size).clamp(1.0, 1000.0),
+            if drop {
+                // A drag in progress is given up first.
+                let dragging = self.sel_drag.take().is_some() || self.sel_move.take().is_some();
+                if !dragging {
+                    self.deselect();
                 }
             }
         }
@@ -2251,6 +2358,9 @@ impl Shell {
         if self.tool != Tool::Crop {
             self.crop = None;
         }
+        if self.tool != Tool::Pen {
+            self.pen_drag = None;
+        }
     }
 
     /// Remove the selection, remembering it for Ctrl+Shift+D.
@@ -2259,16 +2369,13 @@ impl Shell {
             return;
         };
         if let Some(sel) = t.selection.take() {
-            self.last_selection = Some((t.uid, sel));
+            t.last_selection = Some(sel);
         }
     }
 
     /// Whether there is a removed selection of this document to bring back.
     pub fn can_reselect(&self) -> bool {
-        let uid = self.tab().map(|t| t.uid);
-        self.last_selection
-            .as_ref()
-            .is_some_and(|(u, _)| Some(*u) == uid)
+        self.tab().is_some_and(|t| t.last_selection.is_some())
     }
 
     /// Bring back the last removed selection (if it is from this document).
@@ -2276,9 +2383,7 @@ impl Shell {
         let Some(t) = self.tabs.get_mut(self.active) else {
             return;
         };
-        if let Some((uid, sel)) = &self.last_selection
-            && *uid == t.uid
-        {
+        if let Some(sel) = &t.last_selection {
             t.selection = Some(sel.clone());
         }
     }
@@ -2341,13 +2446,15 @@ impl Shell {
         } else if pressed(Modifiers::ALT, Key::CloseBracket) {
             self.select_neighbour(1);
         }
-        // 1 … 9 — 10 … 90 %, 0 — 100 % (without modifiers, outside video and animation).
+        // 1 … 9 — 10 … 90 %, 0 — 100 % (without modifiers): the strength of the brush in hand,
+        // with other tools the layer's opacity (outside video and animation).
         let playing = self
             .tab()
             .is_some_and(|t| t.video.is_some() || t.is_animated());
-        if playing {
+        if playing && !ui::brushes::is_brush(self.tool) {
             return;
         }
+        let now = ctx.input(|i| i.time);
         let digits = [
             Key::Num0,
             Key::Num1,
@@ -2362,6 +2469,9 @@ impl Shell {
         ];
         for (i, k) in digits.into_iter().enumerate() {
             if pressed(Modifiers::NONE, k) {
+                if ui::brushes::digit(self, i as u32, now) {
+                    continue;
+                }
                 let v = if i == 0 { 1.0 } else { i as f32 / 10.0 };
                 self.with_tab(|t| {
                     let Some(id) = t.selected else { return };
@@ -2600,7 +2710,34 @@ impl Shell {
         if self.try_on.is_some() {
             self.cancel_try_on();
         } else {
-            self.with_tab(DocTab::undo);
+            self.travel(DocTab::undo);
+        }
+    }
+
+    pub fn redo(&mut self) {
+        self.travel(DocTab::redo);
+    }
+
+    /// Go to the state after `n` history steps.
+    pub fn jump(&mut self, n: usize) {
+        self.travel(|t| t.jump(n));
+    }
+
+    /// Move through the history. A pen point that comes back or goes away takes the pen, so it
+    /// is seen; a drag in progress is dropped.
+    fn travel(&mut self, f: impl FnOnce(&mut DocTab)) {
+        self.pen_drag = None;
+        self.sel_drag = None;
+        self.sel_move = None;
+        self.move_drag = None;
+        let mut path = false;
+        self.with_tab(|t| {
+            let before = t.pen.clone();
+            f(t);
+            path = t.pen.is_some() && t.pen != before;
+        });
+        if path {
+            self.tool = Tool::Pen;
         }
     }
 
@@ -2664,6 +2801,8 @@ impl Shell {
         if !ctx.input(|i| i.pointer.primary_down()) {
             for t in &mut self.tabs {
                 t.end_stroke();
+                t.end_move();
+                t.observe();
             }
         }
     }
@@ -2865,16 +3004,29 @@ impl Shell {
         }
     }
 
-    /// Move the selected image layer with the arrows (the Move tool; Shift — by 10 px).
+    /// The arrows (Shift — by 10 px) move the selected picture, text or shape with the Move
+    /// tool, and the outline of the selection with a selection tool.
     fn nudge_keys(&mut self, ctx: &egui::Context) {
         use egui::{Key, Modifiers};
+        use gc_core::LayerKind::{Image, Path, Text};
         let movable = self.tool == Tool::Move
             && self.tab().is_some_and(|t| {
                 t.selected
                     .and_then(|id| t.doc.find(id))
-                    .is_some_and(|l| matches!(l.kind, gc_core::LayerKind::Image(_)))
+                    .is_some_and(|l| match l.kind {
+                        Image(_) => true,
+                        // The arrows step through the frames of an animation.
+                        Text(_) | Path(_) => !t.is_animated() && t.video.is_none(),
+                        _ => false,
+                    })
             });
-        if !movable {
+        let outline = matches!(
+            self.tool,
+            Tool::RectSelect | Tool::EllipseSelect | Tool::Lasso | Tool::MagicWand
+        ) && self
+            .tab()
+            .is_some_and(|t| t.selection.is_some() && !t.is_animated() && t.video.is_none());
+        if !movable && !outline {
             return;
         }
         let n = if ctx.input(|i| i.modifiers.shift) {
@@ -2890,7 +3042,11 @@ impl Shell {
         ] {
             if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, k)) {
                 self.with_tab(|t| {
-                    t.nudge(dx, dy);
+                    if outline {
+                        t.move_selection([dx as f32, dy as f32]);
+                    } else {
+                        t.nudge(dx, dy);
+                    }
                 });
             }
         }
@@ -3069,6 +3225,10 @@ pub struct GlitchApp {
     layout_file: Option<PathBuf>,
     layout_saved: String,
     layout_checked: Instant,
+    /// The windows over the canvas (this frame).
+    windows: Vec<(egui_dock::SurfaceIndex, egui::Rect)>,
+    /// Where the windows of hidden panels were.
+    left_at: Vec<(ui::Panel, egui::Rect)>,
 }
 
 impl GlitchApp {
@@ -3136,7 +3296,7 @@ impl GlitchApp {
             return;
         }
         self.layout_checked = Instant::now();
-        let json = ui::layout_to_json(&self.dock);
+        let json = ui::layout_with_windows(&self.dock, &self.windows);
         if json != self.layout_saved {
             if let Some(d) = file.parent() {
                 let _ = std::fs::create_dir_all(d);
@@ -3155,6 +3315,8 @@ impl GlitchApp {
             layout_file: None,
             layout_saved: String::new(),
             layout_checked: Instant::now(),
+            windows: Vec::new(),
+            left_at: Vec::new(),
         }
     }
 
@@ -3168,16 +3330,48 @@ impl GlitchApp {
         ui::show(ui, &mut self.shell, &mut self.dock);
         if let Some(w) = self.shell.workspace.take() {
             self.dock = w.dock();
+            self.shell.solo = None;
+            self.shell.prefs.bars = Default::default();
+            self.shell.save_prefs();
         }
         if let Some(p) = self.shell.focus_panel.take() {
             ui::ensure_panel(&mut self.dock, p);
             ui::focus_panel(&mut self.dock, p);
         }
+        self.windows = ui::panels::windows(&self.dock, &ctx);
+        let canvas = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("canvas-rect")));
+        let canvas = canvas.unwrap_or_else(|| ctx.content_rect());
         if let Some(p) = self.shell.toggle_panel.take() {
-            if self.dock.find_tab(&p).is_some() {
+            if let Some(t) = self.dock.find_tab(&p) {
+                // A window comes back where it was.
+                self.left_at.retain(|x| x.0 != p);
+                let w = self.windows.iter().find(|x| x.0 == t.surface);
+                self.left_at.extend(w.map(|x| (p, x.1)));
                 ui::close_panel(&mut self.dock, p);
+            } else if let Some(&(_, r)) = self.left_at.iter().find(|x| x.0 == p) {
+                ui::panels::pin(&mut self.dock, p, canvas, Some(r));
             } else {
                 ui::ensure_panel(&mut self.dock, p);
+            }
+        }
+        if let Some(p) = self.shell.pin_panel.take() {
+            self.left_at.retain(|x| x.0 != p);
+            if ui::panels::is_floating(&self.dock, p) {
+                ui::panels::unpin(&mut self.dock, p);
+            } else {
+                ui::panels::pin(&mut self.dock, p, canvas, None);
+            }
+        }
+        let (pointer, down) = ctx.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down()));
+        ui::panels::tidy(&mut self.dock, canvas, pointer);
+        if let Some(d) = &mut self.shell.tab_drag {
+            if d.window.is_none() && down {
+                d.begin(&self.dock, &self.windows);
+            } else if !down {
+                if let Some(p) = pointer {
+                    d.end(&mut self.dock, p);
+                }
+                self.shell.tab_drag = None;
             }
         }
         self.save_layout(&ctx, false);

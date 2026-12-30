@@ -132,9 +132,10 @@ pub fn snap_box(lo: [f32; 2], hi: [f32; 2], t: &Targets, tol: f32) -> Snapped {
     Snapped { dx, dy, lines }
 }
 
-/// Whether snapping applies now: it is on and Ctrl is not held.
+/// Whether snapping applies now: it is on and Ctrl is not held (unless Ctrl is what took the
+/// Move tool).
 pub fn active(ui: &egui::Ui, s: &Shell) -> bool {
-    s.guides.snap && !ui.input(|i| i.modifiers.command)
+    s.guides.snap && (s.borrowed.is_some() || !ui.input(|i| i.modifiers.command))
 }
 
 /// The snapping distance in document px at this zoom.
@@ -155,10 +156,15 @@ pub fn bounds(c: &[[f32; 2]]) -> ([f32; 2], [f32; 2]) {
 
 /// The canvas and every other visible layer with a box (pictures, text, shapes).
 pub fn layer_targets(t: &DocTab, moving: LayerId) -> Targets {
+    targets_without(t, &[moving])
+}
+
+/// The same for several layers moving together.
+pub fn targets_without(t: &DocTab, moving: &[LayerId]) -> Targets {
     let mut out = Targets::canvas(t.doc.width as f32, t.doc.height as f32);
     for l in &t.doc.layers {
         l.walk(&mut |x| {
-            if x.id == moving || !x.visible {
+            if moving.contains(&x.id) || !x.visible {
                 return;
             }
             if matches!(

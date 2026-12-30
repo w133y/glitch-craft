@@ -12,24 +12,22 @@ pub const WARN: Color32 = Color32::from_rgb(0xe8, 0xa3, 0x3d);
 pub const SNAP: Color32 = Color32::from_rgb(0xff, 0x3d, 0xc8);
 
 pub fn apply(ctx: &egui::Context) {
-    // Interface icons (`ui::icons`): the Phosphor icon font after the text fonts.
+    // Interface icons (`ui::icons`): the Phosphor icon font right after the text font and
+    // before egui's emoji fonts, which have other pictures under some of the same codes.
     let icons = egui::FontData::from_static(include_bytes!("../assets/fonts/Phosphor.ttf")).tweak(
         egui::FontTweak {
             y_offset_factor: 0.08,
             ..Default::default()
         },
     );
-    ctx.add_font(egui::epaint::text::FontInsert::new(
-        "phosphor",
-        icons,
-        [egui::FontFamily::Proportional, egui::FontFamily::Monospace]
-            .into_iter()
-            .map(|family| egui::epaint::text::InsertFontFamily {
-                family,
-                priority: egui::epaint::text::FontPriority::Lowest,
-            })
-            .collect(),
-    ));
+    let mut fonts = egui::FontDefinitions::default();
+    fonts
+        .font_data
+        .insert("phosphor".into(), std::sync::Arc::new(icons));
+    for family in fonts.families.values_mut() {
+        family.insert(1.min(family.len()), "phosphor".into());
+    }
+    ctx.set_fonts(fonts);
     // Ctrl+plus / minus / 0 zoom the canvas, not the whole UI.
     ctx.options_mut(|o| o.zoom_with_keyboard = false);
     let mut v = Visuals::dark();
@@ -91,4 +89,25 @@ pub fn apply(ctx: &egui::Context) {
         ]
         .into();
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// egui's emoji fonts have other pictures under some codes of the icon font (the elliptical
+    /// selection was drawn as a logo): the icon font has to come before them.
+    #[test]
+    fn the_icon_font_wins_over_the_emoji_fonts() {
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        ctx.run_ui(Default::default(), |_| {})
+            .textures_delta
+            .clear();
+        ctx.fonts(|f| {
+            for (family, names) in &f.definitions().families {
+                assert_eq!(names[1], "phosphor", "{family:?}: {names:?}");
+            }
+        });
+    }
 }

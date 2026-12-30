@@ -37,6 +37,8 @@ pub struct Settings {
     pub lang: String,
     /// The tools panel (`None` — the default one).
     pub toolbar: Option<crate::toolbar::Layout>,
+    /// Where the tools, the options and the status bar are.
+    pub bars: crate::ui::panels::Bars,
 
     // Interface.
     /// The size of the whole interface (1 — as designed).
@@ -54,6 +56,8 @@ pub struct Settings {
     pub wheel_zooms: bool,
     /// How fast the wheel zooms (1 — as designed).
     pub zoom_speed: f32,
+    /// The Move tool picks the layer under the pointer.
+    pub auto_select: bool,
     /// Undo steps kept per document.
     pub undo_steps: usize,
     pub autosave: bool,
@@ -81,6 +85,7 @@ impl Default for Settings {
         Self {
             lang: String::new(),
             toolbar: None,
+            bars: Default::default(),
             ui_scale: 1.0,
             canvas_bg: [0x28, 0x28, 0x28],
             checker: Checker::Gray,
@@ -88,6 +93,7 @@ impl Default for Settings {
             tips: true,
             wheel_zooms: true,
             zoom_speed: 1.0,
+            auto_select: true,
             undo_steps: crate::state::HISTORY_LIMIT,
             autosave: true,
             autosave_secs: 30,
@@ -147,6 +153,7 @@ impl Settings {
             .autosave_secs
             .clamp(*AUTOSAVE_SECS.start(), *AUTOSAVE_SECS.end());
         self.threads = self.threads.min(*THREADS.end());
+        self.bars = self.bars.sane();
         self.toolbar = self.toolbar.map(crate::toolbar::Layout::normalized);
         self
     }

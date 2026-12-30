@@ -1,5 +1,9 @@
-//! Tools on the canvas: selection (rectangle / ellipse / lasso), the layer mask brush and eraser,
-//! "marching ants" along the selection outline, a red overlay outside the mask, the brush circle cursor.
+//! Tools on the canvas: selection (rectangle / ellipse / lasso), moving layers, the brushes,
+//! "marching ants" along the selection outline, a red overlay outside the mask, the cursors.
+//!
+//! Keys held during a drag do what they do in Photoshop: Ctrl — the Move tool for a moment,
+//! Alt with a painting tool — the eyedropper, Space — moves what is being drawn.
+use super::brushes;
 use crate::selection::{SelOp, Selection, Shape};
 use crate::{Shell, Tool, theme};
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, pos2};
@@ -20,19 +24,125 @@ fn to_screen(p: [f32; 2], r: Rect, zoom: f32) -> Pos2 {
     pos2(r.min.x + p[0] * zoom, r.min.y + p[1] * zoom)
 }
 
-/// The shape being dragged on a `w`×`h` picture. A frame and a lasso stop at the picture's
-/// edges (they may start beyond them); an ellipse keeps its form and is cut by the edges.
-fn drag_shape(tool: Tool, pts: &[[f32; 2]], (w, h): (f32, f32)) -> Option<Shape> {
-    let clamp = |p: [f32; 2]| [p[0].clamp(0.0, w), p[1].clamp(0.0, h)];
-    let (a, b) = (*pts.first()?, *pts.last()?);
-    Some(match tool {
-        Tool::RectSelect => Shape::Rect {
-            a: clamp(a),
-            b: clamp(b),
-        },
-        Tool::EllipseSelect => Shape::Ellipse { a, b },
-        _ => Shape::Lasso(pts.iter().copied().map(clamp).collect()),
-    })
+/// An area being selected with the mouse.
+#[derive(Clone, Debug)]
+pub struct SelDrag {
+    /// A frame: the press and the pointer; a lasso: the line drawn.
+    pts: Vec<[f32; 2]>,
+    /// Where the pointer was: with Space the whole area moves along with it.
+    last: [f32; 2],
+    /// Shift and Alt held at the press say how selections combine; let go and pressed again
+    /// (or at once when there is nothing to combine with) they shape the frame.
+    free: [bool; 2],
+    /// Shift: a square, a circle.
+    even: bool,
+    /// Alt: from the centre.
+    centre: bool,
+}
+
+impl SelDrag {
+    fn new(at: [f32; 2], m: &egui::Modifiers, combine: bool) -> Self {
+        let mut d = Self {
+            pts: vec![at],
+            last: at,
+            free: [!combine || !m.shift, !combine || !m.alt],
+            even: false,
+            centre: false,
+        };
+        d.keys(m);
+        d
+    }
+
+    fn keys(&mut self, m: &egui::Modifiers) {
+        self.free[0] |= !m.shift;
+        self.free[1] |= !m.alt;
+        self.even = m.shift && self.free[0];
+        self.centre = m.alt && self.free[1];
+    }
+
+    /// The pointer is at `q` now; `space` — it carries the area, `far` — a lasso takes a point.
+    fn to(&mut self, tool: Tool, q: [f32; 2], space: bool, far: f32) {
+        if space {
+            let d = [q[0] - self.last[0], q[1] - self.last[1]];
+            for p in &mut self.pts {
+                *p = [p[0] + d[0], p[1] + d[1]];
+            }
+        } else if tool == Tool::Lasso {
+            let l = *self.pts.last().expect("start");
+            if (q[0] - l[0]).hypot(q[1] - l[1]) > far {
+                self.pts.push(q);
+            }
+        } else if self.pts.len() < 2 {
+            self.pts.push(q);
+        } else {
+            self.pts[1] = q;
+        }
+        self.last = q;
+    }
+
+    /// The corners of the frame.
+    fn frame(&self) -> Option<([f32; 2], [f32; 2])> {
+        let (a, b) = (*self.pts.first()?, *self.pts.last()?);
+        let mut d = [b[0] - a[0], b[1] - a[1]];
+        if self.even {
+            let m = d[0].abs().max(d[1].abs());
+            d = d.map(|v| m.copysign(v));
+        }
+        let from = if self.centre {
+            [a[0] - d[0], a[1] - d[1]]
+        } else {
+            a
+        };
+        Some((from, [a[0] + d[0], a[1] + d[1]]))
+    }
+
+    /// The shape on a `w`×`h` picture. A frame and a lasso stop at the picture's edges (they
+    /// may start beyond them); an ellipse keeps its form and is cut by the edges.
+    fn shape(&self, tool: Tool, (w, h): (f32, f32)) -> Option<Shape> {
+        let clamp = |p: [f32; 2]| [p[0].clamp(0.0, w), p[1].clamp(0.0, h)];
+        let (a, b) = self.frame()?;
+        Some(match tool {
+            Tool::RectSelect => Shape::Rect {
+                a: clamp(a),
+                b: clamp(b),
+            },
+            Tool::EllipseSelect => Shape::Ellipse { a, b },
+            _ => Shape::Lasso(self.pts.iter().copied().map(clamp).collect()),
+        })
+    }
+}
+
+/// The outline of the selection being moved: from where, by how much (document pixels).
+#[derive(Clone, Copy, Debug)]
+pub struct SelMove {
+    from: [f32; 2],
+    by: [f32; 2],
+}
+
+/// Numbers beside the pointer during a drag.
+pub(super) fn hud(painter: &egui::Painter, p: Pos2, text: String) {
+    let g = painter.layout_no_wrap(text, egui::FontId::proportional(12.0), theme::TEXT);
+    let clip = painter.clip_rect();
+    let mut at = p + egui::vec2(16.0, 14.0);
+    at.x = at.x.min(clip.right() - g.size().x - 12.0);
+    at.y = at.y.min(clip.bottom() - g.size().y - 10.0);
+    let bg = Rect::from_min_size(at, g.size()).expand2(egui::vec2(8.0, 5.0));
+    painter.rect_filled(bg, 4.0, Color32::from_black_alpha(190));
+    painter.galley(at, g, theme::TEXT);
+}
+
+/// The tool a key held now takes for a moment: Ctrl — Move, Alt with a painting tool — the
+/// eyedropper (as in Photoshop).
+fn borrowed(tool: Tool, m: &egui::Modifiers) -> Option<Tool> {
+    use Tool::*;
+    let keeps_ctrl = matches!(tool, Move | Hand | Zoom | Pen | Crop | Text);
+    if m.command && !m.alt && !m.shift && !keeps_ctrl {
+        Some(Move)
+    } else if m.alt && !m.command && matches!(tool, Paint | Pencil | Bucket) {
+        Some(Eyedropper)
+    } else {
+        None
+    }
 }
 
 /// Whether a dragged shape takes in some of a `w`×`h` picture (and not only what is beside it).
@@ -54,6 +164,32 @@ fn pic_size(s: &Shell) -> (f32, f32) {
 
 /// Tool handling for the canvas response (after navigation).
 pub fn canvas(ui: &mut egui::Ui, s: &mut Shell, resp: &egui::Response, pan_mode: bool) {
+    // A tool borrowed with a key stays until the button is up.
+    let (m, down, pressed, right) = ui.input(|i| {
+        let p = &i.pointer;
+        (
+            i.modifiers,
+            p.any_down(),
+            p.any_pressed(),
+            p.secondary_down(),
+        )
+    });
+    if !down || pressed {
+        let busy = s.tab().is_some_and(|t| t.stroking()) || s.xform.is_some();
+        // (Alt with the right button changes the brush itself)
+        s.borrowed = borrowed(s.tool, &m).filter(|_| !busy && !pan_mode && !right);
+    }
+    let own = s.tool;
+    if let Some(t) = s.borrowed {
+        s.tool = t;
+    }
+    tools(ui, s, resp, pan_mode);
+    if s.borrowed == Some(s.tool) {
+        s.tool = own;
+    }
+}
+
+fn tools(ui: &mut egui::Ui, s: &mut Shell, resp: &egui::Response, pan_mode: bool) {
     let canvas = resp.rect;
     let Some((r, zoom)) = img_rect(s, canvas) else {
         return;
@@ -73,41 +209,47 @@ pub fn canvas(ui: &mut egui::Ui, s: &mut Shell, resp: &egui::Response, pan_mode:
     }
     // Free transform intercepts the mouse with any tool.
     let xform = !pan_mode && super::xform::canvas(ui, s, resp, r, zoom);
-    if !pan_mode && !xform {
+    // Alt with the right button changes the brush.
+    let resizing = !pan_mode && !xform && brushes::resize(ui, s, resp, zoom);
+    if !pan_mode && !xform && !resizing {
         match tool {
             Tool::Crop => super::crop::canvas(ui, s, resp, r, zoom),
-            Tool::RectSelect | Tool::EllipseSelect | Tool::Lasso => {
+            Tool::RectSelect | Tool::EllipseSelect | Tool::Lasso
+                if !move_selection(ui, s, resp, r, zoom, pointer) =>
+            {
+                let (m, space) = ui.input(|i| (i.modifiers, i.key_down(egui::Key::Space)));
                 // The start is the press point, not where the drag threshold triggered.
                 if resp.drag_started_by(egui::PointerButton::Primary)
                     && let Some(p) = ui
                         .input(|i| i.pointer.press_origin())
                         .or(resp.interact_pointer_pos())
                 {
-                    s.sel_drag = Some(vec![to_doc(p, r, zoom)]);
-                    s.sel_op = SelOp::from_modifiers(&ui.input(|i| i.modifiers), s.sel_mode);
+                    let any = s.tab().is_some_and(|t| t.selection.is_some());
+                    s.sel_op = SelOp::from_modifiers(&m, s.sel_mode);
+                    if !any {
+                        s.sel_op = SelOp::Replace;
+                    }
+                    s.sel_drag = Some(SelDrag::new(to_doc(p, r, zoom), &m, any));
                 }
-                if let (Some(pts), Some(p)) = (&mut s.sel_drag, pointer)
+                if let (Some(d), Some(p)) = (&mut s.sel_drag, pointer)
                     && resp.dragged()
                 {
-                    let q = to_doc(p, r, zoom);
-                    if tool == Tool::Lasso {
-                        let last = *pts.last().expect("start");
-                        if ((q[0] - last[0]).powi(2) + (q[1] - last[1]).powi(2)).sqrt() * zoom > 2.0
-                        {
-                            pts.push(q);
-                        }
-                    } else if pts.len() < 2 {
-                        pts.push(q);
-                    } else {
-                        *pts.last_mut().expect("end") = q;
+                    d.keys(&m);
+                    for p in brushes::trail(ui) {
+                        d.to(tool, to_doc(p, r, zoom), space, 2.0 / zoom);
+                    }
+                    if tool != Tool::Lasso
+                        && let Some((a, b)) = d.frame()
+                    {
+                        let (w, h) = ((b[0] - a[0]).abs(), (b[1] - a[1]).abs());
+                        hud(&ui.painter_at(canvas), p, format!("{w:.0} × {h:.0} px"));
                     }
                 }
                 if resp.drag_stopped()
-                    && let Some(pts) = s.sel_drag.take()
+                    && let Some(d) = s.sel_drag.take()
                 {
                     let (feather, op, size) = (s.feather, s.sel_op, pic_size(s));
-                    if let Some(sh) = drag_shape(tool, &pts, size).filter(|sh| on_picture(sh, size))
-                    {
+                    if let Some(sh) = d.shape(tool, size).filter(|sh| on_picture(sh, size)) {
                         s.with_tab(|t| t.set_selection(Selection::new(sh, feather), op));
                     } else if op == SelOp::Replace {
                         s.with_tab(|t| t.selection = None);
@@ -121,7 +263,7 @@ pub fn canvas(ui: &mut egui::Ui, s: &mut Shell, resp: &egui::Response, pan_mode:
                     s.with_tab(|t| t.selection = None);
                 }
             }
-            Tool::MagicWand => {
+            Tool::MagicWand if !move_selection(ui, s, resp, r, zoom, pointer) => {
                 if resp.clicked()
                     && let Some(p) = resp.interact_pointer_pos()
                 {
@@ -154,7 +296,7 @@ pub fn canvas(ui: &mut egui::Ui, s: &mut Shell, resp: &egui::Response, pan_mode:
                     && !super::text_tool::frame_handles(ui, s, resp, r, zoom, false)
                     && !super::objects::canvas(ui, s, resp, r, zoom, pointer)
                 {
-                    move_image(ui, s, resp, r, zoom, pointer);
+                    move_layers(ui, s, resp, r, zoom, pointer);
                 }
             }
             Tool::Text => super::text_tool::tool(ui, s, resp, r, zoom),
@@ -181,10 +323,8 @@ pub fn canvas(ui: &mut egui::Ui, s: &mut Shell, resp: &egui::Response, pan_mode:
             }
             Tool::Pen => super::pen::tool(ui, s, resp, r, zoom),
             Tool::Paint | Tool::Pencil => {
-                let on_canvas = resp.is_pointer_button_down_on() && primary_down;
-                if on_canvas && let Some(p) = pointer {
-                    let q = to_doc(p, r, zoom);
-                    if !s.tab().is_some_and(|t| t.stroking()) {
+                if let Some(start) = brushes::painting(ui, s, resp) {
+                    if start {
                         let (tip, opts) = if tool == Tool::Paint {
                             (crate::paint::Tip::Round, s.paint_brush)
                         } else {
@@ -204,25 +344,30 @@ pub fn canvas(ui: &mut egui::Ui, s: &mut Shell, resp: &egui::Response, pan_mode:
                             s.notify(msg, true);
                         }
                     }
-                    s.with_tab(|t| t.paint_to(q));
+                    let pts = brushes::stroke_points(ui, s, start, r, zoom);
+                    s.with_tab(|t| pts.iter().for_each(|&p| t.paint_to(p)));
                 }
             }
             Tool::Brush | Tool::Eraser => {
-                let on_canvas = resp.is_pointer_button_down_on() && primary_down;
-                if on_canvas && let Some(p) = pointer {
-                    let q = to_doc(p, r, zoom);
-                    let stroking = s.tab().is_some_and(|t| t.stroking());
-                    if !stroking {
+                if let Some(start) = brushes::painting(ui, s, resp) {
+                    let m = ui.input(|i| i.modifiers);
+                    if start {
                         let brush = s.brush;
-                        let ok = s
-                            .tab_mut()
-                            .is_some_and(|t| t.begin_stroke(tool == Tool::Brush, brush));
+                        // Alt: the other way — the mask brush hides, the eraser of a mask shows.
+                        let show = (tool == Tool::Brush) != m.alt;
+                        let ok = s.tab_mut().is_some_and(|t| t.begin_stroke(show, brush));
                         if !ok {
                             let msg = s.tr("msg-select-layer");
                             s.notify(msg, true);
                         }
                     }
-                    s.with_tab(|t| t.stroke_to(q));
+                    let pts = brushes::stroke_points(ui, s, start, r, zoom);
+                    s.with_tab(|t| pts.iter().for_each(|&p| t.stroke_to(p)));
+                }
+            }
+            Tool::Dodge | Tool::Burn | Tool::Liquify => {
+                if let Some(start) = brushes::painting(ui, s, resp) {
+                    brushes::retouch(ui, s, start, r, zoom);
                 }
             }
             _ => {}
@@ -231,30 +376,12 @@ pub fn canvas(ui: &mut egui::Ui, s: &mut Shell, resp: &egui::Response, pan_mode:
     if !primary_down {
         s.with_tab(|t| t.end_stroke());
     }
-    super::xform::update(s);
+    super::xform::follow(s, ui.ctx());
     super::text_tool::session_ui(ui, s, r, zoom);
     // The tool's outline (in place of the mouse) only over the canvas itself: not over a
     // window or a menu on top of it, unless a stroke started on the canvas goes there.
     let over = pointer.filter(|_| resp.contains_pointer() || resp.dragged());
     overlays(ui, s, canvas, r, zoom, over, pan_mode);
-}
-
-/// The position of the layer "Move" drags (a picture — the corner, text — the centre, rounded;
-/// an effect — the shift of its result in document px).
-fn movable_pos(l: &gc_core::Layer, w: u32, h: u32) -> Option<(i32, i32)> {
-    match &l.kind {
-        LayerKind::Effect(e) => Some((
-            (e.place.x * w as f32).round() as i32,
-            (e.place.y * h as f32).round() as i32,
-        )),
-        LayerKind::Image(im) => Some((im.x, im.y)),
-        LayerKind::Text(t) => Some((t.x.round() as i32, t.y.round() as i32)),
-        LayerKind::Path(p) => p
-            .nodes
-            .first()
-            .map(|n| (n.p[0].round() as i32, n.p[1].round() as i32)),
-        _ => None,
-    }
 }
 
 /// [`layer_frame`], and for an effect layer the canvas where its result is drawn — as shown
@@ -299,8 +426,105 @@ pub(super) fn layer_frame(l: &gc_core::Layer) -> Option<[[f32; 2]; 4]> {
     }
 }
 
-/// "Move": drag the selected image or text layer (one history step), with a box around it.
-fn move_image(
+/// A selection tool pressed inside the selection (a new one, no keys) moves its outline.
+/// Returns whether that is going on.
+fn move_selection(
+    ui: &egui::Ui,
+    s: &mut Shell,
+    resp: &egui::Response,
+    r: Rect,
+    zoom: f32,
+    pointer: Option<Pos2>,
+) -> bool {
+    let (m, press) = ui.input(|i| (i.modifiers, i.pointer.press_origin()));
+    let inside = |s: &Shell, p: Pos2| {
+        s.sel_mode == SelOp::Replace
+            && s.tab()
+                .and_then(|t| t.selection.as_ref())
+                .is_some_and(|x| x.contains(to_doc(p, r, zoom)))
+    };
+    if resp.drag_started_by(egui::PointerButton::Primary)
+        && !m.any()
+        && let Some(p) = press.filter(|&p| inside(s, p))
+    {
+        s.sel_move = Some(SelMove {
+            from: to_doc(p, r, zoom),
+            by: [0.0; 2],
+        });
+    }
+    let Some(mut mv) = s.sel_move else {
+        // The cursor tells what a drag from here would do.
+        if !m.any()
+            && s.sel_drag.is_none()
+            && pointer.is_some_and(|p| resp.contains_pointer() && inside(s, p))
+        {
+            // (read first: the context is locked while its data is open)
+            let now = ui.input(|i| i.time);
+            ui.ctx().data_mut(|d| d.insert_temp(over_sel(), now));
+        }
+        return false;
+    };
+    if let Some(p) = pointer {
+        let q = to_doc(p, r, zoom);
+        mv.by = [(q[0] - mv.from[0]).round(), (q[1] - mv.from[1]).round()];
+        if m.shift {
+            mv.by[usize::from(mv.by[0].abs() > mv.by[1].abs())] = 0.0;
+        }
+        hud(&ui.painter_at(resp.rect), p, shift_text(mv.by));
+        s.sel_move = Some(mv);
+    }
+    if !resp.dragged() || resp.drag_stopped() {
+        s.sel_move = None;
+        s.with_tab(|t| t.move_selection(mv.by));
+    }
+    true
+}
+
+/// The pointer was over the inside of the selection at this time.
+fn over_sel() -> egui::Id {
+    egui::Id::unique("over-selection")
+}
+
+fn shift_text(by: [f32; 2]) -> String {
+    format!("X {:+.0}  Y {:+.0} px", by[0], by[1])
+}
+
+/// Layers being dragged with the Move tool.
+#[derive(Clone, Copy, Debug)]
+pub struct MoveDrag {
+    /// Where the press was (document pixels).
+    from: [f32; 2],
+    /// The box of what is dragged, as it was.
+    lo: [f32; 2],
+    hi: [f32; 2],
+}
+
+/// The layer a press at `q` is about when the tool picks layers by itself: one of the selected
+/// ones if it is there, otherwise the topmost one.
+fn layer_for_press(t: &crate::state::DocTab, q: [f32; 2]) -> Option<gc_core::LayerId> {
+    let hits = t.layers_at(q);
+    let own = t.selected.filter(|&id| {
+        hits.iter()
+            .any(|&h| t.is_selected(h) || t.ancestors(h).iter().any(|&a| t.is_selected(a)))
+            || t.doc
+                .find(id)
+                .and_then(|l| frame_of(t, l))
+                .is_some_and(|c| in_quad(&c, q))
+    });
+    own.or(hits.first().copied())
+}
+
+fn in_quad(c: &[[f32; 2]; 4], q: [f32; 2]) -> bool {
+    let side =
+        |a: [f32; 2], b: [f32; 2]| (b[0] - a[0]) * (q[1] - a[1]) - (b[1] - a[1]) * (q[0] - a[0]);
+    let s: Vec<f32> = (0..4).map(|i| side(c[i], c[(i + 1) % 4])).collect();
+    s.iter().all(|&v| v >= 0.0) || s.iter().all(|&v| v <= 0.0)
+}
+
+/// "Move": drags the selected layers (one history step), with a box around them. A click picks
+/// the layer under the pointer, Shift + click adds it; during a drag Shift keeps to one axis;
+/// Alt drags a copy.
+fn move_layers(
     ui: &egui::Ui,
     s: &mut Shell,
     resp: &egui::Response,
@@ -308,79 +532,122 @@ fn move_image(
     zoom: f32,
     pointer: Option<Pos2>,
 ) {
-    let image = s.tab().and_then(|t| {
-        let l = t.doc.find(t.selected?)?;
-        movable_pos(l, t.doc.width, t.doc.height).map(|(x, y)| (l.id, x, y))
-    });
+    let m = ui.input(|i| i.modifiers);
+    // Ctrl with the Move tool itself: the other way round.
+    let auto = s.prefs.auto_select != (m.command && s.borrowed.is_none());
+    if auto
+        && resp.clicked()
+        && let Some(p) = resp.interact_pointer_pos()
+    {
+        let q = to_doc(p, r, zoom);
+        s.with_tab(|t| {
+            if let Some(&id) = t.layers_at(q).first() {
+                if m.shift {
+                    t.toggle_selected(id);
+                } else if t.selected != Some(id) || !t.extra.is_empty() {
+                    t.select_only(id);
+                }
+            }
+        });
+    }
     if resp.drag_started_by(egui::PointerButton::Primary) {
-        let origin = ui
+        let from = ui
             .input(|i| i.pointer.press_origin())
             .or(resp.interact_pointer_pos())
             .map(|p| to_doc(p, r, zoom));
-        match (image, origin) {
-            (Some((id, x, y)), Some(o)) => {
-                let locked = s.tab_mut().is_some_and(|t| t.check_locked(id));
-                if !locked {
-                    s.move_drag = Some((id, [x, y], o));
-                }
+        let copy = m.alt.then(|| s.tr("layer-name-copy"));
+        let mut started = None;
+        let mut locked = false;
+        if let (Some(from), Some(t)) = (from, s.tab_mut()) {
+            if auto
+                && let Some(id) = layer_for_press(t, from)
+                && !t.is_selected(id)
+                && t.selected.is_none_or(|x| x != id)
+                && !t.ancestors(id).iter().any(|&a| t.is_selected(a))
+            {
+                t.select_only(id);
             }
-            _ => {
-                let msg = s.tr("msg-move-image-only");
-                s.notify(msg, false);
+            if t.begin_move(copy.as_deref()) {
+                let b = t.moving_bounds(frame_of);
+                started = b.map(|(lo, hi)| MoveDrag { from, lo, hi });
+            } else {
+                locked = t.notice.is_some();
             }
         }
+        if started.is_none() && !locked {
+            let msg = s.tr("msg-move-image-only");
+            s.notify(msg, false);
+        }
+        s.move_drag = started;
     }
-    if let (Some((id, start, origin)), Some(p), Some((cur, x, y))) = (s.move_drag, pointer, image)
-        && cur == id
+    let painter = ui.painter_at(resp.rect);
+    if let (Some(d), Some(p)) = (s.move_drag, pointer)
         && resp.dragged()
     {
         let q = to_doc(p, r, zoom);
-        let mut want = [
-            start[0] + (q[0] - origin[0]).round() as i32,
-            start[1] + (q[1] - origin[1]).round() as i32,
-        ];
-        // Smart guides: the layer box at the wanted place sticks to the canvas and other layers.
-        let snapped = if super::snap::active(ui, s) {
-            s.tab().and_then(|t| {
-                let l = t.doc.find(id)?;
-                let (lo, hi) = super::snap::bounds(&frame_of(t, l)?);
-                let (ox, oy) = ((want[0] - x) as f32, (want[1] - y) as f32);
-                let tg = super::snap::layer_targets(t, id);
-                Some(super::snap::snap_box(
-                    [lo[0] + ox, lo[1] + oy],
-                    [hi[0] + ox, hi[1] + oy],
-                    &tg,
-                    super::snap::tolerance(zoom),
-                ))
-            })
-        } else {
-            None
-        };
-        if let Some(sn) = &snapped {
-            want[0] += sn.dx.round() as i32;
-            want[1] += sn.dy.round() as i32;
-            super::snap::draw(&ui.painter_at(resp.rect), &sn.lines, r, zoom);
+        let mut by = [(q[0] - d.from[0]).round(), (q[1] - d.from[1]).round()];
+        // Shift: only along one axis.
+        let still = m.shift.then(|| usize::from(by[0].abs() > by[1].abs()));
+        if let Some(k) = still {
+            by[k] = 0.0;
         }
-        if want != [x, y] {
-            s.with_tab(|t| {
-                t.nudge(want[0] - x, want[1] - y);
-            });
+        // Smart guides: the box at the wanted place sticks to the canvas and other layers.
+        if super::snap::active(ui, s)
+            && let Some(t) = s.tab()
+        {
+            let tg = super::snap::targets_without(t, &t.moving_ids());
+            let mut sn = super::snap::snap_box(
+                [d.lo[0] + by[0], d.lo[1] + by[1]],
+                [d.hi[0] + by[0], d.hi[1] + by[1]],
+                &tg,
+                super::snap::tolerance(zoom),
+            );
+            match still {
+                Some(0) => sn.dx = 0.0,
+                Some(_) => sn.dy = 0.0,
+                None => {}
+            }
+            by = [by[0] + sn.dx.round(), by[1] + sn.dy.round()];
+            if still.is_none() {
+                super::snap::draw(&painter, &sn.lines, r, zoom);
+            }
         }
+        s.with_tab(|t| t.move_to(by[0] as i32, by[1] as i32));
+        hud(&painter, p, shift_text(by));
     }
-    if resp.drag_stopped() && s.move_drag.take().is_some() {
-        s.with_tab(|t| t.commit_edit());
+    if (resp.drag_stopped() || !resp.dragged()) && s.move_drag.take().is_some() {
+        s.with_tab(|t| t.end_move());
     }
-    // The layer box (the position is already after this frame's move).
-    let frame = s.tab().and_then(|t| frame_of(t, t.doc.find(t.selected?)?));
-    if let Some(c) = frame {
+    let Some(t) = s.tab() else { return };
+    let boxed = |c: [[f32; 2]; 4], stroke: Stroke| {
         let pts: Vec<Pos2> = c.iter().map(|&p| to_screen(p, r, zoom)).collect();
-        ui.painter_at(resp.rect).add(egui::Shape::closed_line(
-            pts,
-            Stroke::new(1.0, theme::ACCENT),
-        ));
-        if resp.hovered() {
-            resp.clone().on_hover_cursor(egui::CursorIcon::Move);
+        painter.add(egui::Shape::closed_line(pts, stroke));
+    };
+    // What a click would pick.
+    if auto
+        && s.move_drag.is_none()
+        && let Some(p) = pointer.filter(|_| resp.contains_pointer())
+        && let Some(&id) = t.layers_at(to_doc(p, r, zoom)).first()
+        && !t.is_selected(id)
+        && let Some(c) = t.doc.find(id).and_then(|l| frame_of(t, l))
+    {
+        boxed(c, Stroke::new(1.0, theme::ACCENT.gamma_multiply(0.55)));
+    }
+    // The boxes of the selected layers (already after this frame's move).
+    let mut any = false;
+    for id in t.selected.iter().chain(&t.extra) {
+        if let Some(c) = t.doc.find(*id).and_then(|l| frame_of(t, l)) {
+            boxed(c, Stroke::new(1.0, theme::ACCENT));
+            any = true;
         }
+    }
+    if any && resp.hovered() {
+        let icon = if m.alt {
+            egui::CursorIcon::Copy
+        } else {
+            egui::CursorIcon::Move
+        };
+        resp.clone().on_hover_cursor(icon);
     }
 }
 
@@ -401,6 +668,16 @@ fn paint_overlay(ui: &egui::Ui, s: &mut Shell, canvas: Rect, r: Rect, zoom: f32)
     }
     let uid = t.uid;
     let (owner, tex) = &mut s.overlay_tex;
+    let now = t.generation;
+    let has_it = |rr: &crate::TabRender| rr.shown_generation == now && !rr.preview;
+    if t.paint.is_some()
+        && s.renders.get(&uid).is_some_and(has_it)
+        && let Some(o) = t.paint_overlay_mut()
+        && !o.tiles.is_empty()
+    {
+        o.taken();
+        tex.clear();
+    }
     let Some(o) = t.paint_overlay_mut() else {
         tex.clear();
         return;
@@ -463,10 +740,7 @@ fn overlays(
         .tab()
         .and_then(|t| t.selection.as_ref().map(|x| x.shape.clone()));
     let size = pic_size(s);
-    let dragged = s
-        .sel_drag
-        .as_ref()
-        .and_then(|pts| drag_shape(s.tool, pts, size));
+    let dragged = s.sel_drag.as_ref().and_then(|d| d.shape(s.tool, size));
     // During crop with straighten the selection outline would not match the rotated image.
     let current = current.filter(|_| super::crop::view_angle(s) == 0.0);
     let shapes = match (current, dragged) {
@@ -474,6 +748,9 @@ fn overlays(
         (c, None) => vec![c],
         (_, d) => vec![d],
     };
+    // The outline being moved is drawn where it will be.
+    let by = s.sel_move.map_or([0.0; 2], |m| m.by);
+    let to_screen = |p: [f32; 2], r: Rect, z: f32| to_screen([p[0] + by[0], p[1] + by[1]], r, z);
     let t = ui.input(|i| i.time) as f32;
     let ants = |pts: &[Pos2]| {
         painter.add(egui::Shape::line(
@@ -509,32 +786,16 @@ fn overlays(
     }
     super::shapes::overlay(ui, s, &painter, r, zoom);
     if s.tool == Tool::Pen {
-        super::pen::overlay(s, &painter, r, zoom, pointer);
+        super::pen::overlay(ui, s, &painter, r, zoom, pointer);
     }
-    // The colour brush: a circle; the pencil: the square of pixels (cells) it would paint.
-    if matches!(s.tool, Tool::Paint | Tool::Pencil)
+    let pointer = pointer.filter(|p| canvas.contains(*p));
+    if brushes::is_brush(s.tool)
         && !pan_mode
-        && let Some(p) = pointer
-        && canvas.contains(p)
+        && let Some(p) = pointer.or(s.brush_resize.map(|d| d.at))
     {
-        let line = |sh: egui::Shape| painter.add(sh);
-        if s.tool == Tool::Paint {
-            let b = s.paint_brush;
-            let rad = (b.size / 2.0 * zoom).max(1.0);
-            line(egui::Shape::circle_stroke(
-                p,
-                rad,
-                Stroke::new(2.0, Color32::BLACK),
-            ));
-            line(egui::Shape::circle_stroke(
-                p,
-                rad,
-                Stroke::new(1.0, Color32::WHITE),
-            ));
-            if b.hardness < 0.95 && rad * b.hardness > 2.0 {
-                painter.circle_stroke(p, rad * b.hardness, Stroke::new(1.0, theme::TEXT_DIM));
-            }
-        } else {
+        brushes::line_hint(ui, s, &painter, p, r, zoom);
+        // A circle; the pencil: the square of pixels (cells) it would paint.
+        if !brushes::cursor(s, &painter, Some(p), zoom) {
             let q = to_doc(p, r, zoom);
             // The grid of the last picture or effect selected.
             s.pencil_hover = s.pencil_grid_now();
@@ -574,28 +835,111 @@ fn overlays(
             );
         }
         ui.ctx().set_cursor_icon(egui::CursorIcon::None);
-    } else if matches!(s.tool, Tool::Brush | Tool::Eraser)
-        && !pan_mode
-        && let Some(p) = pointer
-        && canvas.contains(p)
-    {
-        let rad = (s.brush.radius * zoom).max(1.0);
-        painter.circle_stroke(p, rad, Stroke::new(2.0, Color32::BLACK));
-        painter.circle_stroke(p, rad, Stroke::new(1.0, Color32::WHITE));
-        if s.brush.hardness < 0.95 {
-            painter.circle_stroke(
-                p,
-                rad * s.brush.hardness.max(0.05),
-                Stroke::new(1.0, theme::TEXT_DIM),
-            );
-        }
-        ui.ctx().set_cursor_icon(egui::CursorIcon::None);
     } else if matches!(
         s.tool,
-        Tool::RectSelect | Tool::EllipseSelect | Tool::Lasso | Tool::Pen | Tool::MagicWand
+        Tool::RectSelect | Tool::EllipseSelect | Tool::Lasso | Tool::MagicWand
     ) && !pan_mode
-        && pointer.is_some_and(|p| canvas.contains(p))
+        && pointer.is_some()
     {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+        let now = ui.input(|i| i.time);
+        let inside = ui.ctx().data(|d| d.get_temp::<f64>(over_sel())) == Some(now);
+        ui.ctx().set_cursor_icon(if inside || s.sel_move.is_some() {
+            egui::CursorIcon::Move
+        } else {
+            egui::CursorIcon::Crosshair
+        });
+    } else if s.tool == Tool::Eyedropper
+        && !pan_mode
+        && let Some(p) = pointer
+    {
+        picker_ring(ui, s, &painter, p, to_doc(p, r, zoom));
+    } else if s.tool == Tool::Pen
+        && !pan_mode
+        && let Some(p) = pointer.filter(|p| canvas.contains(*p))
+    {
+        let icon = super::pen::cursor(ui, s, to_doc(p, r, zoom), zoom);
+        ui.ctx().set_cursor_icon(icon);
+    }
+}
+
+/// The eyedropper while it is pressed: the new colour over the one it replaces, in a ring.
+fn picker_ring(ui: &egui::Ui, s: &mut Shell, painter: &egui::Painter, p: Pos2, q: [f32; 2]) {
+    if !ui.input(|i| i.pointer.primary_down()) {
+        s.picked_over = Some(s.color);
+        return;
+    }
+    let Some(new) = s.color_at(q) else { return };
+    let old = s.picked_over.unwrap_or(s.color);
+    let arc = |from: f32, r: f32, c: Color32, w: f32| {
+        let pts: Vec<Pos2> = (0..=32)
+            .map(|i| {
+                let a = from + i as f32 / 32.0 * std::f32::consts::PI;
+                p + egui::vec2(a.cos(), a.sin()) * r
+            })
+            .collect();
+        painter.add(egui::Shape::line(pts, Stroke::new(w, c)));
+    };
+    let c = |c: gc_palette::Rgb| Color32::from_rgb(c.0, c.1, c.2);
+    painter.circle_stroke(p, 41.0, Stroke::new(10.0, Color32::from_gray(150)));
+    arc(std::f32::consts::PI, 30.0, c(new), 14.0);
+    arc(0.0, 30.0, c(old), 14.0);
+    painter.circle_stroke(p, 22.5, Stroke::new(1.0, Color32::from_black_alpha(120)));
+    painter.circle_stroke(p, 46.5, Stroke::new(1.0, Color32::from_black_alpha(120)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::Modifiers;
+
+    #[test]
+    fn keys_shape_a_frame_and_space_carries_it() {
+        let none = Modifiers::NONE;
+        let mut d = SelDrag::new([10.0, 10.0], &none, true);
+        d.to(Tool::RectSelect, [40.0, 20.0], false, 1.0);
+        assert_eq!(d.frame(), Some(([10.0, 10.0], [40.0, 20.0])));
+        d.keys(&Modifiers::SHIFT);
+        assert_eq!(d.frame(), Some(([10.0, 10.0], [40.0, 40.0])));
+        d.keys(&Modifiers::ALT);
+        assert_eq!(d.frame(), Some(([-20.0, 0.0], [40.0, 20.0])));
+        // Space: the whole frame moves, then it goes on growing.
+        d.keys(&none);
+        d.to(Tool::RectSelect, [45.0, 30.0], true, 1.0);
+        assert_eq!(d.frame(), Some(([15.0, 20.0], [45.0, 30.0])));
+        d.to(Tool::RectSelect, [50.0, 60.0], false, 1.0);
+        assert_eq!(d.frame(), Some(([15.0, 20.0], [50.0, 60.0])));
+    }
+
+    #[test]
+    fn shift_at_the_press_adds_and_later_makes_a_square() {
+        // Held from the press with a selection there: it only combines…
+        let mut d = SelDrag::new([0.0, 0.0], &Modifiers::SHIFT, true);
+        d.to(Tool::RectSelect, [30.0, 10.0], false, 1.0);
+        d.keys(&Modifiers::SHIFT);
+        assert_eq!(d.frame(), Some(([0.0, 0.0], [30.0, 10.0])));
+        // …let go and pressed again: a square.
+        d.keys(&Modifiers::NONE);
+        d.keys(&Modifiers::SHIFT);
+        assert_eq!(d.frame(), Some(([0.0, 0.0], [30.0, 30.0])));
+        // Nothing to add to: a square at once.
+        let mut d = SelDrag::new([0.0, 0.0], &Modifiers::SHIFT, false);
+        d.to(Tool::RectSelect, [30.0, 10.0], false, 1.0);
+        assert_eq!(d.frame(), Some(([0.0, 0.0], [30.0, 30.0])));
+    }
+
+    #[test]
+    fn keys_borrow_a_tool() {
+        assert_eq!(
+            borrowed(Tool::Paint, &Modifiers::ALT),
+            Some(Tool::Eyedropper)
+        );
+        assert_eq!(
+            borrowed(Tool::Brush, &Modifiers::ALT),
+            None,
+            "it hides then"
+        );
+        assert_eq!(borrowed(Tool::Lasso, &Modifiers::COMMAND), Some(Tool::Move));
+        assert_eq!(borrowed(Tool::Pen, &Modifiers::COMMAND), None);
+        assert_eq!(borrowed(Tool::Paint, &Modifiers::NONE), None);
     }
 }

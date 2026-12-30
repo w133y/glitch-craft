@@ -43,6 +43,6 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         }
     }
     if let Some(n) = jump {
-        s.with_tab(|t| t.jump(n));
+        s.jump(n);
     }
 }

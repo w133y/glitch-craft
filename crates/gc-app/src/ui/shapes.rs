@@ -62,26 +62,8 @@ impl Default for ShapeOpts {
     }
 }
 
-/// The path of a shape dragged from `a` to `b` (document pixels). `even` — a square frame
-/// (Shift; for a line — a step of 45°).
-pub fn path(
-    o: &ShapeOpts,
-    a: [f32; 2],
-    b: [f32; 2],
-    even: bool,
-    color: gc_palette::Rgb,
-) -> PathLayer {
-    let (mut dx, mut dy) = (b[0] - a[0], b[1] - a[1]);
-    if even && o.kind == ShapeKind::Line {
-        let len = dx.hypot(dy);
-        let ang =
-            (dy.atan2(dx) / std::f32::consts::FRAC_PI_4).round() * std::f32::consts::FRAC_PI_4;
-        (dx, dy) = (len * ang.cos(), len * ang.sin());
-    } else if even {
-        let m = dx.abs().max(dy.abs());
-        (dx, dy) = (m.copysign(dx), m.copysign(dy));
-    }
-    let b = [a[0] + dx, a[1] + dy];
+/// The path of a shape in the frame from `a` to `b` (document pixels).
+pub fn path(o: &ShapeOpts, a: [f32; 2], b: [f32; 2], color: gc_palette::Rgb) -> PathLayer {
     let (lo, hi) = (
         [a[0].min(b[0]), a[1].min(b[1])],
         [a[0].max(b[0]), a[1].max(b[1])],
@@ -136,6 +118,37 @@ pub fn path(
     }
 }
 
+/// The ends of a shape dragged from `a` to `b` with the keys of Photoshop: `even` (Shift) — a
+/// square frame, a line at 45°; `centre` (Alt) — from the middle out.
+pub fn ends(
+    kind: ShapeKind,
+    a: [f32; 2],
+    b: [f32; 2],
+    even: bool,
+    centre: bool,
+) -> ([f32; 2], [f32; 2]) {
+    let (mut dx, mut dy) = (b[0] - a[0], b[1] - a[1]);
+    if even && kind == ShapeKind::Line {
+        let len = dx.hypot(dy);
+        let ang =
+            (dy.atan2(dx) / std::f32::consts::FRAC_PI_4).round() * std::f32::consts::FRAC_PI_4;
+        (dx, dy) = (len * ang.cos(), len * ang.sin());
+    } else if even {
+        let m = dx.abs().max(dy.abs());
+        (dx, dy) = (m.copysign(dx), m.copysign(dy));
+    }
+    let from = if centre { [a[0] - dx, a[1] - dy] } else { a };
+    (from, [a[0] + dx, a[1] + dy])
+}
+
+/// The path being dragged now, with the keys held.
+fn dragged(ui: &egui::Ui, s: &Shell) -> Option<PathLayer> {
+    let (a, b) = s.shape_drag?;
+    let m = ui.input(|i| i.modifiers);
+    let (a, b) = ends(s.shape.kind, a, b, m.shift, m.alt);
+    Some(path(&s.shape, a, b, s.color))
+}
+
 fn to_doc(p: Pos2, r: Rect, zoom: f32) -> [f32; 2] {
     [(p.x - r.min.x) / zoom, (p.y - r.min.y) / zoom]
 }
@@ -156,17 +169,29 @@ pub fn tool(ui: &egui::Ui, s: &mut Shell, resp: &egui::Response, r: Rect, zoom: 
         let q = to_doc(p, r, zoom);
         s.shape_drag = Some((q, q));
     }
-    if let (Some((_, b)), Some(p)) = (&mut s.shape_drag, ui.input(|i| i.pointer.hover_pos()))
+    if let (Some((a, b)), Some(p)) = (&mut s.shape_drag, ui.input(|i| i.pointer.hover_pos()))
         && resp.dragged()
     {
+        // Space carries the shape along.
+        if ui.input(|i| i.key_down(egui::Key::Space)) {
+            let d = resp.drag_delta() / zoom;
+            *a = [a[0] + d.x, a[1] + d.y];
+        }
         *b = to_doc(p, r, zoom);
+        let (a, b) = (*a, *b);
+        let m = ui.input(|i| i.modifiers);
+        let (a, b) = ends(s.shape.kind, a, b, m.shift, m.alt);
+        let (w, h) = ((b[0] - a[0]).abs(), (b[1] - a[1]).abs());
+        super::tools::hud(&ui.painter_at(resp.rect), p, format!("{w:.0} × {h:.0} px"));
     }
-    if resp.drag_stopped()
-        && let Some((a, b)) = s.shape_drag.take()
-        && big_enough(a, b, zoom)
-    {
-        let even = ui.input(|i| i.modifiers.shift);
-        let p = path(&s.shape, a, b, even, s.color);
+    if resp.drag_stopped() {
+        let made = dragged(ui, s);
+        let Some((a, b)) = s.shape_drag.take() else {
+            return;
+        };
+        let Some(p) = made.filter(|_| big_enough(a, b, zoom)) else {
+            return;
+        };
         let name = s.tr(s.shape.kind.key());
         s.with_tab(|t| {
             t.add_path(&name, p);
@@ -176,11 +201,9 @@ pub fn tool(ui: &egui::Ui, s: &mut Shell, resp: &egui::Response, r: Rect, zoom: 
 
 /// The outline of the shape being dragged.
 pub fn overlay(ui: &egui::Ui, s: &Shell, painter: &egui::Painter, r: Rect, zoom: f32) {
-    let Some((a, b)) = s.shape_drag else {
+    let Some(p) = dragged(ui, s) else {
         return;
     };
-    let even = ui.input(|i| i.modifiers.shift);
-    let p = path(&s.shape, a, b, even, s.color);
     let mut pts: Vec<Pos2> = p
         .polyline()
         .iter()

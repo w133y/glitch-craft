@@ -17,6 +17,8 @@ pub enum DocError {
     NoMask(LayerId),
     #[error("index out of range")]
     BadIndex,
+    #[error("the picture has another size")]
+    BadSize,
 }
 
 /// A layer mask, 8 bits: 255 — the layer is fully visible, 0 — not visible.

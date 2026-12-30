@@ -1,10 +1,17 @@
 //! Undo/redo: commands with `apply`/`revert` and a history with a limit and a jump to any step.
-use crate::doc::{DocError, Document, Layer, LayerId, Mask};
+use crate::Image;
+use crate::doc::{DocError, Document, Layer, LayerId, LayerKind, Mask};
+use rayon::prelude::*;
 
 pub trait Command: Send {
     fn apply(&mut self, doc: &mut Document) -> Result<(), DocError>;
     fn revert(&mut self, doc: &mut Document) -> Result<(), DocError>;
     fn label(&self) -> String;
+    /// Whether the step changes the document, and not only what is around it (the selection,
+    /// a path being drawn).
+    fn touches_doc(&self) -> bool {
+        true
+    }
 }
 
 /// Insert a layer into group `parent` (`None` — the root) at position `index`.
@@ -225,6 +232,112 @@ fn tile_rect(m: &Mask, tx: u32, ty: u32) -> (u32, u32, u32, u32) {
     (x0, y0, (x0 + TILE).min(m.width), (y0 + TILE).min(m.height))
 }
 
+/// A change of a picture's pixels (a brush stroke) in 64×64 tiles: a stroke on a large photo
+/// does not keep a copy of all of it. The tiles hold the "other" state; apply and revert swap.
+pub struct PixelPatch {
+    /// The picture layer; `None` — the document's own photo.
+    on: Option<LayerId>,
+    size: (u32, u32),
+    tiles: Vec<Tile>,
+    label: String,
+}
+
+/// The bytes of a tile of a picture of the size `(w, h)`, row by row.
+fn tile_rows(
+    (w, h): (u32, u32),
+    tx: u32,
+    ty: u32,
+) -> impl Iterator<Item = std::ops::Range<usize>> + Clone {
+    let (x0, y0) = (tx * TILE, ty * TILE);
+    let (x1, y1) = ((x0 + TILE).min(w), (y0 + TILE).min(h));
+    let at = move |x: u32, y: u32| (y as usize * w as usize + x as usize) * 4;
+    (y0..y1).map(move |y| at(x0, y)..at(x1, y))
+}
+
+impl PixelPatch {
+    /// The tiles where the pictures (of one size) differ, with the content of `other`: undo
+    /// restores it when the document holds `now` (recorded), and applying puts it in (pushed).
+    /// `None` — they are the same.
+    pub fn diff(on: Option<LayerId>, other: &Image, now: &Image, label: &str) -> Option<Self> {
+        let size = other.dimensions();
+        assert_eq!(size, now.dimensions());
+        let (a, b): (&[u8], &[u8]) = (other.as_raw(), now.as_raw());
+        let (across, down) = (size.0.div_ceil(TILE), size.1.div_ceil(TILE));
+        let tiles: Vec<Tile> = (0..down)
+            .into_par_iter()
+            .flat_map_iter(|ty| (0..across).map(move |tx| (tx, ty)))
+            .filter_map(|(tx, ty)| {
+                let rows = tile_rows(size, tx, ty);
+                rows.clone().any(|r| a[r.clone()] != b[r]).then(|| Tile {
+                    tx,
+                    ty,
+                    data: rows.flat_map(|r| a[r].iter().copied()).collect(),
+                })
+            })
+            .collect();
+        (!tiles.is_empty()).then(|| Self {
+            on,
+            size,
+            tiles,
+            label: label.into(),
+        })
+    }
+
+    /// How much memory the pixels take.
+    pub fn bytes(&self) -> usize {
+        self.tiles.iter().map(|t| t.data.len()).sum()
+    }
+}
+
+impl Command for PixelPatch {
+    fn apply(&mut self, doc: &mut Document) -> Result<(), DocError> {
+        let img = match self.on {
+            None => &mut doc.source,
+            Some(id) => match doc.find_mut(id).map(|l| &mut l.kind) {
+                Some(LayerKind::Image(im)) => &mut im.image,
+                _ => return Err(DocError::NoLayer(id)),
+            },
+        };
+        if img.dimensions() != self.size {
+            return Err(DocError::BadSize);
+        }
+        let raw: &mut [u8] = &mut *img;
+        for t in &mut self.tiles {
+            let mut from = 0;
+            for r in tile_rows(self.size, t.tx, t.ty) {
+                let n = r.len();
+                raw[r].swap_with_slice(&mut t.data[from..from + n]);
+                from += n;
+            }
+        }
+        Ok(())
+    }
+    fn revert(&mut self, doc: &mut Document) -> Result<(), DocError> {
+        self.apply(doc)
+    }
+    fn label(&self) -> String {
+        self.label.clone()
+    }
+}
+
+/// The step of a stroke already made on a layer, `None` — it changed nothing. When only the
+/// pixels are different, only they are kept.
+pub fn stroke_step(before: Layer, now: &Layer, label: &str) -> Option<Box<dyn Command>> {
+    if let (LayerKind::Image(a), LayerKind::Image(b)) = (&before.kind, &now.kind)
+        && a.image.dimensions() == b.image.dimensions()
+    {
+        let mut rest = now.clone();
+        if let LayerKind::Image(im) = &mut rest.kind {
+            im.image = a.image.clone();
+        }
+        if rest == before {
+            return PixelPatch::diff(Some(before.id), &a.image, &b.image, label)
+                .map(|p| Box::new(p) as Box<dyn Command>);
+        }
+    }
+    (before != *now).then(|| Box::new(ReplaceLayer::new(before, label)) as Box<dyn Command>)
+}
+
 impl MaskPatch {
     /// For a stroke already applied to the document: the tiles that differ, with the `before` content.
     /// Recorded through `History::record`; undo restores `before`.
@@ -299,12 +412,19 @@ impl Command for Batch {
     fn label(&self) -> String {
         self.label.clone()
     }
+    fn touches_doc(&self) -> bool {
+        self.cmds.iter().any(|c| c.touches_doc())
+    }
 }
 
 pub struct History {
     done: Vec<Box<dyn Command>>,
     undone: Vec<Box<dyn Command>>,
     limit: usize,
+    /// How many steps have ever been recorded.
+    records: u64,
+    /// A step that changes the document was undone or redone (see [`History::take_touched`]).
+    touched: bool,
 }
 
 impl History {
@@ -313,6 +433,30 @@ impl History {
             done: Vec::new(),
             undone: Vec::new(),
             limit: limit.max(1),
+            records: 0,
+            touched: false,
+        }
+    }
+
+    /// Grows with every step recorded (and not with undo): tells whether there are new ones.
+    pub fn records(&self) -> u64 {
+        self.records
+    }
+
+    /// Whether undo, redo or a jump changed the document since the last call.
+    pub fn take_touched(&mut self) -> bool {
+        std::mem::take(&mut self.touched)
+    }
+
+    /// Add an already applied command to the last step: both are undone together, under its
+    /// label (without steps it becomes a step of its own).
+    pub fn attach(&mut self, cmd: Box<dyn Command>) {
+        match self.done.pop() {
+            Some(last) => self.done.push(Box::new(Batch {
+                label: last.label(),
+                cmds: vec![last, cmd],
+            })),
+            None => self.record(cmd),
         }
     }
 
@@ -337,11 +481,23 @@ impl History {
         self.trim();
     }
 
+    /// Forget the oldest steps past the limit. Selections and pen points have a limit of their
+    /// own: drawing a long path does not push the changes of the document out.
     fn trim(&mut self) {
-        if self.done.len() > self.limit {
-            let extra = self.done.len() - self.limit;
-            self.done.drain(..extra);
+        let docs = self.done.iter().filter(|c| c.touches_doc()).count();
+        for _ in self.limit..docs {
+            // With everything before it, made for a document that is no longer reachable.
+            if let Some(i) = self.done.iter().position(|c| c.touches_doc()) {
+                self.done.drain(..=i);
+            }
         }
+        let around = self.done.iter().filter(|c| !c.touches_doc()).count();
+        let mut extra = around.saturating_sub(self.limit);
+        self.done.retain(|c| {
+            let drop = extra > 0 && !c.touches_doc();
+            extra -= drop as usize;
+            !drop
+        });
     }
 
     /// Apply a command and record it.
@@ -354,6 +510,7 @@ impl History {
     /// Record an already applied command (e.g. a mask stroke).
     pub fn record(&mut self, cmd: Box<dyn Command>) {
         self.done.push(cmd);
+        self.records += 1;
         self.undone.clear();
         self.trim();
     }
@@ -374,6 +531,7 @@ impl History {
             self.done.push(c);
             return Err(e);
         }
+        self.touched |= c.touches_doc();
         self.undone.push(c);
         Ok(true)
     }
@@ -386,6 +544,7 @@ impl History {
             self.undone.push(c);
             return Err(e);
         }
+        self.touched |= c.touches_doc();
         self.done.push(c);
         Ok(true)
     }
@@ -470,6 +629,14 @@ mod tests {
             d.clone(),
         );
         check(Box::new(RemoveLayer::new(3)), d.clone());
+        // A patch that puts new pixels in: two tiles of six.
+        let mut dodged = (*d.source).clone();
+        dodged.put_pixel(3, 3, image::Rgba([9, 8, 7, 255]));
+        dodged.put_pixel(129, 69, image::Rgba([9, 8, 7, 255]));
+        let patch = PixelPatch::diff(None, &dodged, &d.source, "Dodge").unwrap();
+        assert_eq!(patch.bytes(), (64 * 64 + 2 * 6) * 4);
+        check(Box::new(patch), d.clone());
+        assert!(PixelPatch::diff(None, &d.source, &d.source, "Dodge").is_none());
         check(Box::new(RemoveLayer::new(2)), d.clone());
         check(Box::new(MoveLayer::new(3, None, 0)), d.clone());
         check(Box::new(MoveLayer::new(1, Some(2), 1)), d.clone());
@@ -567,5 +734,57 @@ mod tests {
         assert!(h.can_redo());
         h.push(Box::new(RemoveLayer::new(1)), &mut d).unwrap();
         assert!(!h.can_redo(), "new command clears redo");
+    }
+
+    /// A step beside the document (a selection).
+    struct Beside;
+
+    impl Command for Beside {
+        fn apply(&mut self, _: &mut Document) -> Result<(), DocError> {
+            Ok(())
+        }
+        fn revert(&mut self, _: &mut Document) -> Result<(), DocError> {
+            Ok(())
+        }
+        fn label(&self) -> String {
+            "Select".into()
+        }
+        fn touches_doc(&self) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn steps_beside_the_document_do_not_push_its_changes_out() {
+        let mut d = doc();
+        let mut h = History::new(3);
+        h.push(Box::new(RemoveLayer::new(1)), &mut d).unwrap();
+        for _ in 0..10 {
+            h.record(Box::new(Beside));
+        }
+        assert_eq!(h.labels(), ["Delete layer", "Select", "Select", "Select"]);
+        assert_eq!(h.records(), 11);
+        h.undo(&mut d).unwrap();
+        assert!(!h.take_touched(), "a selection is not a change");
+        h.jump(0, &mut d).unwrap();
+        assert!(h.take_touched());
+        assert!(!h.take_touched(), "asked once");
+    }
+
+    #[test]
+    fn attached_command_is_undone_with_the_last_step() {
+        let mut d = doc();
+        let before = d.clone();
+        let mut h = History::new(3);
+        h.push(Box::new(RemoveLayer::new(1)), &mut d).unwrap();
+        let mut mv = MoveLayer::new(3, None, 0);
+        mv.apply(&mut d).unwrap();
+        h.attach(Box::new(mv));
+        assert_eq!(h.labels(), ["Delete layer"]);
+        let after = d.clone();
+        h.undo(&mut d).unwrap();
+        assert_eq!(d, before);
+        h.redo(&mut d).unwrap();
+        assert_eq!(d, after);
     }
 }

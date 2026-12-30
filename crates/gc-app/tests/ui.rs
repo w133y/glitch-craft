@@ -24,8 +24,16 @@ fn harness_with(gpu: Option<Arc<gc_gpu::Gpu>>) -> Harness<'static, GlitchApp> {
 
 /// `step_dt` — how many seconds "pass" per frame (a double click needs a small one).
 fn harness_dt(gpu: Option<Arc<gc_gpu::Gpu>>, step_dt: f32) -> Harness<'static, GlitchApp> {
+    harness_sized(gpu, step_dt, egui::vec2(1440.0, 900.0))
+}
+
+fn harness_sized(
+    gpu: Option<Arc<gc_gpu::Gpu>>,
+    step_dt: f32,
+    size: egui::Vec2,
+) -> Harness<'static, GlitchApp> {
     Harness::builder()
-        .with_size(egui::vec2(1440.0, 900.0))
+        .with_size(size)
         .with_step_dt(step_dt)
         .wgpu()
         // egui_dock separators have no accessible names (a third-party widget).
@@ -112,6 +120,14 @@ fn scroll_to(h: &mut Harness<'static, GlitchApp>, label: &str, at: egui::Pos2, m
     use egui_kittest::kittest::Queryable;
     for _ in 0..30 {
         if h.get_by_label(label).rect().bottom() <= max_y {
+            // Scrolling is smooth: until it has stopped, a click would miss.
+            for _ in 0..20 {
+                let was = h.get_by_label(label).rect();
+                h.run_steps(1);
+                if h.get_by_label(label).rect() == was {
+                    break;
+                }
+            }
             return;
         }
         h.event(egui::Event::PointerMoved(at));
@@ -601,6 +617,12 @@ fn an_empty_layer_to_paint_on() {
     assert_eq!(layers(&h), n, "each a step of its own");
 }
 
+fn canvas_rect(h: &Harness<'static, GlitchApp>) -> egui::Rect {
+    h.ctx
+        .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("canvas-rect")))
+        .expect("canvas")
+}
+
 fn click(h: &mut Harness<'static, GlitchApp>, at: egui::Pos2) {
     use egui::{Event, Modifiers, PointerButton};
     h.event(Event::PointerMoved(at));
@@ -615,6 +637,252 @@ fn click(h: &mut Harness<'static, GlitchApp>, at: egui::Pos2) {
         h.run_steps(1);
     }
     h.run_steps(1);
+}
+
+/// The nodes of the path being drawn.
+fn pen_nodes(h: &Harness<'static, GlitchApp>) -> Vec<gc_core::PenNode> {
+    let t = h.state().shell.tab().unwrap();
+    t.pen.as_ref().map_or(Vec::new(), |d| d.nodes.clone())
+}
+
+fn undo_key(h: &mut Harness<'static, GlitchApp>) {
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_steps(2);
+}
+
+fn redo_key(h: &mut Harness<'static, GlitchApp>) {
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Y);
+    h.run_steps(2);
+}
+
+#[test]
+fn undo_takes_pen_points_and_selections_back() {
+    use gc_app::selection::Shape;
+    let mut h = harness();
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    let c = canvas_rect(&h).center();
+    h.state_mut().shell.tool = gc_app::Tool::Pen;
+    let generation = h.state().shell.tab().unwrap().generation;
+    let at = [
+        egui::vec2(-150.0, 90.0),
+        egui::vec2(120.0, 90.0),
+        egui::vec2(60.0, -110.0),
+    ];
+    for p in at {
+        click(&mut h, c + p);
+    }
+    assert_eq!(pen_nodes(&h).len(), 3);
+    // Point by point back and forth.
+    undo_key(&mut h);
+    assert_eq!(pen_nodes(&h).len(), 2);
+    undo_key(&mut h);
+    assert_eq!(pen_nodes(&h).len(), 1);
+    redo_key(&mut h);
+    redo_key(&mut h);
+    assert_eq!(pen_nodes(&h).len(), 3);
+    redo_key(&mut h);
+    assert_eq!(pen_nodes(&h).len(), 3, "nothing more to redo");
+    // A closed path is opened again by undo.
+    click(&mut h, c + at[0]);
+    let sel = |h: &Harness<'static, GlitchApp>| h.state().shell.tab().unwrap().selection.clone();
+    assert!(matches!(sel(&h).unwrap().shape, Shape::Pen { .. }));
+    undo_key(&mut h);
+    assert!(sel(&h).is_none());
+    assert_eq!(pen_nodes(&h).len(), 3);
+    redo_key(&mut h);
+    assert!(sel(&h).is_some() && pen_nodes(&h).is_empty());
+    // Esc drops a draft, undo brings it back (and the pen with it).
+    click(&mut h, c + egui::vec2(-300.0, -200.0));
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert!(pen_nodes(&h).is_empty());
+    h.state_mut().shell.tool = gc_app::Tool::Move;
+    undo_key(&mut h);
+    assert_eq!(pen_nodes(&h).len(), 1);
+    assert_eq!(h.state().shell.tool, gc_app::Tool::Pen);
+    undo_key(&mut h);
+    // All of it left the document alone.
+    let t = h.state().shell.tab().unwrap();
+    assert_eq!(t.generation, generation);
+    assert!(!t.history.labels().is_empty());
+
+    // An effect takes the selection as its mask: one step, undo returns both.
+    let steps = t.history.position();
+    h.state_mut().shell.with_tab(|t| {
+        t.apply_effect("bayer-matrix");
+    });
+    h.run_steps(2);
+    let t = h.state().shell.tab().unwrap();
+    assert_eq!(t.history.position(), steps + 1);
+    assert!(t.selection.is_none());
+    let layers = t.doc.layers.len();
+    undo_key(&mut h);
+    let t = h.state().shell.tab().unwrap();
+    assert_eq!(t.doc.layers.len(), layers - 1);
+    assert!(matches!(
+        t.selection.as_ref().unwrap().shape,
+        Shape::Pen { .. }
+    ));
+
+    // A marquee and deselecting are steps too (begun beside the selection: inside it a drag
+    // moves the outline).
+    h.state_mut().shell.tool = gc_app::Tool::RectSelect;
+    let beside = c + egui::vec2(170.0, -60.0);
+    drag(&mut h, beside, beside + egui::vec2(90.0, 70.0));
+    assert!(matches!(sel(&h).unwrap().shape, Shape::Rect { .. }));
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::D);
+    h.run_steps(2);
+    assert!(sel(&h).is_none());
+    undo_key(&mut h);
+    assert!(matches!(sel(&h).unwrap().shape, Shape::Rect { .. }));
+    undo_key(&mut h);
+    assert!(matches!(sel(&h).unwrap().shape, Shape::Pen { .. }));
+    let labels = h.state().shell.tab().unwrap().history.labels();
+    for l in &labels {
+        let key = gc_app::state::history_key(l);
+        assert_ne!(h.state().shell.tr(&key), key, "{l} is translated");
+    }
+}
+
+/// Drag with a key held: it goes down after the press.
+fn drag_with_key(
+    h: &mut Harness<'static, GlitchApp>,
+    m: egui::Modifiers,
+    from: egui::Pos2,
+    to: egui::Pos2,
+) {
+    use egui::{Event, Modifiers, PointerButton};
+    h.event(Event::PointerMoved(from));
+    h.run_steps(1);
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    h.event(button(from, true));
+    h.run_steps(1);
+    h.event(Event::ModifiersChanged(m));
+    for i in 1..=5 {
+        h.event(Event::PointerMoved(from + (to - from) * (i as f32 / 5.0)));
+        h.run_steps(1);
+    }
+    h.event(button(to, false));
+    h.event(Event::ModifiersChanged(Modifiers::NONE));
+    h.run_steps(2);
+}
+
+#[test]
+fn pen_moves_adds_removes_and_converts_nodes() {
+    let mut h = harness();
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    let c = canvas_rect(&h).center();
+    let z = h.state().shell.tab().unwrap().view.zoom;
+    h.state_mut().shell.tool = gc_app::Tool::Pen;
+    let (a, b) = (c + egui::vec2(-160.0, 60.0), c + egui::vec2(140.0, 60.0));
+    let d = c + egui::vec2(140.0, -120.0);
+    for p in [a, b, d] {
+        click(&mut h, p);
+    }
+    // Ctrl moves a node while the path is still being drawn.
+    let to = b + egui::vec2(40.0, 20.0);
+    drag_mod(&mut h, egui::Modifiers::COMMAND, b, to);
+    let n = pen_nodes(&h);
+    assert_eq!(n.len(), 3);
+    let on_screen = |h: &Harness<'static, GlitchApp>, p: [f32; 2]| doc_to_screen(h, p);
+    assert!((on_screen(&h, n[1].p) - to).length() < 1.5, "{:?}", n[1]);
+    undo_key(&mut h);
+    assert!((on_screen(&h, pen_nodes(&h)[1].p) - b).length() < 1.5);
+    // A click on a line adds a node there, a drag from a line pulls its handles too.
+    let mid = a + (b - a) * 0.4;
+    click(&mut h, mid);
+    let n = pen_nodes(&h);
+    assert_eq!(n.len(), 4);
+    assert!((on_screen(&h, n[1].p) - mid).length() < 1.5 && n[1].is_corner());
+    // A click on a node in the middle removes it.
+    click(&mut h, mid);
+    assert_eq!(pen_nodes(&h).len(), 3);
+    // Alt + click: a corner becomes smooth and back.
+    let alt_click = |h: &mut Harness<'static, GlitchApp>, p| {
+        h.event(egui::Event::ModifiersChanged(egui::Modifiers::ALT));
+        click(h, p);
+        h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+        h.run_steps(1);
+    };
+    alt_click(&mut h, b);
+    assert!(pen_nodes(&h)[1].is_smooth());
+    snap(&mut h, "35b-pen-draft");
+    alt_click(&mut h, b);
+    assert!(pen_nodes(&h)[1].is_corner());
+    // Shift: the new node goes every 45° from the last one.
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::SHIFT));
+    click(&mut h, d + egui::vec2(-100.0, 9.0));
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+    h.run_steps(1);
+    let n = pen_nodes(&h);
+    assert_eq!(n.len(), 4);
+    assert!((n[3].p[1] - n[2].p[1]).abs() < 0.01, "{n:?}");
+    // Alt during the drag of a new node: only the outgoing handle goes on.
+    let e = c + egui::vec2(-60.0, -170.0);
+    drag_with_key(&mut h, egui::Modifiers::ALT, e, e + egui::vec2(0.0, -50.0));
+    let n = *pen_nodes(&h).last().unwrap();
+    assert!(
+        (n.h_out[1] * z + 50.0).abs() < 2.0 && n.h_in == [0.0; 2],
+        "{n:?}"
+    );
+    // Ctrl + drag bends a line.
+    let before = pen_nodes(&h);
+    let mid = a + (b - a) * 0.5;
+    drag_mod(
+        &mut h,
+        egui::Modifiers::COMMAND,
+        mid,
+        mid + egui::vec2(0.0, 40.0),
+    );
+    let after = pen_nodes(&h);
+    assert_eq!(before.len(), after.len());
+    assert!(after[0].h_out[1] > 0.0 && after[1].h_in[1] > 0.0);
+    undo_key(&mut h);
+    assert_eq!(pen_nodes(&h), before);
+
+    // An open path layer is drawn further from its end and closed.
+    assert!(gc_app::ui::pen::to_layer(&mut h.state_mut().shell));
+    h.run_steps(2);
+    let path = |h: &Harness<'static, GlitchApp>| {
+        let t = h.state().shell.tab().unwrap();
+        match &t.doc.find(t.selected.unwrap()).unwrap().kind {
+            gc_core::LayerKind::Path(p) => p.clone(),
+            _ => panic!("a path layer"),
+        }
+    };
+    let open = path(&h);
+    assert!(!open.closed);
+    let end = on_screen(&h, open.nodes.last().unwrap().p);
+    click(&mut h, end);
+    assert_eq!(pen_nodes(&h).len(), open.nodes.len());
+    click(&mut h, c + egui::vec2(-220.0, -60.0));
+    assert_eq!(
+        path(&h).nodes.len(),
+        open.nodes.len(),
+        "not yet in the layer"
+    );
+    click(&mut h, a);
+    let done = path(&h);
+    assert!(done.closed && done.nodes.len() == open.nodes.len() + 1);
+    assert!(pen_nodes(&h).is_empty());
+    undo_key(&mut h);
+    assert!(!path(&h).closed);
+    assert_eq!(pen_nodes(&h).len(), open.nodes.len() + 1);
+    // The right-click menu names what is under the pointer.
+    use egui_kittest::kittest::Queryable;
+    right_click_at(&mut h, b);
+    let remove = h.state().shell.tr("pen-node-remove");
+    snap(&mut h, "35c-pen-menu");
+    h.get_by_label_contains(&remove).click();
+    h.run_steps(2);
+    assert_eq!(pen_nodes(&h).len(), open.nodes.len());
 }
 
 #[test]
@@ -643,15 +911,15 @@ fn pen_path_masks_new_effect() {
     click(&mut h, c + egui::vec2(220.0, -100.0));
     h.key_press(egui::Key::Backspace);
     h.run_steps(1);
-    assert_eq!(h.state().shell.pen.as_ref().unwrap().nodes.len(), 4);
+    assert_eq!(pen_nodes(&h).len(), 4);
     // Delete with a draft removes a point, not the layer.
     let layers = h.state().shell.tab().unwrap().doc.layers.len();
     h.key_press(egui::Key::Delete);
     h.run_steps(1);
-    assert_eq!(h.state().shell.pen.as_ref().unwrap().nodes.len(), 3);
+    assert_eq!(pen_nodes(&h).len(), 3);
     // A click on the first node closes the path into a selection.
     click(&mut h, c + egui::vec2(-120.0, 90.0));
-    assert!(h.state().shell.pen.is_none());
+    assert!(pen_nodes(&h).is_empty());
     let tab = h.state().shell.tab().unwrap();
     assert_eq!(tab.doc.layers.len(), layers);
     let Some(sel) = tab.selection.clone() else {
@@ -5521,4 +5789,925 @@ fn about_shows_the_version_and_links_that_open_only_on_a_click() {
     }
     let links = &gc_app::links::LINKS;
     assert_eq!(links.kofi, "https://ko-fi.com/w1z4rdd");
+}
+
+/// Press a button at `from` with keys held, go to `to` in steps and stay there pressed.
+fn hold_drag(
+    h: &mut Harness<'static, GlitchApp>,
+    button: egui::PointerButton,
+    m: egui::Modifiers,
+    from: egui::Pos2,
+    to: egui::Pos2,
+) {
+    use egui::Event;
+    h.event(Event::ModifiersChanged(m));
+    h.event(Event::PointerMoved(from));
+    h.run_steps(1);
+    h.event(Event::PointerButton {
+        pos: from,
+        button,
+        pressed: true,
+        modifiers: m,
+    });
+    h.run_steps(1);
+    for i in 1..=6 {
+        h.event(Event::PointerMoved(from + (to - from) * (i as f32 / 6.0)));
+        h.run_steps(1);
+    }
+}
+
+fn let_go(h: &mut Harness<'static, GlitchApp>, button: egui::PointerButton, at: egui::Pos2) {
+    h.event(egui::Event::PointerButton {
+        pos: at,
+        button,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+    h.run_steps(2);
+}
+
+/// Dodge, burn and liquify on the document's own photo, one undoable step each; the options
+/// bar, the brush menu and the brush changed with Alt and the right button.
+#[test]
+fn retouching_tools_and_the_brush_by_mouse() {
+    use egui::{Key, Modifiers, PointerButton};
+    use egui_kittest::kittest::Queryable;
+    use gc_app::Tool;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    let c = canvas_rect(&h).center();
+    let z = h.state().shell.tab().unwrap().view.zoom;
+    let made = h.state().shell.tab().unwrap().history.labels().len();
+    let photo = |h: &Harness<'static, GlitchApp>| h.state().shell.tab().unwrap().doc.source.clone();
+    let before = photo(&h);
+    // O — dodge, O again — burn.
+    h.key_press(Key::O);
+    h.run_steps(1);
+    assert_eq!(h.state().shell.tool, Tool::Dodge);
+    h.state_mut().shell.tone.size = 90.0;
+    drag(&mut h, c - egui::vec2(80.0, 0.0), c + egui::vec2(80.0, 0.0));
+    h.run_steps(2);
+    let lighter = photo(&h);
+    let sum = |i: &Image| {
+        i.pixels()
+            .map(|p| p.0[..3].iter().map(|&v| v as u64).sum::<u64>())
+            .sum::<u64>()
+    };
+    assert!(sum(&lighter) > sum(&before));
+    h.key_press(Key::O);
+    h.run_steps(1);
+    assert_eq!(h.state().shell.tool, Tool::Burn);
+    snap(&mut h, "70-burn");
+    drag(
+        &mut h,
+        c - egui::vec2(80.0, 60.0),
+        c + egui::vec2(80.0, 60.0),
+    );
+    h.run_steps(2);
+    assert!(sum(&photo(&h)) < sum(&lighter));
+    // Liquify, then back step by step.
+    h.key_press(Key::R);
+    h.run_steps(1);
+    h.state_mut().shell.warp.size = 240.0;
+    drag(&mut h, c, c + egui::vec2(60.0, -30.0));
+    settle(&mut h);
+    let labels = h.state().shell.tab().unwrap().history.labels();
+    assert_eq!(labels[made..], ["Dodge", "Burn", "Liquify"]);
+    for l in &labels {
+        let key = gc_app::state::history_key(l);
+        assert_ne!(h.state().shell.tr(&key), key, "{l} is translated");
+    }
+    snap(&mut h, "71-liquify");
+    h.get_by_label("Reset").click();
+    h.run_steps(2);
+    for _ in 0..4 {
+        undo_key(&mut h);
+    }
+    assert!(*photo(&h) == *before);
+    // Alt and the right button: the edge of the brush follows the pointer, down is harder.
+    h.state_mut().shell.tool = Tool::Paint;
+    h.state_mut().shell.paint_brush.size = 40.0;
+    h.state_mut().shell.paint_brush.hardness = 0.2;
+    let to = c + egui::vec2(50.0, 68.0);
+    hold_drag(&mut h, PointerButton::Secondary, Modifiers::ALT, c, to);
+    let b = h.state().shell.paint_brush;
+    assert!((b.size - (40.0 + 100.0 / z)).abs() < 2.0, "{b:?}");
+    assert!((b.hardness - 0.6).abs() < 0.02, "{b:?}");
+    snap(&mut h, "72-brush-resize");
+    let_go(&mut h, PointerButton::Secondary, to);
+    assert!(h.state().shell.brush_resize.is_none());
+    assert!(
+        h.query_by_label("Layer and selection").is_none(),
+        "no menu after a drag"
+    );
+    // A plain right click: the sliders.
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: c,
+            button: PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        h.run_steps(1);
+    }
+    h.run_steps(2);
+    h.get_by_label_contains("Layer and selection");
+    snap(&mut h, "73-brush-menu");
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    // Digits: the opacity of the brush, not of a layer.
+    h.key_press(Key::Num3);
+    h.run_steps(1);
+    assert_eq!(h.state().shell.paint_brush.opacity, 0.3);
+    let t = h.state().shell.tab().unwrap();
+    assert_eq!(
+        t.doc.layers.last().unwrap().opacity,
+        0.35,
+        "layers keep theirs"
+    );
+}
+
+/// Colours: Alt picks one while painting, X swaps the two, D — black and white.
+#[test]
+fn colours_by_keys_and_alt() {
+    use egui::{Key, Modifiers, PointerButton};
+    use gc_app::Tool;
+    use gc_palette::Rgb;
+    let mut h = harness();
+    let img = Image::from_pixel(400, 300, image::Rgba([12, 200, 90, 255]));
+    h.state_mut()
+        .shell
+        .add_tab(DocTab::new(Document::new(img), "green.png"));
+    settle(&mut h);
+    let c = canvas_rect(&h).center();
+    h.state_mut().shell.tool = Tool::Paint;
+    h.state_mut().shell.color = Rgb(250, 10, 10);
+    h.state_mut().shell.color_back = Rgb(1, 2, 3);
+    hold_drag(
+        &mut h,
+        PointerButton::Primary,
+        Modifiers::ALT,
+        c,
+        c + egui::vec2(30.0, 0.0),
+    );
+    assert_eq!(h.state().shell.tool, Tool::Paint, "only for a moment");
+    snap(&mut h, "74-alt-picker");
+    let_go(&mut h, PointerButton::Primary, c);
+    assert_eq!(h.state().shell.color, Rgb(12, 200, 90));
+    assert!(
+        h.state().shell.tab().unwrap().doc.layers.is_empty(),
+        "nothing painted"
+    );
+    h.key_press(Key::X);
+    h.run_steps(1);
+    assert_eq!(h.state().shell.color, Rgb(1, 2, 3));
+    assert_eq!(h.state().shell.color_back, Rgb(12, 200, 90));
+    h.key_press(Key::D);
+    h.run_steps(1);
+    assert_eq!(h.state().shell.color, Rgb(0, 0, 0));
+    assert_eq!(h.state().shell.color_back, Rgb(255, 255, 255));
+}
+
+/// The Move tool picks layers by a click, drags with Shift along an axis and with Alt a copy;
+/// Ctrl borrows it from another tool.
+#[test]
+fn move_tool_picks_copies_and_keeps_to_an_axis() {
+    use egui::{Modifiers, PointerButton};
+    use gc_app::Tool;
+    let mut h = harness();
+    h.state_mut().shell.add_tab(sample_tab());
+    let (mut a, mut b) = (0, 0);
+    h.state_mut().shell.with_tab(|t| {
+        let pic = |c: [u8; 3]| Image::from_pixel(60, 60, image::Rgba([c[0], c[1], c[2], 255]));
+        a = t.place_image(pic([240, 60, 60]), "a");
+        b = t.place_image(pic([60, 60, 240]), "b");
+        for (id, x) in [(a, 40), (b, 200)] {
+            if let Some(gc_core::LayerKind::Image(im)) = t.doc.find_mut(id).map(|l| &mut l.kind) {
+                (im.x, im.y) = (x, 60);
+            }
+        }
+        t.changed();
+    });
+    settle(&mut h);
+    h.state_mut().shell.guides.snap = false;
+    let at = |h: &Harness<'static, GlitchApp>, id| {
+        let t = h.state().shell.tab().unwrap();
+        match &t.doc.find(id).unwrap().kind {
+            gc_core::LayerKind::Image(im) => (im.x, im.y),
+            _ => panic!("a picture"),
+        }
+    };
+    let (pa, pb) = (
+        doc_to_screen(&h, [70.0, 90.0]),
+        doc_to_screen(&h, [230.0, 90.0]),
+    );
+    let z = h.state().shell.tab().unwrap().view.zoom;
+    let selected = |h: &Harness<'static, GlitchApp>| h.state().shell.tab().unwrap().selected;
+    assert_eq!(selected(&h), Some(b));
+    click(&mut h, pa);
+    assert_eq!(selected(&h), Some(a), "a click picks");
+    // Pressed on the other one: it is picked and dragged at once.
+    drag(&mut h, pb, pb + egui::vec2(0.0, 40.0 * z));
+    assert_eq!(selected(&h), Some(b));
+    assert_eq!(at(&h, b), (200, 100));
+    // Shift: along the longer way only.
+    let pb = pb + egui::vec2(0.0, 40.0 * z);
+    drag_with_key(
+        &mut h,
+        Modifiers::SHIFT,
+        pb,
+        pb + egui::vec2(30.0 * z, 8.0 * z),
+    );
+    assert_eq!(at(&h, b), (230, 100));
+    // Alt: a copy, one step.
+    let n = h.state().shell.tab().unwrap().history.labels().len();
+    let layers = h.state().shell.tab().unwrap().doc.layers.len();
+    drag_mod(&mut h, Modifiers::ALT, pa, pa + egui::vec2(0.0, 80.0 * z));
+    let t = h.state().shell.tab().unwrap();
+    assert_eq!(t.doc.layers.len(), layers + 1);
+    assert_eq!(t.history.labels().len(), n + 1);
+    let copy = t.selected.unwrap();
+    assert_eq!((at(&h, a), at(&h, copy)), ((40, 60), (40, 140)));
+    // Ctrl with the brush in hand: the Move tool for the time of the drag.
+    h.state_mut().shell.tool = Tool::Paint;
+    let from = doc_to_screen(&h, [70.0, 170.0]);
+    let to = from + egui::vec2(20.0 * z, 0.0);
+    hold_drag(&mut h, PointerButton::Primary, Modifiers::COMMAND, from, to);
+    snap(&mut h, "75-ctrl-move");
+    let_go(&mut h, PointerButton::Primary, to);
+    assert_eq!(at(&h, copy), (60, 140));
+    assert_eq!(h.state().shell.tool, Tool::Paint);
+}
+
+/// Dragging inside a selection moves its outline; the arrows too; Shift makes a square, Alt
+/// goes from the centre.
+#[test]
+fn marquee_like_in_photoshop() {
+    use egui::{Key, Modifiers};
+    use gc_app::Tool;
+    let mut h = harness();
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    let c = canvas_rect(&h).center();
+    let z = h.state().shell.tab().unwrap().view.zoom;
+    h.state_mut().shell.tool = Tool::RectSelect;
+    let bounds = |h: &Harness<'static, GlitchApp>| {
+        h.state().shell.tab().unwrap().selection_bounds().unwrap()
+    };
+    drag_with_key(&mut h, Modifiers::SHIFT, c, c + egui::vec2(80.0, 30.0));
+    let (x, y, w, hh) = bounds(&h);
+    assert!(
+        w.abs_diff(hh) <= 1 && (w as f32 - 80.0 / z).abs() < 3.0,
+        "{w}×{hh}"
+    );
+    // Inside it: the outline goes along, the size stays.
+    drag(
+        &mut h,
+        c + egui::vec2(20.0, 20.0),
+        c + egui::vec2(20.0 - 50.0, 20.0 + 25.0),
+    );
+    let (x1, y1, w1, h1) = bounds(&h);
+    assert_eq!((w1, h1), (w, hh));
+    assert!(
+        (x as f32 - x1 as f32 - 50.0 / z).abs() < 2.0
+            && (y1 as f32 - y as f32 - 25.0 / z).abs() < 2.0
+    );
+    h.key_press(Key::ArrowRight);
+    h.run_steps(2);
+    assert_eq!(bounds(&h).0, x1 + 1);
+    undo_key(&mut h);
+    assert_eq!(bounds(&h).0, x1);
+    undo_key(&mut h);
+    assert_eq!(bounds(&h).0, x);
+    // From the centre: as far on the other side.
+    h.state_mut().shell.deselect();
+    drag_with_key(&mut h, Modifiers::ALT, c, c + egui::vec2(60.0, 40.0));
+    let (_, _, w, hh) = bounds(&h);
+    assert!(
+        (w as f32 - 120.0 / z).abs() < 3.0 && (hh as f32 - 80.0 / z).abs() < 3.0,
+        "{w}×{hh}"
+    );
+}
+
+/// Zoom: dragging right zooms in around the press; Ctrl + Space borrows the tool.
+#[test]
+fn zoom_by_dragging() {
+    use egui::{Modifiers, PointerButton};
+    use gc_app::Tool;
+    let mut h = harness();
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    let c = canvas_rect(&h).center() + egui::vec2(50.0, 20.0);
+    let zoom = |h: &Harness<'static, GlitchApp>| h.state().shell.tab().unwrap().view.zoom;
+    h.state_mut().shell.tool = Tool::Zoom;
+    let z = zoom(&h);
+    let p =
+        h.state()
+            .shell
+            .tab()
+            .unwrap()
+            .view
+            .to_image(c, canvas_rect(&h), egui::vec2(480.0, 320.0));
+    drag(&mut h, c, c + egui::vec2(110.0, 0.0));
+    assert!(
+        (zoom(&h) / z - std::f32::consts::E).abs() < 0.2,
+        "{}",
+        zoom(&h) / z
+    );
+    let q =
+        h.state()
+            .shell
+            .tab()
+            .unwrap()
+            .view
+            .to_image(c, canvas_rect(&h), egui::vec2(480.0, 320.0));
+    assert!((p - q).length() < 1.0, "{p:?} {q:?}");
+    drag(&mut h, c, c - egui::vec2(110.0, 0.0));
+    assert!((zoom(&h) / z - 1.0).abs() < 0.1);
+    // Ctrl + Space with the brush: nothing is painted.
+    let layers = h.state().shell.tab().unwrap().doc.layers.len();
+    h.state_mut().shell.tool = Tool::Paint;
+    h.key_down_modifiers(Modifiers::COMMAND, egui::Key::Space);
+    hold_drag(
+        &mut h,
+        PointerButton::Primary,
+        Modifiers::COMMAND,
+        c,
+        c + egui::vec2(60.0, 0.0),
+    );
+    let_go(&mut h, PointerButton::Primary, c);
+    h.key_up_modifiers(Modifiers::NONE, egui::Key::Space);
+    h.run_steps(2);
+    assert!(zoom(&h) > z * 1.3);
+    assert_eq!(h.state().shell.tab().unwrap().doc.layers.len(), layers);
+}
+
+fn right_click(h: &mut Harness<'static, GlitchApp>, at: egui::Pos2) {
+    h.event(egui::Event::PointerMoved(at));
+    h.run_steps(1);
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.run_steps(1);
+    }
+    h.run_steps(2);
+}
+
+/// The bars are hidden with a right click, come back from the "Window" menu, are dragged over
+/// the canvas and back to an edge.
+#[test]
+fn bars_hide_pin_and_come_back() {
+    use egui_kittest::kittest::Queryable;
+    use gc_app::ui::panels::{Bar, Place};
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    let bar = |h: &Harness<'static, GlitchApp>, b| *h.state().shell.prefs.bars.at(b);
+    // A right click on the options bar.
+    right_click(&mut h, egui::pos2(900.0, 52.0));
+    snap(&mut h, "80-bar-menu");
+    h.get_by_label_contains("Hide “Tool options”").click();
+    h.run_steps(3);
+    assert!(!bar(&h, Bar::Options).shown);
+    assert!(h.query_by_label_contains("Fit on screen").is_none());
+    let said = h.state().shell.message.as_ref().unwrap().text.clone();
+    assert!(said.contains("Tool options"), "{said}");
+    // Back from the "Window" menu.
+    h.get_by_label("Window").click();
+    h.run_steps(3);
+    snap(&mut h, "81-window-menu");
+    h.get_by_label("Tool options").click();
+    h.run_steps(3);
+    assert!(bar(&h, Bar::Options).shown);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    // The tools: torn off by the grip and left over the canvas.
+    let grip = h.get_by_label_contains("panel-tools").rect().center();
+    let to = canvas_rect(&h).left_top() + egui::vec2(160.0, 60.0);
+    drag(&mut h, grip, to);
+    h.run_steps(3);
+    assert_eq!(bar(&h, Bar::Tools).place, Place::Over);
+    settle(&mut h);
+    snap(&mut h, "82-tools-over");
+    // Its buttons work there and nothing reaches the canvas below.
+    let layers = h.state().shell.tab().unwrap().doc.layers.len();
+    h.state_mut().shell.tool = gc_app::Tool::Paint;
+    h.run_steps(2);
+    let crop = h.get_by_label(gc_app::ui::icons::CROP).rect().center();
+    assert!(canvas_rect(&h).contains(crop));
+    click(&mut h, crop);
+    assert_eq!(h.state().shell.tool, gc_app::Tool::Crop);
+    assert_eq!(h.state().shell.tab().unwrap().doc.layers.len(), layers);
+    h.state_mut().shell.tool = gc_app::Tool::Move;
+    h.run_steps(2);
+    // To the right edge, then to the left one from the menu.
+    let grip = h.get_by_label_contains("panel-tools").rect().center();
+    drag(&mut h, grip, egui::pos2(1425.0, 400.0));
+    h.run_steps(2);
+    assert_eq!(bar(&h, Bar::Tools).place, Place::Right);
+    snap(&mut h, "83-tools-right");
+    let grip = h.get_by_label_contains("panel-tools").rect().center();
+    right_click(&mut h, grip);
+    h.get_by_label_contains("On the left").click();
+    h.run_steps(3);
+    assert_eq!(bar(&h, Bar::Tools).place, Place::Left);
+    // A right click on a tool: its group and the panel's own items.
+    let crop = h.get_by_label(gc_app::ui::icons::CROP).rect().center();
+    right_click(&mut h, crop);
+    snap(&mut h, "84-tool-flyout");
+    h.get_by_label_contains("Hide “Tools”").click();
+    h.run_steps(3);
+    assert!(!bar(&h, Bar::Tools).shown);
+    // The status bar.
+    right_click(&mut h, egui::pos2(700.0, 878.0));
+    h.get_by_label_contains("Hide “Status bar”").click();
+    h.run_steps(3);
+    assert!(!bar(&h, Bar::Status).shown);
+    settle(&mut h);
+    snap(&mut h, "85-bars-hidden");
+    // Resetting the layout brings everything back.
+    h.state_mut().shell.workspace = Some(gc_app::ui::Workspace::Standard);
+    h.run_steps(3);
+    assert_eq!(h.state().shell.prefs.bars, Default::default());
+}
+
+/// Dock panels: pinned over the canvas and put back from the tab's right-click menu, hidden
+/// there or by a right click on the panel itself.
+#[test]
+fn panels_pin_over_the_canvas_and_hide() {
+    use egui_kittest::kittest::Queryable;
+    use gc_app::ui::{Panel, panels};
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    let tab = |h: &Harness<'static, GlitchApp>, name: &str| {
+        h.get_all_by_label(name)
+            .map(|n| n.rect())
+            .rfind(|r| r.height() < 40.0)
+            .unwrap()
+            .center()
+    };
+    let at = tab(&h, "Layers");
+    right_click(&mut h, at);
+    snap(&mut h, "86-panel-menu");
+    h.get_by_label_contains("Pin over the canvas").click();
+    h.run_steps(4);
+    assert!(panels::is_floating(&h.state().dock, Panel::Layers));
+    settle(&mut h);
+    snap(&mut h, "87-layers-over");
+    let r = panels::windows(&h.state().dock, &h.ctx)[0].1;
+    assert!(canvas_rect(&h).expand(2.0).contains_rect(r), "{r:?}");
+    // Moved by its tab strip; hidden and shown again — in the same place.
+    let strip = egui::pos2(r.center().x + 20.0, r.top() + 14.0);
+    drag(&mut h, strip, strip + egui::vec2(-300.0, 120.0));
+    h.run_steps(2);
+    let moved = panels::windows(&h.state().dock, &h.ctx)[0].1;
+    assert!(
+        (moved.min - r.min - egui::vec2(-300.0, 120.0)).length() < 12.0,
+        "{moved:?}"
+    );
+    let at = tab(&h, "Layers");
+    right_click(&mut h, at);
+    h.get_by_label_contains("Hide “Layers”").click();
+    h.run_steps(3);
+    assert!(!h.state().shell.open_panels.contains(&Panel::Layers));
+    h.state_mut().shell.toggle_panel = Some(Panel::Layers);
+    h.run_steps(4);
+    assert!(panels::is_floating(&h.state().dock, Panel::Layers));
+    let back = panels::windows(&h.state().dock, &h.ctx)[0].1;
+    assert!((back.min - moved.min).length() < 2.0, "{back:?} {moved:?}");
+    // Back among the panels.
+    let at = tab(&h, "Layers");
+    right_click(&mut h, at);
+    h.get_by_label_contains("Put back").click();
+    h.run_steps(3);
+    assert!(!panels::is_floating(&h.state().dock, Panel::Layers));
+    // The empty place of a panel.
+    let at = tab(&h, "History");
+    click(&mut h, at);
+    h.run_steps(2);
+    right_click(&mut h, at + egui::vec2(0.0, 230.0));
+    snap(&mut h, "88-panel-body-menu");
+    h.get_by_label_contains("Hide “History”").click();
+    h.run_steps(3);
+    assert!(!h.state().shell.open_panels.contains(&Panel::History));
+    // A tab dragged onto the canvas is pinned there.
+    let at = tab(&h, "Layers");
+    let c = canvas_rect(&h).center();
+    drag(&mut h, at, c);
+    h.run_steps(4);
+    assert!(panels::is_floating(&h.state().dock, Panel::Layers));
+    settle(&mut h);
+    snap(&mut h, "89-dropped-on-canvas");
+    let mut tabs: Vec<Panel> = h.state().dock.iter_all_tabs().map(|(_, p)| *p).collect();
+    tabs.sort_by_key(|p| *p as u8);
+    assert_eq!(tabs, [Panel::Canvas, Panel::Inspector, Panel::Layers]);
+}
+
+/// Tab leaves only the canvas, Shift+Tab — with the bars, ` — the panel under the pointer.
+#[test]
+fn only_the_canvas() {
+    use egui::{Key, Modifiers};
+    use gc_app::ui::{Panel, panels::Solo};
+    let mut h = harness();
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    let usual = canvas_rect(&h);
+    h.key_press(Key::Tab);
+    h.run_steps(3);
+    let solo = |h: &Harness<'static, GlitchApp>| h.state().shell.solo;
+    assert_eq!(
+        solo(&h),
+        Some(Solo {
+            panel: Panel::Canvas,
+            bars: false
+        })
+    );
+    assert!(canvas_rect(&h).width() > 1400.0);
+    settle(&mut h);
+    snap(&mut h, "90-only-canvas");
+    h.key_press(Key::Tab);
+    h.run_steps(3);
+    assert_eq!(solo(&h), None);
+    assert_eq!(canvas_rect(&h), usual);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
+    h.run_steps(3);
+    assert!(solo(&h).unwrap().bars);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
+    h.run_steps(2);
+    // The Inspector in all the room.
+    h.event(egui::Event::PointerMoved(egui::pos2(1240.0, 300.0)));
+    h.run_steps(1);
+    h.key_press(Key::Backtick);
+    h.run_steps(3);
+    assert_eq!(solo(&h).unwrap().panel, Panel::Inspector);
+    snap(&mut h, "91-only-inspector");
+    h.key_press(Key::Backtick);
+    h.run_steps(2);
+    assert_eq!(solo(&h), None);
+}
+
+/// Small windows: the tools take more columns and stay above the status bar, nothing on the
+/// options bar covers anything else, in both languages.
+#[test]
+fn small_windows() {
+    use egui_kittest::kittest::Queryable;
+    use gc_app::Tool;
+    for (w, height) in [(1280.0, 720.0), (1000.0, 620.0), (820.0, 520.0)] {
+        let mut h = harness_sized(None, 0.25, egui::vec2(w, height));
+        h.state_mut().shell.add_tab(sample_tab());
+        for lang in [Lang::Uk, Lang::En] {
+            h.state_mut().shell.set_lang(lang);
+            for tool in Tool::ALL {
+                h.state_mut().shell.tool = tool;
+                h.run_steps(4);
+                if [Tool::Move, Tool::Pen, Tool::Liquify].contains(&tool) && lang == Lang::Uk {
+                    settle(&mut h);
+                    snap(&mut h, &format!("92-small-{w}-{tool:?}"));
+                }
+                // Buttons on the options bar.
+                let mut on_bar: Vec<egui::Rect> = h
+                    .get_all_by_role(egui::accesskit::Role::Button)
+                    .map(|n| n.rect())
+                    .filter(|r| r.center().y > 42.0 && r.center().y < 64.0)
+                    .collect();
+                on_bar.sort_by(|a, b| a.left().total_cmp(&b.left()));
+                let right = h.get_by_label_contains(gc_app::ui::icons::LIBRARY).rect();
+                assert!(right.right() < w, "{right:?}");
+                // (options that are scrolled reach under it, cut off)
+                let id = egui::Id::unique("options-widths");
+                let widths: [f32; 5] = h.ctx.data(|d| d.get_temp(id)).unwrap();
+                if widths[0] + widths[4] > w - 40.0 {
+                    continue;
+                }
+                for r in on_bar {
+                    let over = r.intersect(right);
+                    assert!(
+                        r == right || r.right() > right.right() || over.width() < 6.0,
+                        "{tool:?} {lang:?} {w}: {r:?} {right:?}"
+                    );
+                }
+            }
+        }
+        let front = h.state().shell.tr("color-current");
+        let swap = h.get_by_label(&front).rect();
+        assert!(swap.bottom() < height - 30.0, "{swap:?}");
+    }
+}
+
+/// Pictures of the windows this release changed, in Ukrainian; the shortcuts fit the window.
+#[test]
+fn ukrainian_look_of_the_new_controls() {
+    use egui_kittest::kittest::Queryable;
+    use gc_app::ui::panels::{Bar, Place};
+    use gc_app::{Tool, ui::Panel};
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::Uk);
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    h.state_mut().shell.show_shortcuts = true;
+    h.run_steps(4);
+    snap(&mut h, "95-shortcuts-uk");
+    // Taller than this window, so it scrolls: the title stays in sight.
+    let title = h.state().shell.tr("help-shortcuts");
+    let screen = h.ctx.content_rect();
+    let top = h
+        .get_all_by_label(&title)
+        .map(|n| n.rect())
+        .collect::<Vec<_>>();
+    assert!(top.iter().any(|r| screen.contains_rect(*r)), "{top:?}");
+    h.state_mut().shell.show_shortcuts = false;
+    let bars = &mut h.state_mut().shell.prefs.bars;
+    bars.at_mut(Bar::Options).place = Place::Over;
+    bars.at_mut(Bar::Options).pos = [120.0, 110.0];
+    bars.at_mut(Bar::Tools).place = Place::Over;
+    bars.at_mut(Bar::Tools).pos = [70.0, 170.0];
+    bars.two_columns = true;
+    h.state_mut().shell.pin_panel = Some(Panel::Layers);
+    h.state_mut().shell.tool = Tool::Dodge;
+    h.run_steps(4);
+    settle(&mut h);
+    snap(&mut h, "96-all-over-uk");
+    // The bar over the canvas is as wide as its contents.
+    let end = |h: &Harness<'static, GlitchApp>| {
+        let all = h.get_all_by_label(gc_app::ui::icons::SEARCH);
+        let bar = |r: &egui::Rect| (110.0..145.0).contains(&r.center().y);
+        all.map(|n| n.rect()).find(bar).expect("the bar").right()
+    };
+    let dodge = end(&h);
+    h.state_mut().shell.tool = Tool::Hand;
+    h.run_steps(4);
+    let hand = end(&h);
+    assert!(hand + 200.0 < dodge, "{hand} {dodge}");
+    snap(&mut h, "98-short-options-uk");
+    h.state_mut().shell.tool = Tool::Dodge;
+    h.run_steps(4);
+    let r = canvas_rect(&h);
+    right_click(&mut h, r.center() + egui::vec2(-100.0, 60.0));
+    snap(&mut h, "97-brush-menu-uk");
+}
+
+/// The picture follows the strokes that change pixels while the button is down (every move
+/// used to cancel the render), and paint is not shown twice in a pause.
+#[test]
+fn the_picture_follows_a_stroke() {
+    use egui::{Event, Modifiers, PointerButton, vec2};
+    use gc_app::Tool;
+    let mut h = harness();
+    // Large enough for a render to take several moves of the mouse.
+    h.state_mut().shell.add_tab(sample_tab_sized(1920, 1280));
+    settle(&mut h);
+    let c = canvas_rect(&h).center();
+    let shown = |h: &Harness<'static, GlitchApp>| {
+        let s = &h.state().shell;
+        s.renders[&s.tab().unwrap().uid].shown_generation
+    };
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    for tool in [Tool::Dodge, Tool::Liquify, Tool::Move] {
+        h.state_mut().shell.tool = tool;
+        if tool == Tool::Move {
+            let t = h.state_mut().shell.tab_mut().unwrap();
+            t.background_to_layer("photo").expect("a layer");
+            settle(&mut h);
+        }
+        h.event(Event::PointerMoved(c));
+        h.run_steps(1);
+        h.event(button(c, true));
+        h.run_steps(1);
+        let start = shown(&h);
+        let mut fresh = 0;
+        for i in 0..300 {
+            let a = i as f32 * 0.2;
+            h.event(Event::PointerMoved(c + vec2(a.cos(), a.sin()) * 60.0));
+            let was = shown(&h);
+            h.run_steps(1);
+            fresh += (shown(&h) != was) as u32;
+            if fresh == 2 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(shown(&h) > start && fresh == 2, "{tool:?}: {fresh}");
+        h.event(button(c, false));
+        settle(&mut h);
+        let t = h.state().shell.tab().unwrap();
+        assert_eq!(shown(&h), t.generation, "{tool:?}: the last state");
+    }
+    // Soft half-transparent paint, a pause: the overlay gives way to the render.
+    let s = &mut h.state_mut().shell;
+    s.tool = Tool::Paint;
+    (s.paint_brush.opacity, s.paint_brush.hardness) = (0.5, 0.0);
+    h.event(Event::PointerMoved(c));
+    h.run_steps(1);
+    h.event(button(c, true));
+    h.run_steps(1);
+    h.event(Event::PointerMoved(c + vec2(80.0, 0.0)));
+    h.run_steps(1);
+    let tiles = |h: &mut Harness<'static, GlitchApp>| {
+        let t = h.state_mut().shell.tab_mut().unwrap();
+        t.paint_overlay_mut().expect("painting").tiles.len()
+    };
+    assert!(tiles(&mut h) > 0);
+    settle(&mut h);
+    assert_eq!(tiles(&mut h), 0, "the render has the paint");
+    h.event(Event::PointerMoved(c + vec2(120.0, 0.0)));
+    h.run_steps(1);
+    assert!(tiles(&mut h) > 0, "the stroke goes on");
+    h.event(button(c + vec2(120.0, 0.0), false));
+    settle(&mut h);
+    assert_eq!(
+        h.state()
+            .shell
+            .tab()
+            .unwrap()
+            .history
+            .labels()
+            .last()
+            .unwrap(),
+        "Paint"
+    );
+}
+
+/// Frames are rare on a heavy picture: everything the mouse did between two of them counts —
+/// a whole click, a curve, the end of a stroke let go in the same frame.
+#[test]
+fn strokes_keep_what_happened_between_frames() {
+    use egui::{Event, Modifiers, PointerButton, vec2};
+    use gc_app::Tool;
+    let mut h = harness();
+    h.state_mut().shell.add_tab(sample_tab());
+    settle(&mut h);
+    let c = canvas_rect(&h).center();
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let steps =
+        |h: &Harness<'static, GlitchApp>| h.state().shell.tab().unwrap().history.labels().len();
+    let photo = |h: &Harness<'static, GlitchApp>| h.state().shell.tab().unwrap().doc.source.clone();
+    h.state_mut().shell.tool = Tool::Dodge;
+    h.state_mut().shell.tone.size = 30.0;
+    h.event(Event::PointerMoved(c));
+    h.run_steps(2);
+    // A click in one frame.
+    let (n, before) = (steps(&h), photo(&h));
+    h.input_mut()
+        .events
+        .extend([button(c, true), button(c, false)]);
+    h.run_steps(2);
+    assert_eq!(steps(&h), n + 1);
+    assert!(*photo(&h) != *before);
+    // Round and out in one frame, let go at the end: the far end of the loop is painted.
+    let z = h.state().shell.tab().unwrap().view.zoom;
+    let r = {
+        let t = h.state().shell.tab().unwrap();
+        let size = vec2(t.doc.width as f32, t.doc.height as f32);
+        t.view.image_rect(canvas_rect(&h), size)
+    };
+    let at = |p: egui::Pos2| {
+        let q = (p - r.min) / z;
+        (q.x as u32, q.y as u32)
+    };
+    let before = photo(&h);
+    let far = [
+        c + vec2(0.0, -120.0),
+        c + vec2(150.0, -120.0),
+        c + vec2(150.0, 0.0),
+    ];
+    let mut events = vec![button(c, true)];
+    events.extend(far.map(Event::PointerMoved));
+    events.push(button(far[2], false));
+    h.input_mut().events.extend(events);
+    h.run_steps(2);
+    assert_eq!(steps(&h), n + 2);
+    let after = photo(&h);
+    for p in far {
+        let (x, y) = at(p);
+        assert_ne!(before.get_pixel(x, y), after.get_pixel(x, y), "{p:?}");
+    }
+    let (x, y) = at(c + vec2(75.0, -60.0));
+    assert_eq!(before.get_pixel(x, y), after.get_pixel(x, y), "not across");
+    // Held still, the picture is not rendered over and over.
+    h.event(button(c, true));
+    h.run_steps(1);
+    settle(&mut h);
+    let g = h.state().shell.tab().unwrap().generation;
+    h.run_steps(5);
+    assert_eq!(h.state().shell.tab().unwrap().generation, g);
+    h.event(button(c, false));
+    h.run_steps(2);
+}
+
+/// A big picture is resampled on another thread: the box never waits for it, and Enter, Esc and
+/// a plain move are as exact as with a small one.
+#[test]
+fn free_transform_of_a_big_picture_does_not_hold_the_mouse() {
+    use egui::{Event, Key, Modifiers, PointerButton, vec2};
+    use gc_core::{ImageLayer, LayerKind};
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(sample_tab_sized(1920, 1280));
+    settle(&mut h);
+    let t = h.state_mut().shell.tab_mut().unwrap();
+    t.background_to_layer("photo").expect("a layer");
+    t.view.zoom = 0.25;
+    t.view.fitted_to = None;
+    t.view.fit_pending = false;
+    settle(&mut h);
+    fn picture(h: &Harness<'static, GlitchApp>) -> ImageLayer {
+        let t = h.state().shell.tab().unwrap();
+        match &t.doc.layers[0].kind {
+            LayerKind::Image(im) => im.clone(),
+            _ => panic!("an image layer"),
+        }
+    }
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let photo = picture(&h);
+    let steps = h.state().shell.tab().unwrap().history.position();
+
+    // Moved inside the box, by a part of a pixel too: whole pixels, and the same ones.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::T);
+    h.run_steps(2);
+    let c = canvas_rect(&h).center();
+    drag(&mut h, c, c + vec2(20.1, 10.3));
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+    let moved = picture(&h);
+    assert!(gc_core::Shared::ptr_eq(&photo.image, &moved.image));
+    assert!(moved.x > 60 && moved.y > 30, "{},{}", moved.x, moved.y);
+    assert_eq!(h.state().shell.tab().unwrap().history.position(), steps + 1);
+
+    // Turned: the box follows every move, whether or not the picture is ready.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::T);
+    h.run_steps(2);
+    let beside = doc_to_screen(&h, [2200.0, 300.0]);
+    h.event(Event::PointerMoved(beside));
+    h.event(button(beside, true));
+    h.run_steps(1);
+    let angle =
+        |h: &Harness<'static, GlitchApp>| h.state().shell.xform.as_ref().unwrap().frame.angle;
+    let mut last = angle(&h);
+    for i in 1..=8 {
+        h.event(Event::PointerMoved(beside + vec2(0.0, 12.0 * i as f32)));
+        h.run_steps(1);
+        assert!(angle(&h) > last, "the box stands still at move {i}");
+        last = angle(&h);
+    }
+    // Without letting go the picture catches up.
+    let t0 = std::time::Instant::now();
+    while gc_core::Shared::ptr_eq(&picture(&h).image, &moved.image) {
+        assert!(t0.elapsed().as_secs() < 30, "the picture never turned");
+        std::thread::sleep(Duration::from_millis(5));
+        h.run_steps(1);
+    }
+    h.event(button(beside + vec2(0.0, 96.0), false));
+    h.run_steps(1);
+    let x = h.state().shell.xform.as_ref().unwrap();
+    let from = gc_core::free::Frame::from_corners(moved.corners());
+    let mut layer = h.state().shell.tab().unwrap().doc.layers[0].clone();
+    layer.kind = LayerKind::Image(moved.clone());
+    let exact = gc_core::free::transform_layer(&layer, &from, &x.frame);
+    // Enter at once: the last box, not the last one that happened to be ready.
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+    assert!(h.state().shell.xform.is_none());
+    let t = h.state().shell.tab().unwrap();
+    assert!(t.doc.layers[0] == exact, "not what the box showed");
+    assert_eq!(t.history.position(), steps + 2);
+
+    // Esc while a picture is being computed: it stays away.
+    let turned = picture(&h);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::T);
+    h.run_steps(2);
+    let beside = doc_to_screen(&h, [2300.0, 200.0]);
+    drag(&mut h, beside, beside + vec2(0.0, 60.0));
+    h.key_press(Key::Escape);
+    h.run_steps(1);
+    std::thread::sleep(Duration::from_millis(400));
+    settle(&mut h);
+    let now = picture(&h);
+    assert!(gc_core::Shared::ptr_eq(&now.image, &turned.image));
+    assert_eq!((now.x, now.y), (turned.x, turned.y));
+    assert_eq!(h.state().shell.tab().unwrap().history.position(), steps + 2);
 }

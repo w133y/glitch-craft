@@ -3,14 +3,14 @@
 use crate::print::{Fit, Orient, Paper, PrintOptions, layout};
 use crate::{Shell, theme};
 use eframe::egui::{self, RichText, TextureHandle};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 pub struct PrintDialog {
     pub opts: PrintOptions,
     /// CUPS printers (none on Windows: its own window asks).
     pub printers: Vec<String>,
     /// The picture's texture and what it was made from.
-    tex: Option<(usize, TextureHandle)>,
+    tex: Option<(Weak<gc_core::Image>, TextureHandle)>,
 }
 
 impl PrintDialog {
@@ -67,8 +67,8 @@ pub fn window(ctx: &egui::Context, s: &mut Shell) {
         tr("print-windows"),
     );
     let d = s.print.as_mut().expect("open");
-    let key = Arc::as_ptr(&img) as usize;
-    if d.tex.as_ref().is_none_or(|t| t.0 != key) {
+    let key = Arc::downgrade(&img);
+    if d.tex.as_ref().is_none_or(|t| !t.0.ptr_eq(&key)) {
         let tex = ctx.load_texture(
             "print-picture",
             crate::color_image(&img),

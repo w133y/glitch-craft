@@ -212,6 +212,24 @@ pub struct Selection {
 
 const ELLIPSE_SEGMENTS: usize = 128;
 
+/// Whether `p` is inside a closed outline (even-odd).
+pub fn in_polygon(line: &[Pt], p: Pt) -> bool {
+    let mut inside = false;
+    let mut b = match line.last() {
+        Some(&b) => b,
+        None => return false,
+    };
+    for &a in line {
+        if (a[1] > p[1]) != (b[1] > p[1])
+            && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]
+        {
+            inside = !inside;
+        }
+        b = a;
+    }
+    inside
+}
+
 fn bounds(a: Pt, b: Pt) -> (Pt, Pt) {
     (
         [a[0].min(b[0]), a[1].min(b[1])],
@@ -302,6 +320,61 @@ impl Selection {
             shape,
             feather,
             inverted: false,
+        }
+    }
+
+    /// Whether the place is selected (feathering aside).
+    pub fn contains(&self, p: Pt) -> bool {
+        let inside = match &self.shape {
+            Shape::Pixels(a) => {
+                p[0] >= 0.0
+                    && p[1] >= 0.0
+                    && p[0] < a.width as f32
+                    && p[1] < a.height as f32
+                    && a.data[p[1] as usize * a.width as usize + p[0] as usize] > 127
+            }
+            s => in_polygon(&s.polygon(), p),
+        };
+        inside != self.inverted
+    }
+
+    /// The same area moved by whole pixels (an area of pixels loses what goes past the edges).
+    pub fn moved(&self, dx: f32, dy: f32) -> Self {
+        let at = |p: &Pt| [p[0] + dx, p[1] + dy];
+        let shape = match &self.shape {
+            Shape::Rect { a, b } => Shape::Rect { a: at(a), b: at(b) },
+            Shape::Ellipse { a, b } => Shape::Ellipse { a: at(a), b: at(b) },
+            Shape::Lasso(p) => Shape::Lasso(p.iter().map(at).collect()),
+            Shape::Pen { nodes, round } => Shape::Pen {
+                nodes: nodes
+                    .iter()
+                    .map(|n| PenNode { p: at(&n.p), ..*n })
+                    .collect(),
+                round: *round,
+            },
+            Shape::Pixels(a) => {
+                let (w, h) = (a.width as i64, a.height as i64);
+                let (sx, sy) = (dx.round() as i64, dy.round() as i64);
+                let mut data = vec![0u8; a.data.len()];
+                for y in 0..h {
+                    let from = y - sy;
+                    if from < 0 || from >= h {
+                        continue;
+                    }
+                    let (x0, x1) = (sx.clamp(0, w), (w + sx).clamp(0, w));
+                    if x0 < x1 {
+                        let src = (from * w + x0 - sx) as usize;
+                        let n = (x1 - x0) as usize;
+                        let dst = (y * w + x0) as usize;
+                        data[dst..dst + n].copy_from_slice(&a.data[src..src + n]);
+                    }
+                }
+                Shape::Pixels(Arc::new(PixelArea::new(a.width, a.height, data)))
+            }
+        };
+        Self {
+            shape,
+            ..self.clone()
         }
     }
 

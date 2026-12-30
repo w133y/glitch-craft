@@ -76,6 +76,16 @@ pub const PENCIL: &str = "\u{e3b4}";
 /// The mask brush (a wide brush).
 pub const MASK_BRUSH: &str = "\u{e6f2}";
 pub const ERASER: &str = "\u{e21e}";
+/// Lightening (dodge), darkening (burn), pushing pixels (liquify).
+pub const DODGE: &str = "\u{e472}";
+pub const BURN: &str = "\u{e330}";
+pub const LIQUIFY: &str = "\u{e6de}";
+/// The liquify brush: push, twirl, draw in, blow out, bring back.
+pub const PUSH: &str = "\u{ec90}";
+pub const TWIRL: &str = "\u{e9fa}";
+pub const PUCKER: &str = "\u{e09c}";
+pub const BLOAT: &str = "\u{e0a4}";
+pub const RESTORE: &str = "\u{e1a0}";
 /// The shape tool.
 pub const SHAPES: &str = "\u{ec5e}";
 /// The fill tool.
@@ -109,6 +119,15 @@ pub const MASK: &str = "\u{eaf8}";
 pub const CLIP: &str = "\u{e01a}";
 /// A falloff.
 pub const FALLOFF: &str = "\u{eb42}";
+/// The picture in the whole window.
+pub const FIT: &str = "\u{e0a2}";
+/// More beyond the edge.
+pub const MORE: &str = "\u{e13a}";
+/// Panels: the dots they are dragged by (across, down), hiding one, one at an edge.
+pub const GRIP_H: &str = "\u{e794}";
+pub const GRIP_V: &str = "\u{eae2}";
+pub const HIDE: &str = "\u{e224}";
+pub const DOCK: &str = "\u{eab6}";
 /// Pinning.
 pub const PIN: &str = "\u{e3e2}";
 pub const INFO: &str = "\u{e2ce}";

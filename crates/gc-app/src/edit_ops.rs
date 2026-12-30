@@ -5,7 +5,7 @@ use crate::mask_paint::{Brush, Stroke};
 use crate::selection::{Modify, Selection};
 use crate::state::DocTab;
 use gc_core::free::{Frame, transform_layer};
-use gc_core::history::{AddLayer, Batch, Command, ReplaceLayer};
+use gc_core::history::{AddLayer, Batch, Command, ReplaceLayer, stroke_step};
 use gc_core::{Document, Image, ImageLayer, Layer, LayerId, LayerKind, Mask};
 
 /// An eraser stroke on a picture layer: the alpha channel is painted like a mask.
@@ -314,9 +314,9 @@ impl DocTab {
 
     /// Finish an eraser stroke: one history step.
     pub(crate) fn end_pixel_stroke(&mut self, ps: PixelStroke) {
-        if self.doc.find(ps.id).is_some_and(|now| *now != ps.before) {
-            self.history
-                .record(Box::new(ReplaceLayer::new(ps.before, "Erase")));
+        let now = self.doc.find(ps.id);
+        if let Some(step) = now.and_then(|now| stroke_step(ps.before, now, "Erase")) {
+            self.history.record(step);
         }
     }
 }

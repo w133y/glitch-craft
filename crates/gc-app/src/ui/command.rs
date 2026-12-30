@@ -45,6 +45,8 @@ enum Cmd {
     Palettes,
     Library(LibTab),
     Panel(super::Panel),
+    Bar(super::panels::Bar),
+    Solo,
     Workspace(super::Workspace),
     Tool(Tool),
     Effect(&'static str),
@@ -207,6 +209,9 @@ fn entries(s: &Shell) -> Vec<Entry> {
         Tool::Pencil,
         Tool::Brush,
         Tool::Eraser,
+        Tool::Dodge,
+        Tool::Burn,
+        Tool::Liquify,
         Tool::Shape,
         Tool::Bucket,
         Tool::Eyedropper,
@@ -223,6 +228,11 @@ fn entries(s: &Shell) -> Vec<Entry> {
         let label = format!("{window}: {}", s.tr(super::panel_key(p)));
         add(label, "", Cmd::Panel(p), true);
     }
+    for b in super::panels::Bar::ALL {
+        let label = format!("{window}: {}", s.tr(b.key()));
+        add(label, "", Cmd::Bar(b), true);
+    }
+    add(s.tr("panel-solo"), "Tab", Cmd::Solo, true);
     for w in super::Workspace::ALL {
         let label = format!("{}: {}", s.tr("ws-menu"), s.tr(w.key()));
         add(label, "", Cmd::Workspace(w), true);
@@ -257,7 +267,7 @@ fn run(s: &mut Shell, cmd: Cmd, label: String) {
         Cmd::ExportAscii => s.export_ascii(),
         Cmd::ExportOra => s.export_ora(),
         Cmd::Undo => s.undo(),
-        Cmd::Redo => s.with_tab(crate::state::DocTab::redo),
+        Cmd::Redo => s.redo(),
         Cmd::CopyResult => s.copy_result(),
         Cmd::Paste => s.paste(),
         Cmd::Layer(a) => super::layers::run(s, a),
@@ -278,6 +288,8 @@ fn run(s: &mut Shell, cmd: Cmd, label: String) {
         Cmd::Palettes => s.palette_editor.open = true,
         Cmd::Library(t) => s.open_library(t),
         Cmd::Panel(p) => s.toggle_panel = Some(p),
+        Cmd::Bar(b) => super::panels::toggle_bar(s, b),
+        Cmd::Solo => super::panels::toggle_solo(s, super::Panel::Canvas, false),
         Cmd::Workspace(w) => s.workspace = Some(w),
         Cmd::Tool(t) => s.tool = t,
         Cmd::Effect(id) => s.set_try_on(&fx_key(id), label, Addition::Effect(id.into())),

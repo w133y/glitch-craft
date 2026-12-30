@@ -85,7 +85,15 @@ const RIGHT: &[Group] = &[
             (Lit("B"), "keys-paint"),
             (Lit("N"), "keys-pencil"),
             (Lit("B B / E"), "keys-brush"),
+            (Lit("O"), "keys-retouch"),
+            (Lit("R"), "keys-liquify"),
             (Lit("[ / ]"), "keys-brush-size"),
+            (Lit("Shift+[ / ]"), "keys-brush-hardness"),
+            (Tr("keys-k-brush-drag"), "keys-brush-drag"),
+            (Tr("keys-k-shift-click"), "keys-brush-line"),
+            (Lit("X / D"), "keys-colors"),
+            (Tr("keys-k-alt"), "keys-pick-alt"),
+            (Tr("keys-k-ctrl"), "keys-move-ctrl"),
             (Tr("keys-k-arrows"), "keys-nudge"),
             (Lit("Ctrl+D, Esc"), "sel-deselect"),
             (Lit("Ctrl+Shift+I"), "keys-invert"),
@@ -96,6 +104,10 @@ const RIGHT: &[Group] = &[
     (
         "keys-view",
         &[
+            (Lit("Tab"), "panel-solo"),
+            (Lit("Shift+Tab"), "keys-solo-bars"),
+            (Lit("`"), "keys-solo-panel"),
+            (Lit("F, F11"), "panel-fullscreen"),
             (Lit("Ctrl+0"), "view-fit"),
             (Lit("Ctrl+1"), "view-100"),
             (Lit("Ctrl+R"), "view-rulers"),
@@ -155,11 +167,19 @@ pub fn window(ctx: &egui::Context, s: &mut Shell) {
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ctx, |ui| {
-            ui.horizontal_top(|ui| {
-                ui.vertical(|ui| column(ui, s, "left", LEFT));
-                ui.add_space(24.0);
-                ui.vertical(|ui| column(ui, s, "right", RIGHT));
-            });
+            // The list is taller than a small screen: the title and its × stay in sight.
+            let most = ctx.content_rect().height() - 90.0;
+            egui::ScrollArea::vertical()
+                .max_height(most)
+                .min_scrolled_height(most)
+                .show(ui, |ui| {
+                    ui.horizontal_top(|ui| {
+                        ui.vertical(|ui| column(ui, s, "left", LEFT));
+                        ui.add_space(24.0);
+                        ui.vertical(|ui| column(ui, s, "right", RIGHT));
+                        ui.add_space(12.0);
+                    });
+                });
         });
     s.show_shortcuts = open;
 }

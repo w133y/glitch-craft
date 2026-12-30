@@ -2,12 +2,15 @@
 //! faintly around the canvas so that they can be moved back in.
 use crate::Shell;
 use eframe::egui::{self, Color32, Rect, TextureOptions, pos2, vec2};
-use gc_core::{Layer, LayerId, LayerKind};
+use gc_core::{Image, Layer, LayerId, LayerKind};
+use std::sync::{Arc, Weak};
 
 /// How strongly the parts beyond the canvas are shown.
 const ALPHA: f32 = 0.35;
-/// A larger picture is shown reduced: the faint parts need no detail.
+/// A larger picture is shown reduced: the faint parts need no detail, and still less of it while
+/// the mouse is dragging something (then there may be a new picture every few frames).
 const MAX_SIDE: u32 = 2048;
+const MAX_SIDE_DRAGGED: u32 = 1024;
 
 /// Draws, outside the image on the canvas area `area`, what the visible picture layers of
 /// the active document have beyond its edges.
@@ -27,6 +30,7 @@ pub fn paint(ui: &egui::Ui, s: &mut Shell, area: Rect) {
     if found.is_empty() {
         return;
     }
+    let dragged = ui.input(|i| i.pointer.any_down());
     // The strips around the image: above, below, left, right.
     let strips = [
         Rect::from_min_max(area.min, pos2(area.max.x, img.min.y)),
@@ -38,24 +42,28 @@ pub fn paint(ui: &egui::Ui, s: &mut Shell, area: Rect) {
         let LayerKind::Image(im) = &l.kind else {
             continue;
         };
-        let ptr = std::sync::Arc::as_ptr(&im.image.arc()) as usize;
+        // (a weak link: its memory is not given to another picture, and a change of the
+        // pixels moves them)
+        let now = Arc::downgrade(&im.image.arc());
         let tex = match s.beyond.get(&(uid, l.id)) {
-            Some((p, tex)) if *p == ptr => tex.clone(),
+            Some((was, rough, tex)) if was.ptr_eq(&now) && (!rough || dragged) => tex.clone(),
             _ => {
+                let max = if dragged { MAX_SIDE_DRAGGED } else { MAX_SIDE };
                 let side = im.image.width().max(im.image.height());
                 let small;
-                let src = if side > MAX_SIDE {
-                    small = crate::preview::scale_image(&im.image, MAX_SIDE as f64 / side as f64);
+                let src = if side > max {
+                    small = reduced(&im.image, max as f32 / side as f32);
                     &small
                 } else {
                     &*im.image
                 };
+                let rough = dragged && side > max;
                 let tex = ui.ctx().load_texture(
                     format!("beyond-{uid}-{}", l.id),
                     crate::color_image(src),
                     TextureOptions::LINEAR,
                 );
-                s.beyond.insert((uid, l.id), (ptr, tex.clone()));
+                s.beyond.insert((uid, l.id), (now, rough, tex.clone()));
                 tex
             }
         };
@@ -72,6 +80,37 @@ pub fn paint(ui: &egui::Ui, s: &mut Shell, area: Rect) {
             }
         }
     }
+}
+
+/// The picture reduced to `k` of its size: four points for each pixel. A real filter reads all
+/// the pixels, which takes a third of a second for a photo of 24 megapixels.
+fn reduced(img: &Image, k: f32) -> Image {
+    let (w, h) = (img.width(), img.height());
+    let size = |v: u32| ((v as f32 * k).round() as u32).max(1);
+    let (nw, nh) = (size(w), size(h));
+    let at = |i: u32, part: f32, n: u32, all: u32| {
+        (((i as f32 + part) * all as f32 / n as f32) as u32).min(all - 1)
+    };
+    Image::from_fn(nw, nh, |x, y| {
+        let mut sum = [0u32; 4];
+        for py in [0.25, 0.75] {
+            for px in [0.25, 0.75] {
+                let [r, g, b, a] = img.get_pixel(at(x, px, nw, w), at(y, py, nh, h)).0;
+                let a = a as u32;
+                for (s, v) in sum.iter_mut().zip([r, g, b]) {
+                    *s += v as u32 * a;
+                }
+                sum[3] += a;
+            }
+        }
+        let a = sum[3].max(1);
+        image::Rgba([
+            (sum[0] / a) as u8,
+            (sum[1] / a) as u8,
+            (sum[2] / a) as u8,
+            (sum[3] / 4) as u8,
+        ])
+    })
 }
 
 /// Visible picture layers (bottom to top) that reach past a `w`×`h` canvas, with their opacity.
@@ -92,5 +131,28 @@ fn collect<'a>(layers: &'a [Layer], opacity: f32, w: i64, h: i64, out: &mut Vec<
     }
 }
 
-/// Textures of the pictures shown beyond the canvas: (tab, layer) → (their pixels, texture).
-pub type Cache = std::collections::HashMap<(u64, LayerId), (usize, egui::TextureHandle)>;
+/// Textures of the pictures shown beyond the canvas: (tab, layer) → (their pixels, whether it
+/// is the rough one made during a drag, texture).
+pub type Cache =
+    std::collections::HashMap<(u64, LayerId), (Weak<Image>, bool, egui::TextureHandle)>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reduced_picture_keeps_its_colours_and_transparency() {
+        // Left half red, right half fully transparent (with another colour in it).
+        let img = Image::from_fn(400, 200, |x, _| {
+            image::Rgba(if x < 200 {
+                [200, 40, 10, 255]
+            } else {
+                [0, 255, 0, 0]
+            })
+        });
+        let out = reduced(&img, 0.1);
+        assert_eq!(out.dimensions(), (40, 20));
+        assert_eq!(out.get_pixel(3, 3).0, [200, 40, 10, 255]);
+        assert_eq!(out.get_pixel(36, 3).0[3], 0);
+    }
+}

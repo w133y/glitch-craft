@@ -1,4 +1,5 @@
 //! App state without UI: documents, selection, layer actions through history, opening/saving.
+use crate::around::{Around, AroundStep, Mail, PenDraft};
 use crate::canvas::View;
 use crate::mask_paint::{Brush, Stroke};
 use crate::selection::Selection;
@@ -8,6 +9,7 @@ use gc_core::{
 };
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub const HISTORY_LIMIT: usize = 100;
@@ -58,10 +60,27 @@ pub struct DocTab {
     pub edit: EditSession,
     /// The active selection (the area for the next effect / mask).
     pub selection: Option<Selection>,
+    /// The path the pen is drawing.
+    pub pen: Option<PenDraft>,
+    /// The last removed selection (Ctrl+Shift+D brings it back).
+    pub last_selection: Option<Selection>,
+    /// The selection and the pen draft as of the last look (see [`DocTab::observe`]), the
+    /// number of history steps then, and where undo leaves the state to restore.
+    seen: Arc<Around>,
+    seen_steps: u64,
+    mail: Mail,
     /// A mask brush stroke in progress: (layer, stroke, mask created by this stroke — a snapshot of the layer without it).
     stroke: Option<(LayerId, Stroke, Option<Layer>)>,
     /// An eraser stroke on a picture layer's own pixels.
     pixel: Option<crate::edit_ops::PixelStroke>,
+    /// A stroke of Dodge, Burn or Liquify, and what Liquify has done so far.
+    pub(crate) retouch: Option<crate::retouch::Retouch>,
+    pub(crate) warped: Vec<crate::retouch::Warped>,
+    pub(crate) warp_seen: std::cell::Cell<Option<crate::retouch::WarpSeen>>,
+    /// Layers being dragged with the Move tool.
+    pub(crate) moving: Option<crate::moving::Moving>,
+    /// Where the last brush stroke ended: a click with Shift goes straight from there.
+    pub last_dab: Option<[f32; 2]>,
     /// A brush or pencil stroke in colour.
     pub(crate) paint: Option<crate::paint::PaintStroke>,
     /// The last stroke, shown over the picture until the render with it arrives.
@@ -100,8 +119,18 @@ impl DocTab {
             frames: 0,
             edit: EditSession::default(),
             selection: None,
+            pen: None,
+            last_selection: None,
+            seen: Default::default(),
+            seen_steps: 0,
+            mail: Default::default(),
             stroke: None,
             pixel: None,
+            retouch: None,
+            warped: Vec::new(),
+            warp_seen: Default::default(),
+            moving: None,
+            last_dab: None,
             paint: None,
             paint_overlay: None,
             pencil_from: None,
@@ -215,42 +244,71 @@ impl DocTab {
         ok
     }
 
-    pub fn undo(&mut self) {
+    /// A change of the selection or of the pen draft since the last look becomes a history step.
+    /// One that came with a change of the document (an effect took the selection as its mask)
+    /// joins that step. Called when the mouse is up: a drag is one step.
+    pub fn observe(&mut self) {
+        let steps = self.history.records();
+        if !self.seen.is(&self.pen, &self.selection) {
+            let now = Arc::new(Around {
+                pen: self.pen.clone(),
+                selection: self.selection.clone(),
+            });
+            if let (Some(old), None) = (&self.seen.selection, &now.selection) {
+                self.last_selection = Some(old.clone());
+            }
+            let step = AroundStep::new(self.seen.clone(), now.clone(), self.mail.clone());
+            if steps == self.seen_steps {
+                self.history.record(Box::new(step));
+            } else {
+                self.history.attach(Box::new(step));
+            }
+            self.seen = now;
+        }
+        self.seen_steps = self.history.records();
+    }
+
+    /// Move through the history, and restore the selection and the pen draft of that moment.
+    fn travel(&mut self, go: impl FnOnce(&mut History, &mut Document)) {
         self.commit_edit();
-        self.paint_overlay = None;
+        self.observe();
         let dims = (self.doc.width, self.doc.height);
         let src = self.doc.source.clone();
-        if self.history.undo(&mut self.doc).unwrap_or(false) {
+        go(&mut self.history, &mut self.doc);
+        if self.history.take_touched() {
+            self.paint_overlay = None;
             self.changed();
             self.fix_selection();
             self.refit_if_resized(dims);
             self.source_swapped(&src);
         }
+        let mail = self.mail.lock().expect("mail").take();
+        if let Some(a) = mail {
+            self.pen = a.pen.clone();
+            self.selection = a.selection.clone();
+        }
+        self.seen = Arc::new(Around {
+            pen: self.pen.clone(),
+            selection: self.selection.clone(),
+        });
+    }
+
+    pub fn undo(&mut self) {
+        self.travel(|h, d| {
+            let _ = h.undo(d);
+        });
     }
 
     pub fn redo(&mut self) {
-        self.commit_edit();
-        self.paint_overlay = None;
-        let dims = (self.doc.width, self.doc.height);
-        let src = self.doc.source.clone();
-        if self.history.redo(&mut self.doc).unwrap_or(false) {
-            self.changed();
-            self.fix_selection();
-            self.refit_if_resized(dims);
-            self.source_swapped(&src);
-        }
+        self.travel(|h, d| {
+            let _ = h.redo(d);
+        });
     }
 
     pub fn jump(&mut self, n: usize) {
-        self.commit_edit();
-        let dims = (self.doc.width, self.doc.height);
-        let src = self.doc.source.clone();
-        if self.history.jump(n, &mut self.doc).is_ok() {
-            self.changed();
-            self.fix_selection();
-            self.refit_if_resized(dims);
-            self.source_swapped(&src);
-        }
+        self.travel(|h, d| {
+            let _ = h.jump(n, d);
+        });
     }
 
     /// The document size changed (a transform / its undo) — fit again.
@@ -263,7 +321,7 @@ impl DocTab {
 
     /// A history step replaced the photo (a transform, its undo) — update the caches that
     /// depend on it (the original for comparison, the histogram, layer thumbnails).
-    fn source_swapped(&mut self, before: &gc_core::Shared<gc_core::Image>) {
+    pub(crate) fn source_swapped(&mut self, before: &gc_core::Shared<gc_core::Image>) {
         if !gc_core::Shared::ptr_eq(before, &self.doc.source) {
             self.source_gen += 1;
         }
@@ -386,6 +444,7 @@ impl DocTab {
 
     /// Finish a series of changes: one history step (if the layer really changed).
     pub fn commit_edit(&mut self) {
+        self.end_move();
         let Some(before) = self.edit.snapshot.take() else {
             return;
         };
@@ -597,12 +656,16 @@ impl DocTab {
     }
 
     pub fn stroking(&self) -> bool {
-        self.stroke.is_some() || self.pixel.is_some() || self.paint.is_some()
+        self.stroke.is_some()
+            || self.pixel.is_some()
+            || self.paint.is_some()
+            || self.retouch.is_some()
     }
 
     /// Finish a stroke: one history step.
     pub fn end_stroke(&mut self) {
         self.end_paint();
+        self.end_retouch();
         if let Some(ps) = self.pixel.take() {
             self.end_pixel_stroke(ps);
         }
@@ -1055,5 +1118,19 @@ mod tests {
     fn history_keys() {
         assert_eq!(history_key("Add layer"), "hist-add-layer");
         assert_eq!(history_key("Replace algo"), "hist-replace-algo");
+        // The names of the steps are translated (they come from many places).
+        let steps = "Add layer|Align|Burn|Canvas size|Clear|Clear style|Clipping mask|Crop|Cut|\
+            Delete layer|Deselect|Distribute|Dodge|Duplicate|Edit|Edit path|Edit text|Effect area|Erase|Fill|\
+            Flatten|Flip|Free transform|Group|Image size|Layer from background|Layer style|\
+            Liquify|Merge down|Move effect|Move image|Move layer|Move layers|Move path|\
+            Move text|New empty layer|Opacity|Ornament guide|Paint|Paint mask|Pen point|Rasterize|\
+            Rename|Reset liquify|Rotate|Rotate by angle|Select|Transform text|Trim|Ungroup";
+        for lang in [crate::i18n::Lang::En, crate::i18n::Lang::Uk] {
+            let t = crate::i18n::I18n::new(lang);
+            for l in steps.split('|') {
+                let k = history_key(l);
+                assert_ne!(t.tr(&k), k, "{l}");
+            }
+        }
     }
 }

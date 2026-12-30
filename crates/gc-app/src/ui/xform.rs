@@ -6,8 +6,9 @@ use super::icons;
 use crate::state::DocTab;
 use crate::{Shell, theme};
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, pos2};
-use gc_core::free::{Frame, transform_layer, warp_image};
+use gc_core::free::{Frame, transform_layer, warp_image, whole_shift};
 use gc_core::{Image, Layer, LayerId, LayerKind, Shared};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 /// What we transform.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +45,28 @@ pub struct Session {
     /// The box already applied to the document.
     applied: Frame,
     drag: Option<Drag>,
+    job: Option<Job>,
+}
+
+/// A big picture being resampled to a box on another thread.
+struct Job {
+    frame: Frame,
+    done: Receiver<Layer>,
+}
+
+/// From this many pixels a picture is resampled on another thread.
+const BIG: f32 = 1.5e6;
+
+impl Session {
+    /// The current box needs more work than fits between two frames.
+    fn slow(&self) -> bool {
+        let Some(LayerKind::Image(im)) = self.orig.as_ref().map(|l| &l.kind) else {
+            return false;
+        };
+        let before = im.image.width() as f32 * im.image.height() as f32;
+        let after = (4.0 * self.frame.half[0] * self.frame.half[1]).abs();
+        before.max(after) > BIG && whole_shift(&self.from, &self.frame).is_none()
+    }
 }
 
 /// The selected layer that can be transformed (image, text, path).
@@ -111,6 +134,7 @@ pub fn begin(s: &mut Shell) {
                 frame: f,
                 applied: f,
                 drag: None,
+                job: None,
             })
         }
         None if t.video.is_none() => {
@@ -124,6 +148,7 @@ pub fn begin(s: &mut Shell) {
                 frame: f,
                 applied: f,
                 drag: None,
+                job: None,
             })
         }
         None => None,
@@ -142,9 +167,73 @@ fn tab_of(s: &mut Shell, uid: u64) -> Option<&mut DocTab> {
     s.tabs.iter_mut().find(|t| t.uid == uid)
 }
 
-/// Apply the current box to the document (a live preview) if it changed.
-pub fn update(s: &mut Shell) {
+/// Put the layer computed for box `frame` into the document.
+fn place(s: &mut Shell, layer: Layer, frame: Frame) {
     let Some(x) = s.xform.as_ref() else { return };
+    let uid = x.uid;
+    let Some(t) = tab_of(s, uid).filter(|t| t.doc.find(layer.id).is_some()) else {
+        s.xform = None;
+        return;
+    };
+    // Without an editing session: mouse release closes it, while the transform
+    // lasts until Enter. `commit` records the history step.
+    t.commit_edit();
+    if let Some(l) = t.doc.find_mut(layer.id) {
+        *l = layer;
+    }
+    t.changed();
+    if let Some(x) = s.xform.as_mut() {
+        x.applied = frame;
+    }
+}
+
+/// Show the current box in the document while the transform lasts. A big picture is computed on
+/// another thread and comes a few frames later, so that the box itself follows the mouse.
+pub fn follow(s: &mut Shell, ctx: &egui::Context) {
+    let Some(x) = s.xform.as_mut() else { return };
+    if let Some(job) = x.job.take() {
+        match job.done.try_recv() {
+            Ok(layer) => place(s, layer, job.frame),
+            Err(TryRecvError::Empty) => {
+                x.job = Some(job);
+                return;
+            }
+            Err(TryRecvError::Disconnected) => {}
+        }
+    }
+    let Some(x) = s.xform.as_mut() else { return };
+    if x.frame == x.applied {
+        return;
+    }
+    let (from, frame) = (x.from, x.frame);
+    let Some(orig) = x.orig.clone().filter(|_| x.slow()) else {
+        return update(s);
+    };
+    // One after the other: together with a render both would take twice as long, and the picture
+    // would be out of date before it is shown.
+    if s.worker.busy() && ctx.input(|i| i.pointer.any_down()) {
+        return;
+    }
+    let (send, done) = channel();
+    let ctx = ctx.clone();
+    std::thread::spawn(move || {
+        // Nobody waits for it after Esc: then the result is dropped.
+        let _ = send.send(transform_layer(&orig, &from, &frame));
+        ctx.request_repaint();
+    });
+    x.job = Some(Job { frame, done });
+}
+
+/// Apply the current box to the document at once if it changed.
+fn update(s: &mut Shell) {
+    let Some(x) = s.xform.as_mut() else { return };
+    // The very same box is being computed already.
+    if let Some(job) = x.job.take()
+        && job.frame == x.frame
+        && let Ok(layer) = job.done.recv()
+    {
+        return place(s, layer, job.frame);
+    }
     if x.frame == x.applied {
         return;
     }
@@ -155,19 +244,9 @@ pub fn update(s: &mut Shell) {
         return;
     };
     match target {
-        Target::Layer(id) => {
+        Target::Layer(_) => {
             let Some(orig) = orig else { return };
-            if t.doc.find(id).is_none() {
-                s.xform = None;
-                return;
-            }
-            // Without an editing session: mouse release closes it, while the transform
-            // lasts until Enter. `commit` records the history step.
-            t.commit_edit();
-            if let Some(l) = t.doc.find_mut(id) {
-                *l = transform_layer(&orig, &from, &frame);
-            }
-            t.changed();
+            return place(s, transform_layer(&orig, &from, &frame), frame);
         }
         Target::Source => {
             let Some(src) = source else { return };
@@ -398,6 +477,10 @@ pub fn canvas(ui: &egui::Ui, s: &mut Shell, resp: &egui::Response, r: Rect, zoom
                     f.center[0] += sn.dx;
                     f.center[1] += sn.dy;
                     guides = sn.lines;
+                }
+                // By whole pixels: moved by a part of one, a picture would only get blurred.
+                for (c, was) in f.center.iter_mut().zip(d.start.center) {
+                    *c = was + (*c - was).round();
                 }
                 f
             }

@@ -2,6 +2,7 @@
 mod ai;
 mod bands;
 pub(crate) mod beyond;
+pub mod brushes;
 mod chrome;
 pub mod color_picker;
 pub mod command;
@@ -24,6 +25,7 @@ mod motion;
 pub mod new_doc;
 pub mod objects;
 mod palettes;
+pub mod panels;
 pub mod pen;
 mod postfx;
 pub mod prefs;
@@ -36,7 +38,7 @@ pub mod style;
 pub mod text;
 pub mod text_tool;
 mod timeline;
-mod tools;
+pub mod tools;
 pub mod tour;
 pub use chrome::TIPS;
 pub mod widgets;
@@ -163,6 +165,20 @@ pub fn layout_to_json(d: &DockState<Panel>) -> String {
     serde_json::to_string(d).expect("layout serializes")
 }
 
+/// The same with the places of the windows over the canvas (they are applied when it is loaded).
+pub fn layout_with_windows(
+    d: &DockState<Panel>,
+    windows: &[(egui_dock::SurfaceIndex, egui::Rect)],
+) -> String {
+    let mut d = d.clone();
+    for (i, r) in windows {
+        if let Some(w) = d.get_window_state_mut(*i) {
+            w.set_position(r.min).set_size(r.size());
+        }
+    }
+    layout_to_json(&d)
+}
+
 /// Add a panel if it is missing: the timeline goes under the canvas, the rest to the right panels
 /// (or as a new column to the right of the canvas).
 pub fn ensure_panel(dock: &mut DockState<Panel>, p: Panel) {
@@ -216,6 +232,16 @@ struct Viewer<'a> {
     shell: &'a mut Shell,
 }
 
+impl Viewer<'_> {
+    fn ask_menu(&mut self, p: &Panel, r: &egui::Response) {
+        if r.secondary_clicked()
+            && let Some(at) = r.interact_pointer_pos()
+        {
+            self.shell.panel_menu = Some((panels::What::Panel(*p), at));
+        }
+    }
+}
+
 impl TabViewer for Viewer<'_> {
     type Tab = Panel;
 
@@ -228,6 +254,17 @@ impl TabViewer for Viewer<'_> {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Panel) {
+        let rect = ui.clip_rect();
+        self.shell.panel_rects.push((*tab, rect));
+        if self.shell.floating.contains(tab) && self.shell.solo.is_none() {
+            panels::close_button(ui, self.shell, *tab, rect);
+        }
+        // A right click where nothing else takes it: the panel's own menu.
+        if *tab != Panel::Canvas {
+            let id = egui::Id::unique(("panel-back", *tab));
+            let back = ui.interact(rect, id, egui::Sense::click());
+            self.ask_menu(tab, &back);
+        }
         match tab {
             Panel::Canvas => {
                 tour::mark(self.shell, tour::CANVAS, ui.max_rect());
@@ -245,9 +282,26 @@ impl TabViewer for Viewer<'_> {
         }
     }
 
-    /// Panels are closed from the "Window" menu — the crosses on the tabs only got in the way.
-    fn is_closeable(&self, _tab: &Panel) -> bool {
-        false
+    /// The tab's right-click menu: hide, pin over the canvas.
+    fn on_tab_button(&mut self, tab: &mut Panel, response: &egui::Response) {
+        if *tab != Panel::Canvas {
+            self.ask_menu(tab, response);
+        }
+        if response.drag_started_by(egui::PointerButton::Primary)
+            && let Some(origin) = response.ctx.input(|i| i.pointer.press_origin())
+        {
+            self.shell.tab_drag = Some(panels::TabDrag {
+                panel: *tab,
+                origin,
+                window: None,
+            });
+        }
+    }
+
+    /// (The crosses on the tabs only got in the way, so they are off; this is for the one of
+    /// a window over the canvas.)
+    fn is_closeable(&self, tab: &Panel) -> bool {
+        *tab != Panel::Canvas
     }
 
     fn allowed_in_windows(&self, tab: &mut Panel) -> bool {
@@ -280,32 +334,50 @@ pub fn show(ui: &mut egui::Ui, shell: &mut Shell, dock: &mut DockState<Panel>) {
         .frame(bar)
         .show(ui, |ui| chrome::menu(ui, shell));
     tour::mark(shell, tour::MENU, menu.response.rect);
-    egui::Panel::top("options")
-        .frame(bar.stroke(egui::Stroke::new(1.0, theme::BORDER)))
-        .show(ui, |ui| chrome::options(ui, shell));
-    egui::Panel::bottom("status")
-        .frame(bar)
-        .show(ui, |ui| chrome::status(ui, shell));
-    let tools = egui::Panel::left("tools")
-        .exact_size(40.0)
-        .resizable(false)
-        .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(4))
-        .show(ui, |ui| chrome::toolbar(ui, shell));
-    tour::mark(shell, tour::TOOLS, tools.response.rect);
+    let area = ui.available_rect_before_wrap();
+    let bars = shell.solo.is_none_or(|x| x.bars);
+    if bars {
+        panels::bars(ui, shell);
+    }
     shell.open_panels = dock.iter_all_tabs().map(|(_, t)| *t).collect();
-    egui::CentralPanel::default()
+    shell.floating = dock
+        .iter_all_tabs()
+        .filter(|(t, _)| !t.surface.is_main())
+        .map(|(_, t)| *t)
+        .collect();
+    shell.panel_rects.clear();
+    let middle = egui::CentralPanel::default()
         .frame(egui::Frame::new().fill(theme::PANEL))
         .show(ui, |ui| {
+            if let Some(solo) = shell.solo {
+                panels::solo(ui, shell, solo.panel);
+                return;
+            }
             let mut style = Style::from_egui(ui.style());
-            style.tab_bar.fill_tab_bar = true;
+            // (the empty part of the strip moves a window over the canvas)
+            style.tab_bar.fill_tab_bar = false;
+            ui.spacing_mut().window_margin = egui::Margin::same(2);
+            // The canvas has no tab, and nothing to bring it back with.
+            style.buttons.show_tab_bar_size = 0.0;
+            style.tab.tab_body.hidden_tab_bar_drag_height = Some(0.0);
+            let bounds = ui.max_rect();
             DockArea::new(dock)
                 .id(egui::Id::unique("workspace"))
                 .style(style)
                 .show_leaf_close_all_buttons(false)
                 .hidable_tab_bars(true)
                 .show_leaf_collapse_buttons(false)
+                .show_close_buttons(false)
+                .tab_context_menus(false)
+                .secondary_button_context_menu(false)
+                .secondary_button_on_modifier(false)
+                .window_bounds(bounds)
                 .show_inside(ui, &mut Viewer { shell });
         });
+    if bars {
+        panels::floats(ui, shell, middle.response.rect);
+    }
+    panels::finish(ui.ctx(), shell, area);
     chrome::about(ui.ctx(), shell);
     prefs::window(ui.ctx(), shell);
     chrome::quit_window(ui.ctx(), shell);

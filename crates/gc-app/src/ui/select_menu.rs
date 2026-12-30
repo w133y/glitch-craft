@@ -204,6 +204,25 @@ fn modify(ui: &mut egui::Ui, s: &mut Shell) {
 /// The right-click menu on the canvas.
 pub fn canvas_menu(ui: &mut egui::Ui, s: &mut Shell) {
     let sel = has_selection(s);
+    // The layers under the pointer, the topmost first.
+    let here: Vec<(gc_core::LayerId, String, bool)> =
+        s.menu_at.zip(s.tab()).map_or(Vec::new(), |(p, t)| {
+            t.layers_at(p)
+                .into_iter()
+                .filter_map(|id| Some((id, t.doc.find(id)?.name.clone(), t.is_selected(id))))
+                .collect()
+        });
+    if !here.is_empty() {
+        ui.menu_button(s.tr("menu-layers-here"), |ui| {
+            for (id, name, on) in here {
+                if ui.selectable_label(on, name).clicked() {
+                    s.with_tab(|t| t.select_only(id));
+                    ui.close();
+                }
+            }
+        });
+        ui.separator();
+    }
     let layer = s.tab().is_some_and(|t| t.selected.is_some());
     if sel {
         if item(ui, s.tr("sel-deselect"), "Ctrl+D", true) {
