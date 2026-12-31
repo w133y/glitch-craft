@@ -39,6 +39,15 @@
     <display_length compare="ge">960</display_length>
   </requires>
   <releases>
+    <release version="1.4.1" date="2026-12-31">
+      <description>
+        <p>Fixes for four effects that broke a part of the picture:
+          Copperplate Engraving and Reeded Glass at angles below zero or over
+          90 degrees, Riso Print and Pressed Glass with any settings. Projects
+          that use them will look different.</p>
+        <p>Values between two keys no longer run over the key button.</p>
+      </description>
+    </release>
     <release version="1.4.0" date="2026-12-31">
       <description>
         <p>Effect settings take any number you type: below zero, with fractions
