@@ -173,3 +173,68 @@ fn old_effect_ids_open_as_their_new_effects() {
     }
     assert!(gc_algos::resolve("wave-modulation-y").is_some());
 }
+
+/// An even grey stays even under screens and line work, at any angle: the pattern must not
+/// break where the turned coordinates go below zero.
+#[test]
+fn an_even_picture_stays_even_under_print_screens() {
+    let (w, h) = (400u32, 300u32);
+    let src = gc_core::Image::from_pixel(w, h, image::Rgba([110, 110, 110, 255]));
+    let mut bad = Vec::new();
+    for (id, angles) in [
+        (
+            "copper-engraving",
+            &[35.0, 100.0, 135.0, 180.0, -37.5, -120.0][..],
+        ),
+        ("riso-print", &[0.0][..]),
+        ("reeded-glass", &[0.0, 135.0, -37.5][..]),
+    ] {
+        let e = get(id).unwrap();
+        for a in angles {
+            let mut p = defaults(e.meta().controls);
+            if e.meta().controls.iter().any(|c| c.id == "angle") {
+                p.set("angle", *a);
+            }
+            let out = run(e, &src, &common::settings(), &p);
+            let mean = |x0: u32, y0: u32| {
+                let sum: u64 = (0..w / 4 * (h / 4))
+                    .map(|i| out.get_pixel(x0 + i % (w / 4), y0 + i / (w / 4)))
+                    .map(|c| c.0[..3].iter().map(|&v| v as u64).sum::<u64>())
+                    .sum();
+                sum as f64 / (3 * (w / 4) * (h / 4)) as f64
+            };
+            let (r, b) = (w * 3 / 4, h * 3 / 4);
+            let m = [mean(0, 0), mean(r, 0), mean(0, b), mean(r, b)];
+            let spread = m.iter().cloned().fold(f64::MIN, f64::max)
+                - m.iter().cloned().fold(f64::MAX, f64::min);
+            if spread > 12.0 {
+                bad.push(format!("{id} at {a}: corners {m:.0?}"));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Half a turn does not change straight ribs.
+#[test]
+fn ribs_look_the_same_after_half_a_turn() {
+    let src = common::fixture(160, 120);
+    let e = get("reeded-glass").unwrap();
+    let at = |a: f64| {
+        let mut p = defaults(e.meta().controls);
+        p.set("angle", a);
+        run(e, &src, &common::settings(), &p)
+    };
+    let (a, b) = (at(35.0), at(-145.0));
+    let far = a
+        .as_raw()
+        .iter()
+        .zip(b.as_raw())
+        .filter(|(x, y)| x.abs_diff(**y) > 24)
+        .count();
+    assert!(
+        far * 100 < a.as_raw().len(),
+        "{far} of {}",
+        a.as_raw().len()
+    );
+}

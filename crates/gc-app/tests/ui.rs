@@ -6816,3 +6816,62 @@ fn lists_show_their_colours() {
     };
     assert_eq!(e.palette.name, other.name);
 }
+
+/// A value between two keys has a long tail: the field shows it short, clear of the key
+/// button, and a click into the field and out of it changes nothing.
+#[test]
+fn a_number_between_keys_fits_its_field() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    let mut t = effect_tab("embers");
+    let id = t.selected.unwrap();
+    if let gc_core::LayerKind::Effect(e) = &mut t.doc.find_mut(id).unwrap().kind {
+        let keys = [(0.0, 60.0), (0.45, 420.0), (1.0, 60.0)];
+        let keys = keys.iter().map(|k| gc_core::Key::new(k.0, k.1)).collect();
+        e.motion.tracks.push(gc_core::Track::new("amount", keys));
+    }
+    let mut a = t.doc.anim;
+    a.duration = 4.0;
+    t.set_animation(a);
+    t.changed();
+    h.state_mut().shell.add_tab(t);
+    h.state_mut().shell.with_tab(|t| {
+        t.anim.pause();
+        t.seek_anim(40);
+    });
+    settle(&mut h);
+    let track = |h: &Harness<'static, GlitchApp>| {
+        let t = h.state().shell.tab().unwrap();
+        let gc_core::LayerKind::Effect(e) = &t.doc.find(id).unwrap().kind else {
+            panic!("effect")
+        };
+        e.motion.tracks[0].clone()
+    };
+    let shown = track(&h).value(40.0 / 96.0).unwrap();
+    assert!(
+        (shown - 393.3333).abs() < 0.01 && shown.fract() != 0.0,
+        "{shown}"
+    );
+    let row = h.get_by_label("Amount").rect();
+    let field = h
+        .query_all_by_role(egui::accesskit::Role::SpinButton)
+        .map(|n| n.rect())
+        .find(|r| (r.center().y - row.center().y).abs() < 6.0)
+        .unwrap();
+    let keys = h
+        .get_all_by_label("Add a key on this frame (the parameter starts to animate)")
+        .chain(h.query_all_by_label("Add a key on this frame"))
+        .map(|n| n.rect())
+        .find(|r| (r.center().y - row.center().y).abs() < 6.0)
+        .expect("the key button of the row");
+    assert!(field.right() <= keys.left(), "{field:?} {keys:?}");
+    snap(&mut h, "102-number-between-keys");
+    let (before, steps) = (track(&h), h.state().shell.tab().unwrap().history.position());
+    click(&mut h, field.center());
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert_eq!(track(&h), before);
+    assert_eq!(h.state().shell.tab().unwrap().history.position(), steps);
+}

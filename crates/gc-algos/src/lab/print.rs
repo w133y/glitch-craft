@@ -171,7 +171,7 @@ impl Effect for CopperEngraving {
         };
         let line = |u: f32, dark: f32| -> f32 {
             // Stroke width grows with darkness ("burin swelling").
-            let s = (u / spacing).fract();
+            let s = (u / spacing).rem_euclid(1.0);
             let d = (s - 0.5).abs() * 2.0;
             let wdt = (dark * (0.6 + weight * 0.9)).min(0.98);
             let aa = 1.5 / spacing;
@@ -571,7 +571,8 @@ impl Effect for Riso {
             // A halftone screen + soy ink grain.
             let (c, s) = (ang.cos(), ang.sin());
             let (u, v) = ((x * c + y * s) / cell, (-x * s + y * c) / cell);
-            let d = ((u.fract() - 0.5).powi(2) + (v.fract() - 0.5).powi(2)).sqrt() * 1.41;
+            let d = ((u.rem_euclid(1.0) - 0.5).powi(2) + (v.rem_euclid(1.0) - 0.5).powi(2)).sqrt()
+                * 1.41;
             d * (1.0 - grain * 0.5) + hash2(x as u32, y as u32, sd) * grain * 0.5
         };
         let at = |v: &[f32], x: f32, y: f32| {

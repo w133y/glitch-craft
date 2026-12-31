@@ -85,10 +85,10 @@ impl Effect for ReededGlass {
             let (u, v) = (px * ca + py * sa, -px * sa + py * ca);
             let u = match pattern {
                 "wave" => u + (v / rib * 0.5).sin() * rib * 0.6,
-                "zigzag" => u + ((v / rib * 0.35).fract() - 0.5).abs() * rib * 1.6,
+                "zigzag" => u + ((v / rib * 0.35).rem_euclid(1.0) - 0.5).abs() * rib * 1.6,
                 _ => u,
             };
-            let f = (u / rib).fract();
+            let f = (u / rib).rem_euclid(1.0);
             // Rib surface slope: a cylinder (rails), "comb" — flat with grooves.
             let slope = match pattern {
                 "comb" => {
@@ -686,7 +686,7 @@ static PRESSED_META: EffectMeta = EffectMeta {
 };
 
 fn relief(kind: &str, u: f32, v: f32) -> f32 {
-    let (fu, fv) = (u.fract() - 0.5, v.fract() - 0.5);
+    let (fu, fv) = (u.rem_euclid(1.0) - 0.5, v.rem_euclid(1.0) - 0.5);
     match kind {
         "stars" => {
             let r = (fu * fu + fv * fv).sqrt();
@@ -696,7 +696,7 @@ fn relief(kind: &str, u: f32, v: f32) -> f32 {
         "circles" => (0.25 - fu * fu - fv * fv).max(0.0).sqrt() * 2.0,
         _ => {
             let (a, b) = (u + v, u - v);
-            1.0 - ((a.fract() - 0.5).abs() + (b.fract() - 0.5).abs())
+            1.0 - ((a.rem_euclid(1.0) - 0.5).abs() + (b.rem_euclid(1.0) - 0.5).abs())
         }
     }
 }
@@ -998,6 +998,20 @@ mod tests {
     use crate::{Category, EffectCtx, registry};
     use gc_core::Image;
     use gc_core::params::defaults;
+
+    #[test]
+    fn the_relief_repeats_on_both_sides_of_the_diagonal() {
+        for kind in ["diamonds", "stars", "circles"] {
+            for i in 0..100 {
+                let (u, v) = (0.013 + (i % 10) as f32 * 0.1, 0.027 + (i / 10) as f32 * 0.1);
+                let here = super::relief(kind, u, v);
+                for (du, dv) in [(3.0, 0.0), (0.0, 3.0), (2.0, 5.0)] {
+                    let there = super::relief(kind, u + du, v + dv);
+                    assert!((here - there).abs() < 1e-3, "{kind} {u} {v} +{du} +{dv}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn glass_effects_change_the_picture_and_moving_ones_loop() {

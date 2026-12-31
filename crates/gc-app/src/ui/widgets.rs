@@ -452,10 +452,12 @@ fn slider_limits(
                 .range(lo..=hi)
                 .speed(if step > 0.0 { step } else { soft / 200.0 })
                 .suffix(suffix)
-                .custom_formatter(|v, _| fmt_num(tidy(v)))
+                .custom_formatter(|v, _| fmt_num(v))
                 .custom_parser(parse_number),
         );
-        if n != *x {
+        // A click into the field and out of it gives back the number as shown, maybe rounded:
+        // that is not a change.
+        if n != *x && Some(n) != parse_number(&fmt_num(*x)) {
             // Dragged by its steps, with Shift — freely; typed — as it is.
             let free = exact && (shift || !number.dragged());
             *x = if free { n.clamp(lo, hi) } else { snap(n) };
@@ -512,12 +514,15 @@ pub const SLIDER_TIP: &str = "slider-tip";
 /// the slider ("Type a value from"); `ui::show` sets it every frame.
 pub const WIDE_TIP: &str = "slider-wide-tip";
 
+/// A number for a field next to a slider: six digits are enough to see, and a longer one
+/// (a value between two keys: 393.333334) would run over the key button.
 fn fmt_num(v: f64) -> String {
-    if v.fract() == 0.0 {
-        format!("{v:.0}")
-    } else {
-        format!("{v}")
-    }
+    let whole = v.abs().max(1.0).log10() as i32 + 1;
+    // Under 0.1 the zeros after the point do not count.
+    let places = if v.abs() < 0.1 { 6 } else { (6 - whole).max(1) };
+    let k = 10f64.powi(places);
+    // `+ 0.0`: no "-0".
+    format!("{}", (v * k).round() / k + 0.0)
 }
 
 /// Labels for [`linked_size`]: width, height and the chain button tooltip.
@@ -944,6 +949,27 @@ pub fn combo_strip(ui: &egui::Ui, combo: egui::Rect, colors: &[Rgb], smooth: boo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numbers_next_to_sliders_are_short_and_typed_ones_whole() {
+        for (v, text) in [
+            (393.333334, "393.333"),
+            (359.999993, "360"),
+            (-0.0000001, "0"),
+            (0.30000001192, "0.3"),
+            (1.0 / 3.0, "0.33333"),
+            (0.0375, "0.0375"),
+            (0.000125, "0.000125"),
+            (-3.25, "-3.25"),
+            (250.5, "250.5"),
+            (-1234.56, "-1234.56"),
+            (123456.5, "123456.5"),
+            (1000.0, "1000"),
+            (0.0, "0"),
+        ] {
+            assert_eq!(fmt_num(v), text);
+        }
+    }
 
     #[test]
     fn every_setting_help_belongs_to_a_setting() {
