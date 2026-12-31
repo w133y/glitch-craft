@@ -62,11 +62,12 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         let c = glow[y1 * p.sw + x0].rgb;
         let d = glow[y1 * p.sw + x1].rgb;
         let gv = clamp(((a * (1.0 - tx) + b * tx) * (1.0 - ty) + (c * (1.0 - tx) + d * tx) * ty) * p.gain,
-            vec3<f32>(0.0), vec3<f32>(1.0));
+            vec3<f32>(-1.0), vec3<f32>(1.0));
         let i = id.y * p.w + id.x;
         let raw = src[i];
         let base = unpack(raw).rgb;
-        let o = base + gv - base * gv;
+        // A negative glow darkens.
+        let o = select(base + gv - base * gv, base * (1.0 + gv), gv < vec3<f32>(0.0));
         dst[i] = q(o.r) | (q(o.g) << 8u) | (q(o.b) << 16u) | (raw & 0xff000000u);
     }
 }

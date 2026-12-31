@@ -122,7 +122,8 @@ impl Effect for RainOnGlass {
         let (rain, beads, size, fog, refr) =
             (v("rain"), v("beads"), v("size"), v("fog"), v("refraction"));
         let speed = crate::motion::speed_of(p);
-        let g = side * (0.035 + size * 0.07);
+        // A drop never gets smaller than a dot, whatever the size asks for.
+        let g = side * (0.035 + size * 0.07).max(0.005);
         let cols = (wf / g).ceil() as u32;
         let seed = ctx.seed;
         let phase = ctx.phase;

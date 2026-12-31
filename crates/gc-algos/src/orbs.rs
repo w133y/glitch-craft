@@ -83,7 +83,7 @@ pub fn apply_orbs(img: &Image, orbs: &[Orb], intensity: f32) -> Image {
 
 fn orb_layer(img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image {
     let layout = OrbLayout {
-        count: p.num("orbCount") as u32,
+        count: p.num("orbCount").round() as u32,
         size: p.num("orbSize") as f32,
         random: p.num("orbRandom") as f32 / 100.0,
         offset: p.num("orbOffset") as f32 / 100.0,
@@ -109,7 +109,7 @@ fn orb_layer(img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image {
     apply_orbs(img, &orbs, p.num("orbIntensity") as f32 / 100.0)
 }
 
-const COUNT: ControlDef = slider("orbCount", "Orbs", 1.0, 50.0, 1.0, 8.0);
+const COUNT: ControlDef = slider("orbCount", "Orbs", 1.0, 50.0, 1.0, 8.0).within(0.0, 600.0);
 const SIZE: ControlDef = slider("orbSize", "Orb Size", 10.0, 400.0, 10.0, 80.0).px();
 const INTENSITY: ControlDef = slider("orbIntensity", "Glow", 0.0, 100.0, 5.0, 60.0);
 const RANDOM: ControlDef = slider("orbRandom", "Scatter", 0.0, 100.0, 1.0, 0.0);

@@ -525,9 +525,9 @@ static PHYLLO_META: EffectMeta = EffectMeta {
     description: "Seeds packed like a sunflower head: each one turned by the golden angle, coloured from the photo or palette.",
     features: PAL,
     controls: &[
-        slider("count", "Count", 0.0, 100.0, 1.0, 45.0),
+        slider("count", "Count", 0.0, 100.0, 1.0, 45.0).within(0.0, 5000.0),
         slider("angle", "Divergence Angle", 130.0, 145.0, 0.01, 137.51),
-        slider("dot", "Dot Size", 0.0, 100.0, 1.0, 70.0),
+        slider("dot", "Dot Size", 0.0, 100.0, 1.0, 70.0).within(0.0, 1000.0),
         slider("spread", "Spread", 0.0, 100.0, 1.0, 70.0),
         dropdown("shape", "Shape", &["dots", "petals", "squares"], "dots"),
         dropdown("color", "Color", &["photo", "palette", "mono"], "photo"),
@@ -746,11 +746,11 @@ static FLOW_META: EffectMeta = EffectMeta {
     description: "Thousands of particles trace a swirling flow field that can follow the photo's contours; dashes run along the lines.",
     features: PAL,
     controls: &[
-        slider("particles", "Particles", 0.0, 100.0, 1.0, 50.0),
-        slider("length", "Length", 0.0, 100.0, 1.0, 50.0),
+        slider("particles", "Particles", 0.0, 100.0, 1.0, 50.0).within(0.0, 400.0),
+        slider("length", "Length", 0.0, 100.0, 1.0, 50.0).within(0.0, 600.0),
         slider("scale", "Scale", 0.0, 100.0, 1.0, 40.0),
         slider("follow", "Follow Photo", 0.0, 100.0, 1.0, 30.0),
-        slider("width", "Line Width", 0.0, 100.0, 1.0, 20.0),
+        slider("width", "Line Width", 0.0, 100.0, 1.0, 20.0).within(0.0, 400.0),
         dropdown("color", "Color", &["photo", "palette", "mono"], "photo"),
         dropdown(
             "background",
@@ -867,7 +867,7 @@ impl Effect for ParticleFlow {
         let n = (200.0 + pct(p, "particles").powf(1.3) * 5000.0) as usize;
         let steps = (10.0 + pct(p, "length") * 190.0) as usize;
         let st = side * 0.003;
-        let r = side * (0.0006 + 0.004 * pct(p, "width")) + ctx.px(0.5);
+        let r = (side * (0.0006 + 0.004 * pct(p, "width")) + ctx.px(0.5)).max(ctx.px(0.1));
         let t = ctx.phase * speed_of(p);
         let mode = p.text("color");
         let pal = ramp_colors(ctx.palette);
@@ -942,6 +942,20 @@ static ONYX_META: EffectMeta = EffectMeta {
     ],
 };
 
+pub(super) fn stones(name: &str, pal: &gc_palette::Palette) -> Vec<[f32; 3]> {
+    match name {
+        "agate" => vec![
+            [0.3, 0.1, 0.05],
+            [0.8, 0.4, 0.12],
+            [0.95, 0.88, 0.74],
+            [0.55, 0.62, 0.72],
+        ],
+        "malachite" => vec![[0.01, 0.15, 0.09], [0.05, 0.42, 0.24], [0.4, 0.82, 0.58]],
+        "palette" => ramp_colors(pal),
+        _ => vec![[0.03, 0.03, 0.035], [0.3, 0.3, 0.31], [0.93, 0.92, 0.9]],
+    }
+}
+
 impl Effect for LiquidOnyx {
     fn meta(&self) -> &EffectMeta {
         &ONYX_META
@@ -972,17 +986,7 @@ impl Effect for LiquidOnyx {
         });
         let bands = 2.0 + 14.0 * pct(p, "bands");
         let sh = 0.5 * (1.0 - pct(p, "sharpness")) + 0.02;
-        let stones: Vec<[f32; 3]> = match p.text("stone") {
-            "agate" => vec![
-                [0.3, 0.1, 0.05],
-                [0.8, 0.4, 0.12],
-                [0.95, 0.88, 0.74],
-                [0.55, 0.62, 0.72],
-            ],
-            "malachite" => vec![[0.01, 0.15, 0.09], [0.05, 0.42, 0.24], [0.4, 0.82, 0.58]],
-            "palette" => ramp_colors(ctx.palette),
-            _ => vec![[0.03, 0.03, 0.035], [0.3, 0.3, 0.31], [0.93, 0.92, 0.9]],
-        };
+        let stones: Vec<[f32; 3]> = stones(p.text("stone"), ctx.palette);
         let mix = pct(p, "mix");
         render(img, |x, y| {
             let v = field.at(x as f32 + 0.5, y as f32 + 0.5)[0];
@@ -1012,8 +1016,8 @@ static VEIN_META: EffectMeta = EffectMeta {
     features: PAL,
     controls: &[
         dropdown("shape", "Shape", &["leaf", "frame", "circle"], "leaf"),
-        slider("density", "Density", 0.0, 100.0, 1.0, 50.0),
-        slider("time", "Time", 0.0, 100.0, 1.0, 70.0),
+        slider("density", "Density", 0.0, 100.0, 1.0, 50.0).within(0.0, 800.0),
+        slider("time", "Time", 0.0, 100.0, 1.0, 70.0).within(0.0, 1000.0),
         slider("thickness", "Thickness", 0.0, 100.0, 1.0, 40.0),
         slider("influence", "Photo Influence", 0.0, 100.0, 1.0, 40.0),
         dropdown("color", "Color", &["palette", "photo", "mono"], "palette"),
@@ -1393,7 +1397,7 @@ static PAPER_META: EffectMeta = EffectMeta {
             &["cream", "white", "kraft", "grey", "black"],
             "cream",
         ),
-        slider("fibres", "Fibres", 0.0, 100.0, 1.0, 50.0),
+        slider("fibres", "Fibres", 0.0, 100.0, 1.0, 50.0).within(0.0, 2000.0),
         slider("mottling", "Mottling", 0.0, 100.0, 1.0, 40.0),
         slider("grain", "Grain", 0.0, 100.0, 1.0, 40.0),
         slider("laid", "Laid Lines", 0.0, 100.0, 1.0, 0.0),
@@ -1403,6 +1407,16 @@ static PAPER_META: EffectMeta = EffectMeta {
         slider("photo", "Photo", 0.0, 100.0, 1.0, 0.0),
     ],
 };
+
+pub(super) fn paper_tone(name: &str) -> [f32; 3] {
+    match name {
+        "white" => [0.97, 0.97, 0.955],
+        "kraft" => [0.72, 0.56, 0.38],
+        "grey" => [0.62, 0.62, 0.61],
+        "black" => [0.09, 0.09, 0.1],
+        _ => [0.95, 0.91, 0.82],
+    }
+}
 
 impl Effect for ProceduralPaper {
     fn meta(&self) -> &EffectMeta {
@@ -1418,13 +1432,7 @@ impl Effect for ProceduralPaper {
         let side = wf.min(hf);
         let src = Src::new(img);
         let seed = ctx.seed;
-        let base = match p.text("tone") {
-            "white" => [0.97, 0.97, 0.955],
-            "kraft" => [0.72, 0.56, 0.38],
-            "grey" => [0.62, 0.62, 0.61],
-            "black" => [0.09, 0.09, 0.1],
-            _ => [0.95, 0.91, 0.82],
-        };
+        let base = paper_tone(p.text("tone"));
         let dark_paper = luma(base) < 0.3;
         // Fibres: short curved threads, light and dark.
         let fib = pct(p, "fibres");

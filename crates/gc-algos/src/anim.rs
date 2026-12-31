@@ -301,7 +301,7 @@ fn clamp_settings(e: &mut EffectInstance) {
     } else {
         0.0
     };
-    e.dpi_scale = e.dpi_scale.clamp(1, 16);
+    e.dpi_scale = e.dpi_scale.clamp(1, gc_core::MAX_PIXEL);
     e.color_depth = e.color_depth.clamp(2, 256);
     e.pre.clamp();
     e.post.clamp();
@@ -674,11 +674,15 @@ mod tests {
         assert_eq!(e.dpi_scale, 3);
         // Overshooting values are kept in range.
         set_target(&mut e, "post.glow.intensity", 5000.0);
-        assert_eq!(e.post.glow.intensity, 1000.0);
+        assert_eq!(e.post.glow.intensity, 5000.0);
+        set_target(&mut e, "post.glow.intensity", 1e9);
+        assert_eq!(e.post.glow.intensity, gc_core::fx::reach::GLOW_INTENSITY.1);
         set_target(&mut e, "lum_threshold", f64::NAN);
         assert_eq!(e.lum_threshold, 0.0);
         set_target(&mut e, "dpi_scale", 99.0);
-        assert_eq!(e.dpi_scale, 16);
+        assert_eq!(e.dpi_scale, 99);
+        set_target(&mut e, "dpi_scale", 9999.0);
+        assert_eq!(e.dpi_scale, gc_core::MAX_PIXEL);
     }
 
     #[test]

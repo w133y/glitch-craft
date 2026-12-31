@@ -28,7 +28,7 @@ static RAIN_META: EffectMeta = EffectMeta {
     controls: &[
         slider("columns", "Columns", 16.0, 320.0, 1.0, 64.0),
         slider("speed", "Speed", -5.0, 8.0, 1.0, 2.0),
-        slider("density", "Density", 0.0, 100.0, 1.0, 60.0),
+        slider("density", "Density", 0.0, 100.0, 1.0, 60.0).within(0.0, 2000.0),
         slider("trail", "Trail Length", 5.0, 100.0, 1.0, 40.0),
         slider("image", "Image Influence", 0.0, 100.0, 1.0, 85.0),
         slider("fill", "Picture Fill", 0.0, 100.0, 1.0, 0.0),
@@ -176,7 +176,7 @@ static DUST_META: EffectMeta = EffectMeta {
     description: "Soft glowing specks drift through the frame with depth and twinkle (bokeh).",
     features: PALETTE_ONLY,
     controls: &[
-        slider("amount", "Amount", 10.0, 800.0, 1.0, 180.0),
+        slider("amount", "Amount", 10.0, 800.0, 1.0, 180.0).within(0.0, 20000.0),
         slider("size", "Size", 1.0, 100.0, 1.0, 40.0),
         slider("softness", "Softness", 0.0, 100.0, 1.0, 60.0),
         slider("speed", "Speed", -5.0, 6.0, 1.0, 1.0),
@@ -321,7 +321,7 @@ static FILM_META: EffectMeta = EffectMeta {
         slider("grain", "Grain", 0.0, 100.0, 1.0, 35.0),
         slider("flicker", "Flicker", 0.0, 100.0, 1.0, 30.0),
         slider("weave", "Gate Weave", 0.0, 100.0, 1.0, 30.0),
-        slider("dust", "Dust", 0.0, 100.0, 1.0, 35.0),
+        slider("dust", "Dust", 0.0, 100.0, 1.0, 35.0).within(0.0, 2000.0),
         slider("scratches", "Scratches", 0.0, 100.0, 1.0, 25.0),
         slider("leak", "Light Leak", 0.0, 100.0, 1.0, 35.0),
         slider("fade", "Fade", 0.0, 100.0, 1.0, 25.0),

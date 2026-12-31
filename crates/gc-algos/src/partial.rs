@@ -114,8 +114,19 @@ pub fn local_reach(e: &EffectInstance, k: f32) -> Option<(u32, u32)> {
     }
     let cells = local_cells(&e.algo_id)?;
     let effect = crate::registry::get(&e.algo_id)?;
+    // Patterns turned or of another size need not repeat every `align` pixels.
+    let own = |c: &&gc_core::ControlDef| SHAPING.contains(&c.id);
+    let off = |c: &gc_core::ControlDef| {
+        e.params
+            .0
+            .get(c.id)
+            .is_some_and(|v| *v != c.default_value())
+    };
+    if effect.meta().controls.iter().filter(own).any(off) {
+        return None;
+    }
     let dpi = if effect.meta().features.dpi {
-        e.dpi_scale.clamp(1, 16)
+        e.dpi_scale.clamp(1, gc_core::MAX_PIXEL)
     } else {
         1
     };
@@ -161,6 +172,9 @@ const LOCAL: &[(&str, u32)] = &[
     ("grout-tiles", 7),
     ("circle-grid", 7),
 ];
+
+/// The settings that change where the patterns and cells of those effects fall.
+const SHAPING: &[&str] = &["angle", "patternScale", "cellSize", "lineSpacing"];
 
 #[cfg(test)]
 mod tests {
@@ -238,6 +252,13 @@ mod tests {
             for v in 0..choices.max(8) {
                 let mut e = EffectInstance::new(id);
                 for c in controls {
+                    if SHAPING.contains(&c.id) {
+                        // Drawn whole at any other value.
+                        let mut e = EffectInstance::new(id);
+                        e.params.set(c.id, 7.0);
+                        assert!(local_reach(&e, 1.0).is_none(), "{id} {}", c.id);
+                        continue;
+                    }
                     match c.control {
                         Control::Slider {
                             min, max, default, ..

@@ -16,6 +16,9 @@ pub struct LineOpts {
     pub bleed: f32,
     /// Exponential smoothing of the error (0 — no smoothing).
     pub ema: f32,
+    /// Random noise in the choice of a colour (0 — none, 1 — the whole tone range).
+    pub noise: f32,
+    pub seed: u64,
 }
 
 impl Default for LineOpts {
@@ -26,6 +29,8 @@ impl Default for LineOpts {
             serpentine: false,
             bleed: 0.0,
             ema: 0.0,
+            noise: 0.0,
+            seed: 0,
         }
     }
 }
@@ -54,6 +59,8 @@ pub fn line_diffuse(
     let mut bleed_in = vec![[0f32; 3]; len as usize];
     let mut bleed_out = vec![[0f32; 3]; len as usize];
     let lk = pal.lookup();
+    // Past these the kept error would grow without end.
+    let (ema, bleed) = (o.ema.clamp(-0.98, 0.98), o.bleed.clamp(-1.0, 1.0));
     for a in 0..lines {
         let rev = o.serpentine && a % 2 == 1;
         let mut err = [0f32; 3];
@@ -65,14 +72,17 @@ pub fn line_diffuse(
             let b = bleed_in[pos as usize];
             let c: [f32; 3] =
                 std::array::from_fn(|ch| (src[ch] + err[ch] * k + b[ch]).clamp(-1.0, 2.0));
-            let t = bias(x, y);
+            let mut t = bias(x, y);
+            if o.noise != 0.0 {
+                t += (util::hash2(x, y, o.seed ^ 0x11E5) - 0.5) * o.noise;
+            }
             let qi = lk.index([c[0] + t, c[1] + t, c[2] + t]);
             let (q, qf) = (lk.color(qi), lk.color_f32(qi));
             out.put_pixel(x, y, Rgba([q.0, q.1, q.2, img.get_pixel(x, y)[3]]));
             for ch in 0..3 {
                 let e = c[ch] - qf[ch];
-                bleed_out[pos as usize][ch] = e * o.bleed;
-                err[ch] = (o.ema * err[ch] + (1.0 - o.ema) * e) * (1.0 - o.bleed);
+                bleed_out[pos as usize][ch] = e * bleed;
+                err[ch] = (ema * err[ch] + (1.0 - ema) * e) * (1.0 - bleed);
             }
         }
         std::mem::swap(&mut bleed_in, &mut bleed_out);

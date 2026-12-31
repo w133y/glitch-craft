@@ -47,7 +47,7 @@ fn prepared(effect: &dyn Effect, s: &EffectSettings, params: &ParamMap) -> (Para
         1.0
     };
     let dpi = if m.features.dpi {
-        s.dpi_scale.clamp(1, 16)
+        s.dpi_scale.clamp(1, gc_core::MAX_PIXEL)
     } else {
         1
     };

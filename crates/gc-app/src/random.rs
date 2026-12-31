@@ -47,8 +47,27 @@ pub fn fresh_seed() -> u64 {
 
 /// A random control value: numbers — within the middle 80 % of the range (extreme values are rarely
 /// good), with the control's step. Text and files (phrase, font) are left alone — `None`.
+///
+/// Fine settings stay as they are more often than not, and never go far.
 fn value(c: &ControlDef, rng: &mut Rng) -> Option<ParamValue> {
+    if c.tuning && rng.chance(0.6) {
+        return Some(c.default_value());
+    }
     Some(match c.control {
+        Control::Slider {
+            min,
+            max,
+            step,
+            default,
+        } if c.tuning => {
+            let v = default + (rng.f64() - 0.5) * 0.3 * (max - min);
+            let v = if step > 0.0 {
+                (v / step).round() * step
+            } else {
+                v
+            };
+            ParamValue::Num(v.clamp(min, max))
+        }
         Control::Slider { min, max, step, .. } => {
             let v = min + (0.1 + 0.8 * rng.f64()) * (max - min);
             let v = if step > 0.0 {

@@ -664,7 +664,9 @@ static NODES_META: EffectMeta = EffectMeta {
             "mixed",
         ),
         slider("markSize", "Mark Size", 1.0, 40.0, 0.5, 4.0).px(),
-        slider("line", "Line Width", 0.25, 6.0, 0.25, 1.0).px(),
+        slider("line", "Line Width", 0.25, 6.0, 0.25, 1.0)
+            .within(0.1, 30.0)
+            .px(),
         slider("dash", "Dashes", 0.0, 100.0, 1.0, 0.0),
         dropdown("ink", "Ink", INKS, "white"),
         dropdown("background", "Background", BACKS, "dim"),
@@ -870,7 +872,9 @@ static DRAFT_META: EffectMeta = EffectMeta {
         slider("extras", "Extras", 0.0, 100.0, 1.0, 40.0),
         slider("grid", "Grid", 0.0, 200.0, 1.0, 32.0).px(),
         toggle("ruler", "Ruler", true),
-        slider("line", "Line Width", 0.25, 6.0, 0.25, 1.0).px(),
+        slider("line", "Line Width", 0.25, 6.0, 0.25, 1.0)
+            .within(0.1, 30.0)
+            .px(),
         dropdown("motion", "Motion", &["sweep", "sway", "breathe"], "sweep"),
         dropdown("ink", "Ink", INKS, "white"),
         dropdown("background", "Background", BACKS, "dim"),
@@ -893,13 +897,13 @@ impl Effect for DraftingMarks {
         let co = Coarse::new(img, 2.0);
         let dens = co.f.density(Coarse::SIDE / 30.0);
         let ns = co.nodes(side / 16.0, 0.12, 2000);
-        let chains = p.num("chains") as usize;
-        let targets = p.num("targets") as usize;
+        let chains = p.num("chains").round() as usize;
+        let targets = p.num("targets").round() as usize;
         let heroes = spread_far(&ns, side * 0.12, chains + targets);
         let lw = p.num("line") as f32;
         let r0 = p.num("radius") as f32;
         let ratio = (p.num("ratio") / 100.0) as f32;
-        let count = p.num("circles") as usize;
+        let count = p.num("circles").round() as usize;
         let cols = ramp_colors(ctx.palette);
         let mode = p.text("ink");
         let motion = p.text("motion");
@@ -1246,7 +1250,7 @@ impl Effect for EditorialGrid {
             .collect();
         let margin = p.num("margin") as f32;
         let gutter = p.num("gutter") as f32;
-        let n = p.num("cells") as usize;
+        let n = p.num("cells").round() as usize;
         let adh = pct(p, "adherence");
         let global = sat
             .mean(&co.rect(&Rect {
@@ -1405,11 +1409,11 @@ impl Effect for EditorialGrid {
         for &k in &order {
             let r = &inner[k];
             let (x0, x1) = (
-                r.x0.round().max(0.0) as usize,
+                (r.x0.round().max(0.0) as usize).min(w),
                 (r.x1.round().max(0.0) as usize).min(w),
             );
             let (y0, y1) = (
-                r.y0.round().max(0.0) as usize,
+                (r.y0.round().max(0.0) as usize).min(h),
                 (r.y1.round().max(0.0) as usize).min(h),
             );
             for y in y0..y1 {
@@ -2015,7 +2019,7 @@ impl Effect for Isolines {
         let g = gradient(&l, w, h);
         let levels = p.num("levels") as f32;
         let r = p.num("line") as f32 * 0.5;
-        let index = p.num("index") as u32;
+        let index = p.num("index").round() as u32;
         let cycle = index.max(1) as f32;
         let shift = ctx.phase * cycle;
         let mode = p.text("ink");
@@ -2067,7 +2071,7 @@ static PACK_META: EffectMeta = EffectMeta {
     controls: &[
         slider("min", "Min Size", 1.0, 40.0, 0.5, 2.5).px(),
         slider("max", "Max Size", 4.0, 300.0, 1.0, 24.0).px(),
-        slider("density", "Density", 0.0, 100.0, 1.0, 70.0),
+        slider("density", "Density", 0.0, 100.0, 1.0, 70.0).within(0.0, 2000.0),
         slider("detail", "Detail", 0.0, 100.0, 1.0, 60.0),
         slider("gap", "Gap", 0.0, 10.0, 0.25, 1.0).px(),
         dropdown(
@@ -2192,7 +2196,8 @@ fn pack(
     want: impl Fn(f32, f32) -> f32,
 ) -> Vec<(f32, f32, f32)> {
     let (wf, hf) = (w as f32, h as f32);
-    let cell = rmax * 2.0 + gap;
+    // A negative gap lets the circles overlap; the grid cells stay a circle wide.
+    let cell = (rmax * 2.0 + gap).max(rmax * 2.0 * 0.5).max(1.0);
     let cw = (wf / cell).ceil() as usize;
     let ch = (hf / cell).ceil() as usize;
     let mut grid: Vec<Vec<u32>> = vec![Vec::new(); cw * ch];

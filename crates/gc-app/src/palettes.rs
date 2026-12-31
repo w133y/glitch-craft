@@ -187,6 +187,59 @@ pub fn from_image(img: &gc_core::Image, n: usize) -> Vec<Rgb> {
     gc_palette::extract(&px, n)
 }
 
+/// Which palette is open in the editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sel {
+    Builtin(usize),
+    Custom(usize),
+}
+
+/// The "Palettes" window state.
+pub struct Editor {
+    pub open: bool,
+    pub sel: Sel,
+    /// How many colours to take from an image.
+    pub extract_n: usize,
+    /// The next click on the canvas picks a colour.
+    pub eyedropper: bool,
+    /// The colour being edited in a custom palette.
+    pub color: usize,
+    /// A custom palette was changed but not written yet (written when the mouse button is released).
+    pub unsaved: bool,
+}
+
+impl Default for Editor {
+    fn default() -> Self {
+        Self {
+            open: false,
+            sel: Sel::Builtin(0),
+            extract_n: 8,
+            eyedropper: false,
+            color: 0,
+            unsaved: false,
+        }
+    }
+}
+
+impl Editor {
+    /// Open with palette `name` (a custom one takes precedence over a built-in one with the same name).
+    pub fn open_with(&mut self, lib: &Library, name: &str) {
+        self.open = true;
+        if let Some(i) = lib.custom.iter().position(|c| c.palette.name == name) {
+            self.sel = Sel::Custom(i);
+        } else if let Some(i) = gc_palette::builtin().iter().position(|p| p.name == name) {
+            self.sel = Sel::Builtin(i);
+        }
+    }
+
+    pub fn palette<'a>(&self, lib: &'a Library) -> Option<&'a Palette> {
+        match self.sel {
+            Sel::Builtin(i) => gc_palette::builtin().get(i),
+            Sel::Custom(i) => lib.custom.get(i).map(|c| &c.palette),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -257,58 +310,5 @@ mod tests {
             }
         });
         assert_eq!(from_image(&img, 4), vec![Rgb(255, 0, 0)]);
-    }
-}
-
-/// Which palette is open in the editor.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Sel {
-    Builtin(usize),
-    Custom(usize),
-}
-
-/// The "Palettes" window state.
-pub struct Editor {
-    pub open: bool,
-    pub sel: Sel,
-    /// How many colours to take from an image.
-    pub extract_n: usize,
-    /// The next click on the canvas picks a colour.
-    pub eyedropper: bool,
-    /// The colour being edited in a custom palette.
-    pub color: usize,
-    /// A custom palette was changed but not written yet (written when the mouse button is released).
-    pub unsaved: bool,
-}
-
-impl Default for Editor {
-    fn default() -> Self {
-        Self {
-            open: false,
-            sel: Sel::Builtin(0),
-            extract_n: 8,
-            eyedropper: false,
-            color: 0,
-            unsaved: false,
-        }
-    }
-}
-
-impl Editor {
-    /// Open with palette `name` (a custom one takes precedence over a built-in one with the same name).
-    pub fn open_with(&mut self, lib: &Library, name: &str) {
-        self.open = true;
-        if let Some(i) = lib.custom.iter().position(|c| c.palette.name == name) {
-            self.sel = Sel::Custom(i);
-        } else if let Some(i) = gc_palette::builtin().iter().position(|p| p.name == name) {
-            self.sel = Sel::Builtin(i);
-        }
-    }
-
-    pub fn palette<'a>(&self, lib: &'a Library) -> Option<&'a Palette> {
-        match self.sel {
-            Sel::Builtin(i) => gc_palette::builtin().get(i),
-            Sel::Custom(i) => lib.custom.get(i).map(|c| &c.palette),
-        }
     }
 }

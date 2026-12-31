@@ -6711,3 +6711,108 @@ fn free_transform_of_a_big_picture_does_not_hold_the_mouse() {
     assert_eq!((now.x, now.y), (turned.x, turned.y));
     assert_eq!(h.state().shell.tab().unwrap().history.position(), steps + 2);
 }
+
+/// A document with one effect, selected.
+fn effect_tab(algo: &str) -> DocTab {
+    let mut t = sample_tab();
+    t.selected = Some(t.add_effect(algo));
+    t
+}
+
+/// Any number can be typed into an effect setting: below zero, between the steps of the
+/// slider and past its ends; one history step each.
+#[test]
+fn effect_settings_take_any_typed_number() {
+    use egui::{Event, Key, Modifiers};
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(effect_tab("hex-mosaic"));
+    settle(&mut h);
+    let at = |h: &Harness<'static, GlitchApp>, id: &str| {
+        let t = h.state().shell.tab().unwrap();
+        let gc_core::LayerKind::Effect(e) = &t.doc.find(t.selected.unwrap()).unwrap().kind else {
+            panic!("effect")
+        };
+        e.params.num(id)
+    };
+    let inspector = egui::pos2(1300.0, 400.0);
+    for (row, id, before, typed, want) in [
+        ("Cell Size", "cellSize", 16.0, "250.5", 250.5),
+        ("Cell Gap", "gap", 0.0, "-3,25", -3.25),
+        ("Angle", "angle", 0.0, "-45", -45.0),
+    ] {
+        scroll_to(&mut h, row, inspector, 500.0);
+        let steps = h.state().shell.tab().unwrap().history.position();
+        spin(&h, row, before).click();
+        h.run_steps(1);
+        h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        // Letter by letter, as typed by hand.
+        for c in typed.chars() {
+            h.event(Event::Text(c.to_string()));
+            h.run_steps(1);
+        }
+        h.key_press(Key::Enter);
+        settle(&mut h);
+        assert_eq!(at(&h, id), want, "{row}");
+        let now = h.state().shell.tab().unwrap().history.position();
+        assert_eq!(now, steps + 1, "{row}: history steps");
+        // It stays there while nobody touches it.
+        h.run_steps(3);
+        assert_eq!(at(&h, id), want, "{row}");
+    }
+    snap(&mut h, "99-typed-numbers");
+}
+
+/// Lists of palettes and of named colours show the colours next to the names.
+#[test]
+fn lists_show_their_colours() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().shell.set_lang(Lang::En);
+    h.state_mut().shell.add_tab(effect_tab("thermal"));
+    settle(&mut h);
+    let inspector = egui::pos2(1300.0, 400.0);
+    scroll_to(&mut h, "Heat Palette", inspector, 500.0);
+    h.get_by_label("Heat Palette");
+    let list = |h: &Harness<'static, GlitchApp>, value: &str| {
+        h.query_all_by_role(egui::accesskit::Role::ComboBox)
+            .find(|n| {
+                use egui_kittest::kittest::NodeT;
+                n.accesskit_node().value().as_deref() == Some(value)
+            })
+            .unwrap_or_else(|| panic!("no list showing {value}"))
+            .rect()
+            .center()
+    };
+    let at = list(&h, "Iron");
+    click(&mut h, at);
+    h.run_steps(3);
+    snap(&mut h, "100-named-colours");
+    h.get_by_label("Rainbow").click();
+    settle(&mut h);
+    let t = h.state().shell.tab().unwrap();
+    let gc_core::LayerKind::Effect(e) = &t.doc.find(t.selected.unwrap()).unwrap().kind else {
+        panic!("effect")
+    };
+    assert_eq!(e.params.text("heat"), "rainbow");
+    let name = e.palette.name.clone();
+
+    // The palettes of an effect that uses one.
+    h.state_mut().shell.add_tab(effect_tab("floyd-steinberg"));
+    settle(&mut h);
+    let at = list(&h, &name);
+    click(&mut h, at);
+    h.run_steps(3);
+    snap(&mut h, "101-palette-list");
+    let other = gc_palette::builtin()
+        .iter()
+        .find(|p| p.name != name)
+        .unwrap();
+    h.get_by_label(&other.name).click();
+    settle(&mut h);
+    let t = h.state().shell.tab().unwrap();
+    let gc_core::LayerKind::Effect(e) = &t.doc.find(t.selected.unwrap()).unwrap().kind else {
+        panic!("effect")
+    };
+    assert_eq!(e.palette.name, other.name);
+}

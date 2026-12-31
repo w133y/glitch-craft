@@ -29,6 +29,7 @@ pub mod structure;
 pub mod style;
 pub mod svg;
 pub mod text;
+pub mod tune;
 pub mod typeset;
 pub mod util;
 pub mod waves;

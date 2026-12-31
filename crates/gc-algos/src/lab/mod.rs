@@ -9,6 +9,9 @@ mod grime;
 mod growth;
 mod matter;
 mod print;
+mod swatch;
+
+pub use swatch::{Swatch, swatch};
 
 pub use film::{
     BwVintage, Cyanotype, Film35, FilmBurn, FilmGrain, GradientMap, LightLeak, Thermal,

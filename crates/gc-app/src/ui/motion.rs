@@ -7,7 +7,7 @@ use crate::theme;
 use eframe::egui::{self, RichText};
 use gc_core::{Control, EffectInstance, Key, Lfo, TIME_TARGET, Track, Wave};
 
-/// Layer settings fields that can oscillate: (path, range, default "from" / "to").
+/// Layer settings fields that can oscillate: (path, usual range, default "from" / "to").
 const FIELDS: [(&str, f64, f64, f64, f64); 14] = [
     ("opacity", 0.0, 1.0, 1.0, 0.3),
     ("lum_threshold", -1.0, 1.0, -0.2, 0.2),
@@ -25,7 +25,39 @@ const FIELDS: [(&str, f64, f64, f64, f64); 14] = [
     ("place.scale", 0.05, 4.0, 1.0, 1.5),
 ];
 
-/// The target's range and defaults: an effect control or a settings field.
+/// How far the numbers of a settings field may go.
+fn field_limits(target: &str) -> Option<(f64, f64)> {
+    use gc_core::fx::reach;
+    let (lo, hi) = match target {
+        "pre.hue" => reach::ANGLE,
+        "pre.brightness" | "pre.contrast" | "pre.saturation" | "post.tint.opacity" => {
+            reach::PERCENT
+        }
+        "post.glow.intensity" => reach::GLOW_INTENSITY,
+        "post.glow.radius" => reach::GLOW_RADIUS,
+        "post.chromatic.max_displace" | "post.jpeg.block_shift" => reach::SHIFT,
+        "place.x" | "place.y" | "place.scale" => (-100.0, 100.0),
+        _ => return None,
+    };
+    Some((lo as f64, hi as f64))
+}
+
+/// The step of a drag by one point: a part of the usual range, however far the numbers may go.
+fn drag_speed(e: &EffectInstance, target: &str) -> f64 {
+    let control =
+        gc_algos::get(&e.algo_id).and_then(|f| f.meta().controls.iter().find(|c| c.id == target));
+    let span = match control.map(|c| c.control) {
+        Some(Control::Slider { min, max, .. }) => max - min,
+        Some(_) => 360.0,
+        None => FIELDS
+            .iter()
+            .find(|f| f.0 == target)
+            .map_or(100.0, |f| f.2 - f.1),
+    };
+    (span / 300.0).max(0.001)
+}
+
+/// The limits and defaults of the target: an effect control or a settings field.
 fn target_info(e: &EffectInstance, target: &str) -> (f64, f64, f64, f64) {
     if let Some(c) =
         gc_algos::get(&e.algo_id).and_then(|f| f.meta().controls.iter().find(|c| c.id == target))
@@ -48,7 +80,10 @@ fn target_info(e: &EffectInstance, target: &str) -> (f64, f64, f64, f64) {
     FIELDS
         .iter()
         .find(|f| f.0 == target)
-        .map_or((-1000.0, 1000.0, 0.0, 1.0), |f| (f.1, f.2, f.3, f.4))
+        .map_or((-1000.0, 1000.0, 0.0, 1.0), |f| {
+            let (lo, hi) = field_limits(target).unwrap_or((f.1, f.2));
+            (lo, hi, f.3, f.4)
+        })
 }
 
 /// The target label: the control name or the translated field.
@@ -149,7 +184,7 @@ pub fn editor(ui: &mut egui::Ui, t: &I18n, e: &mut EffectInstance, kc: &mut KeyC
                     });
                 });
                 let (min, max, _, _) = target_info(&e_view, &lfo.target);
-                let speed = ((max - min) / 300.0).max(0.001);
+                let speed = drag_speed(&e_view, &lfo.target);
                 ui.horizontal(|ui| {
                     ui.label(t.tr("motion-from"));
                     ui.add(

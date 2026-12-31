@@ -286,6 +286,7 @@ pub fn slider_wide(
         step,
         suffix,
         Some(default),
+        true,
         Some(Box::new(trailing)),
     )
 }
@@ -301,12 +302,54 @@ fn slider_core(
     default: Option<f64>,
 ) -> bool {
     let limits = (*range.start(), *range.end());
-    slider_limits(ui, label, v, range, limits, step, suffix, default, None)
+    slider_limits(
+        ui, label, v, range, limits, step, suffix, default, false, None,
+    )
+}
+
+/// Like [`slider_d`], and the number may be typed past the slider ends, up to `limits`.
+pub fn slider_to(
+    ui: &mut egui::Ui,
+    label: &str,
+    v: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    step: f64,
+    default: f32,
+    limits: (f32, f32),
+) {
+    let mut x = *v as f64;
+    let r = *range.start() as f64..=*range.end() as f64;
+    let l = (limits.0 as f64, limits.1 as f64);
+    let d = Some(default as f64);
+    if slider_limits(ui, label, &mut x, r, l, step, "", d, true, None) {
+        *v = x as f32;
+    }
 }
 
 /// Widgets drawn after a slider, in its grid cell.
 type Trailing<'a> = Box<dyn FnOnce(&mut egui::Ui) + 'a>;
 
+/// `v` without the tail an `f32` or a chain of steps leaves (0.30000001192 → 0.3).
+fn tidy(v: f64) -> f64 {
+    (v * 1e6).round() / 1e6
+}
+
+/// A number as typed by hand: spaces, a decimal comma, a unit after it and a long minus are fine.
+fn parse_number(s: &str) -> Option<f64> {
+    let s: String = s
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .map(|c| match c {
+            ',' => '.',
+            '−' | '–' => '-',
+            c => c,
+        })
+        .collect();
+    let s = s.trim_end_matches(|c: char| !c.is_ascii_digit() && c != '.');
+    s.parse().ok().filter(|v: &f64| v.is_finite())
+}
+
+/// `exact` — a typed number is taken as it is (within `limits`), not on the slider's steps.
 #[allow(clippy::too_many_arguments)]
 fn slider_limits(
     ui: &mut egui::Ui,
@@ -317,21 +360,23 @@ fn slider_limits(
     step: f64,
     suffix: &str,
     default: Option<f64>,
+    exact: bool,
     trailing: Option<Trailing<'_>>,
 ) -> bool {
-    let (lo, hi) = (*range.start(), *range.end());
-    let wide = limits.0 < lo || limits.1 > hi;
-    let (lo, hi) = (limits.0.min(lo), limits.1.max(hi));
-    let soft = (*range.end() - *range.start()).max(1e-9);
-    let snap = |x: f64| {
-        let x = x.clamp(lo, hi);
+    let start = *range.start();
+    let wide = limits.0 < start || limits.1 > *range.end();
+    let (lo, hi) = (limits.0.min(start), limits.1.max(*range.end()));
+    let soft = (*range.end() - start).max(1e-9);
+    let on_step = |x: f64| {
         if step > 0.0 {
-            (lo + ((x - lo) / step).round() * step).clamp(lo, hi)
+            start + ((x - start) / step).round() * step
         } else {
             x
         }
     };
-    let mut x = *v;
+    let snap = |x: f64| tidy(on_step(x).clamp(lo, hi));
+    let was = tidy(*v);
+    let mut x = was;
     let help = ui.ctx().data_mut(|m| {
         let id = egui::Id::unique(SLIDER_HELP);
         let h = m.get_temp::<String>(id);
@@ -385,52 +430,73 @@ fn slider_limits(
         }
     }
     slider_width(ui);
-    let mut s = egui::Slider::new(&mut x, range).suffix(suffix);
-    if step > 0.0 {
-        s = s.step_by(step);
-    }
-    if wide {
-        // The number box accepts values past the slider ends; they are kept within `limits`.
-        s = s.clamping(egui::SliderClamping::Never);
-    }
-    let resp = match trailing {
-        // In the same grid cell: a third column would start past the widest row.
-        Some(f) => {
-            ui.horizontal(|ui| {
+    let row = |ui: &mut egui::Ui, x: &mut f64| {
+        let shift = ui.input(|i| i.modifiers.shift);
+        let mut at = *x;
+        let mut s = egui::Slider::new(&mut at, range)
+            .show_value(false)
+            .clamping(egui::SliderClamping::Never);
+        if step > 0.0 {
+            s = s.step_by(step);
+        }
+        let bar = ui.add(s);
+        // The slider puts its value on a step every frame, also when nobody touches it: only a
+        // real move counts, so a number typed between the steps stays.
+        let held = bar.dragged() || bar.clicked() || bar.is_pointer_button_down_on();
+        if held || (bar.changed() && (at - on_step(*x)).abs() > 1e-9) {
+            *x = snap(at);
+        }
+        let mut n = *x;
+        let number = ui.add(
+            egui::DragValue::new(&mut n)
+                .range(lo..=hi)
+                .speed(if step > 0.0 { step } else { soft / 200.0 })
+                .suffix(suffix)
+                .custom_formatter(|v, _| fmt_num(tidy(v)))
+                .custom_parser(parse_number),
+        );
+        if n != *x {
+            // Dragged by its steps, with Shift — freely; typed — as it is.
+            let free = exact && (shift || !number.dragged());
+            *x = if free { n.clamp(lo, hi) } else { snap(n) };
+        }
+        (bar, number)
+    };
+    let (bar, number) = ui
+        .horizontal(|ui| match trailing {
+            // In the same grid cell: a third column would start past the widest row.
+            Some(f) => {
                 let w = &mut ui.spacing_mut().slider_width;
                 *w = (*w - 24.0).max(60.0);
-                let r = ui.add(s);
+                let r = row(ui, &mut x);
                 // Flush right, so the buttons line up whatever the width of the number.
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), f);
                 r
-            })
-            .inner
-        }
-        None => ui.add(s),
-    };
-    if wide {
-        x = snap(x);
-        if resp.hovered() {
-            let tip = ui.ctx().data(|m| {
-                m.get_temp::<String>(egui::Id::unique(WIDE_TIP))
-                    .unwrap_or_default()
-            });
-            if !tip.is_empty() {
-                resp.clone()
-                    .on_hover_text(format!("{tip} {}…{}", fmt_num(lo), fmt_num(hi)));
             }
+            None => row(ui, &mut x),
+        })
+        .inner;
+    if wide && (bar.hovered() || number.hovered()) {
+        let tip = ui.ctx().data(|m| {
+            m.get_temp::<String>(egui::Id::unique(WIDE_TIP))
+                .unwrap_or_default()
+        });
+        if !tip.is_empty() {
+            (bar.clone() | number.clone()).on_hover_text(format!(
+                "{tip} {}…{}",
+                fmt_num(lo),
+                fmt_num(hi)
+            ));
         }
     }
     if let Some(d) = default
-        && resp.double_clicked()
+        && bar.double_clicked()
     {
         x = d;
     }
     ui.end_row();
-    // Write back only a real change: a Slider with step_by recomputes the value as
-    // min + n·step even without interaction (1.7 → 1.7000000000000002) and reports changed() too,
-    // which is an extra history step.
-    if (x - *v).abs() > 1e-6 * v.abs().max(1.0) {
+    // Write back only a real change: anything else would be an extra history step.
+    if x != was {
         *v = x;
         true
     } else {
@@ -657,102 +723,130 @@ pub fn adjustments(ui: &mut egui::Ui, id: &str, t: &I18n, a: &mut Adjustments) {
 
 /// Adjustment sliders without the "Enabled" switch.
 pub fn adjustment_values(ui: &mut egui::Ui, id: &str, t: &I18n, a: &mut Adjustments) {
+    use gc_core::fx::reach;
     let d = Adjustments::default();
     {
         grid(ui, (id, "values"), |ui| {
-            slider_d(
+            slider_to(
                 ui,
                 &t.tr("adj-brightness"),
                 &mut a.brightness,
                 0.0..=200.0,
                 1.0,
                 d.brightness,
+                reach::PERCENT,
             );
-            slider_d(
+            slider_to(
                 ui,
                 &t.tr("adj-contrast"),
                 &mut a.contrast,
                 0.0..=200.0,
                 1.0,
                 d.contrast,
+                reach::PERCENT,
             );
-            slider_d(
+            slider_to(
                 ui,
                 &t.tr("adj-saturation"),
                 &mut a.saturation,
                 0.0..=200.0,
                 1.0,
                 d.saturation,
+                reach::PERCENT,
             );
-            slider_d(ui, &t.tr("adj-hue"), &mut a.hue, 0.0..=360.0, 1.0, d.hue);
-            slider_d(
+            slider_to(
+                ui,
+                &t.tr("adj-hue"),
+                &mut a.hue,
+                0.0..=360.0,
+                1.0,
+                d.hue,
+                reach::ANGLE,
+            );
+            slider_to(
                 ui,
                 &t.tr("adj-gamma"),
                 &mut a.gamma,
                 10.0..=300.0,
                 1.0,
                 d.gamma,
+                reach::GAMMA,
             );
-            slider_d(
+            slider_to(
                 ui,
                 &t.tr("adj-shadows"),
                 &mut a.shadows,
                 0.0..=100.0,
                 1.0,
                 d.shadows,
+                reach::PERCENT,
             );
-            slider_d(
+            slider_to(
                 ui,
                 &t.tr("adj-midtones"),
                 &mut a.midtones,
                 0.0..=100.0,
                 1.0,
                 d.midtones,
+                reach::PERCENT,
             );
-            slider_d(
+            slider_to(
                 ui,
                 &t.tr("adj-highlights"),
                 &mut a.highlights,
                 0.0..=100.0,
                 1.0,
                 d.highlights,
+                reach::PERCENT,
             );
-            slider_d(ui, &t.tr("adj-blur"), &mut a.blur, 0.0..=200.0, 1.0, d.blur);
-            slider_d(
+            slider_to(
+                ui,
+                &t.tr("adj-blur"),
+                &mut a.blur,
+                0.0..=200.0,
+                1.0,
+                d.blur,
+                reach::BLUR,
+            );
+            slider_to(
                 ui,
                 &t.tr("adj-sharpen"),
                 &mut a.sharpen,
                 0.0..=100.0,
                 1.0,
                 d.sharpen,
+                reach::PERCENT,
             );
-            slider_d(
+            slider_to(
                 ui,
                 &t.tr("adj-denoise"),
                 &mut a.denoise,
                 0.0..=100.0,
                 1.0,
                 d.denoise,
+                reach::SHARE,
             );
             check(ui, &t.tr("adj-invert"), &mut a.invert);
             check(ui, &t.tr("adj-grayscale"), &mut a.grayscale);
             check(ui, &t.tr("adj-threshold"), &mut a.threshold);
             if a.threshold {
-                slider_d(
+                slider_to(
                     ui,
                     &t.tr("adj-threshold-level"),
                     &mut a.threshold_level,
                     0.0..=100.0,
                     1.0,
                     d.threshold_level,
+                    reach::PERCENT,
                 );
-                slider_d(
+                slider_to(
                     ui,
                     &t.tr("adj-threshold-smoothing"),
                     &mut a.threshold_smoothing,
                     0.0..=100.0,
                     1.0,
                     d.threshold_smoothing,
+                    reach::SOFT,
                 );
             }
         });
@@ -767,18 +861,84 @@ pub fn adjustment_values(ui: &mut egui::Ui, id: &str, t: &I18n, a: &mut Adjustme
 pub fn swatches(ui: &mut egui::Ui, colors: &[Rgb]) {
     let w = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 12.0), egui::Sense::hover());
-    if colors.is_empty() {
+    strip(ui.painter(), rect, colors, false);
+}
+
+/// Colours side by side over `rect`; `smooth` — running into one another.
+pub fn strip(painter: &egui::Painter, rect: egui::Rect, colors: &[Rgb], smooth: bool) {
+    let n = colors.len();
+    if n == 0 || !painter.clip_rect().intersects(rect) {
         return;
     }
-    let cw = w / colors.len() as f32;
-    for (i, c) in colors.iter().enumerate() {
-        let r = egui::Rect::from_min_size(
-            rect.min + egui::vec2(i as f32 * cw, 0.0),
-            egui::vec2(cw.max(1.0), rect.height()),
-        );
-        ui.painter()
-            .rect_filled(r, 0.0, egui::Color32::from_rgb(c.0, c.1, c.2));
+    let col = |i: usize| egui::Color32::from_rgb(colors[i].0, colors[i].1, colors[i].2);
+    let smooth = smooth && n > 1;
+    let parts = if smooth { n - 1 } else { n };
+    let mut m = egui::Mesh::default();
+    for i in 0..parts {
+        let x = |k: usize| rect.left() + rect.width() * k as f32 / parts as f32;
+        let (a, b) = (col(i), col(if smooth { i + 1 } else { i }));
+        let v = m.vertices.len() as u32;
+        m.colored_vertex(egui::pos2(x(i), rect.top()), a);
+        m.colored_vertex(egui::pos2(x(i + 1), rect.top()), b);
+        m.colored_vertex(egui::pos2(x(i + 1), rect.bottom()), b);
+        m.colored_vertex(egui::pos2(x(i), rect.bottom()), a);
+        m.add_triangle(v, v + 1, v + 2);
+        m.add_triangle(v, v + 2, v + 3);
     }
+    painter.add(egui::Shape::mesh(m));
+}
+
+/// The width of the colours in a list row.
+const ROW_STRIP: f32 = 84.0;
+
+/// A list row with the colours it stands for before its name. `colors` empty — an equal gap,
+/// so the names line up.
+pub fn color_row(
+    ui: &mut egui::Ui,
+    on: bool,
+    name: &str,
+    colors: &[Rgb],
+    smooth: bool,
+) -> egui::Response {
+    let pad = ui.spacing().button_padding;
+    let galley = ui.painter().layout_no_wrap(
+        name.to_owned(),
+        egui::TextStyle::Button.resolve(ui.style()),
+        egui::Color32::PLACEHOLDER,
+    );
+    let gap = 8.0;
+    let need = pad.x * 2.0 + ROW_STRIP + gap + galley.size().x;
+    let h = (galley.size().y + pad.y * 2.0).max(ui.spacing().interact_size.y);
+    let size = egui::vec2(ui.available_width().max(need), h);
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    let enabled = ui.is_enabled();
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, on, name));
+    if ui.is_rect_visible(rect) {
+        let vis = ui.style().interact_selectable(&resp, on);
+        if on || resp.hovered() || resp.has_focus() {
+            ui.painter()
+                .rect_filled(rect, vis.corner_radius, vis.weak_bg_fill);
+        }
+        let bar = egui::Rect::from_min_size(
+            egui::pos2(rect.left() + pad.x, rect.center().y - 5.0),
+            egui::vec2(ROW_STRIP, 10.0),
+        );
+        strip(ui.painter(), bar, colors, smooth);
+        let at = egui::pos2(bar.right() + gap, rect.center().y - galley.size().y / 2.0);
+        ui.painter().galley(at, galley, vis.text_color());
+    }
+    resp
+}
+
+/// The colours of the choice inside a closed list, before its arrow.
+pub fn combo_strip(ui: &egui::Ui, combo: egui::Rect, colors: &[Rgb], smooth: bool) {
+    let arrow = ui.spacing().icon_width + ui.spacing().button_padding.x * 2.0;
+    let w = (combo.width() * 0.3).min(56.0);
+    let bar = egui::Rect::from_min_size(
+        egui::pos2(combo.right() - arrow - w, combo.center().y - 4.0),
+        egui::vec2(w, 8.0),
+    );
+    strip(ui.painter(), bar, colors, smooth);
 }
 
 #[cfg(test)]
@@ -854,6 +1014,11 @@ mod tests {
         assert_eq!(type_into_wide_slider("40"), 40.0);
         assert_eq!(type_into_wide_slider("-30"), -30.0);
         assert_eq!(type_into_wide_slider("5000"), 100.0);
+        // Between the steps of the slider, and as people write numbers.
+        assert_eq!(type_into_wide_slider("0.35"), 0.35);
+        assert_eq!(type_into_wide_slider("-2,5"), -2.5);
+        assert_eq!(type_into_wide_slider("7 %"), 7.0);
+        assert_eq!(type_into_wide_slider("abc"), 1.0);
     }
 
     #[test]

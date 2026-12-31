@@ -65,10 +65,10 @@ static DUST_META: EffectMeta = EffectMeta {
     description: "Specks of dust, hairs and fine scratches over the picture, like an old print or a dusty scan.",
     features: Features::NONE,
     controls: &[
-        slider("dust", "Dust", 0.0, 100.0, 1.0, 45.0),
+        slider("dust", "Dust", 0.0, 100.0, 1.0, 45.0).within(0.0, 3000.0),
         slider("hairs", "Hairs", 0.0, 100.0, 1.0, 30.0),
         slider("scratches", "Scratches", 0.0, 100.0, 1.0, 35.0),
-        slider("size", "Size", 0.0, 100.0, 1.0, 50.0),
+        slider("size", "Size", 0.0, 100.0, 1.0, 50.0).within(0.0, 3000.0),
         dropdown("tone", "Tone", &["mixed", "dark", "light"], "mixed"),
         slider("opacity", "Opacity", 0.0, 100.0, 1.0, 85.0),
     ],
@@ -207,7 +207,7 @@ static GRIME_META: EffectMeta = EffectMeta {
     ],
 };
 
-fn dirt_color(name: &str) -> [f32; 3] {
+pub(super) fn dirt_color(name: &str) -> [f32; 3] {
     match name {
         "soot" => c3(32, 29, 26),
         "moss" => c3(62, 78, 36),
@@ -285,6 +285,15 @@ static MUD_META: EffectMeta = EffectMeta {
     ],
 };
 
+pub(super) fn mud(name: &str) -> [f32; 3] {
+    match name {
+        "black" => c3(18, 17, 16),
+        "red" => c3(150, 18, 22),
+        "white" => c3(238, 234, 226),
+        _ => c3(86, 64, 40),
+    }
+}
+
 impl Effect for MudSplatter {
     fn meta(&self) -> &EffectMeta {
         &MUD_META
@@ -328,12 +337,7 @@ impl Effect for MudSplatter {
         }
         // A raised rim: where the blot is denser than its surroundings.
         let soft = blur1(&cov, w, h, side * 0.004);
-        let col = match p.text("color") {
-            "black" => c3(18, 17, 16),
-            "red" => c3(150, 18, 22),
-            "white" => c3(238, 234, 226),
-            _ => c3(86, 64, 40),
-        };
+        let col = mud(p.text("color"));
         let op = pct(p, "opacity");
         let seed = ctx.seed ^ 0x3D0E;
         let src = Src::new(img);
@@ -363,7 +367,7 @@ static STAINS_META: EffectMeta = EffectMeta {
     description: "Dried rings left by cups and drops: a faint tinted patch with a darker uneven edge, some rings only partly closed.",
     features: Features::NONE,
     controls: &[
-        slider("count", "Count", 0.0, 100.0, 1.0, 30.0),
+        slider("count", "Count", 0.0, 100.0, 1.0, 30.0).within(0.0, 2000.0),
         slider("size", "Size", 0.0, 100.0, 1.0, 50.0),
         slider("rim", "Rim", 0.0, 100.0, 1.0, 60.0),
         dropdown(
@@ -384,6 +388,15 @@ struct Ring {
     a0: f32,
     arc: f32,
     seed: u64,
+}
+
+pub(super) fn water_tint(name: &str) -> [f32; 3] {
+    match name {
+        "water" => c3(170, 166, 156),
+        "tea" => c3(196, 146, 72),
+        "rust" => c3(176, 92, 42),
+        _ => c3(150, 96, 48),
+    }
 }
 
 impl Effect for WaterStains {
@@ -426,12 +439,7 @@ impl Effect for WaterStains {
                 });
             }
         }
-        let tint = match p.text("tint") {
-            "water" => c3(170, 166, 156),
-            "tea" => c3(196, 146, 72),
-            "rust" => c3(176, 92, 42),
-            _ => c3(150, 96, 48),
-        };
+        let tint = water_tint(p.text("tint"));
         let rim_w = side * (0.003 + 0.008 * pct(p, "rim"));
         let rim_k = 0.3 + 0.7 * pct(p, "rim");
         let op = pct(p, "opacity");
@@ -502,6 +510,14 @@ static RUST_META: EffectMeta = EffectMeta {
     ],
 };
 
+pub(super) fn rust_tones(name: &str) -> [[f32; 3]; 3] {
+    match name {
+        "dark" => [c3(40, 22, 14), c3(92, 44, 22), c3(140, 80, 40)],
+        "patina" => [c3(40, 70, 60), c3(70, 135, 112), c3(130, 185, 160)],
+        _ => [c3(70, 30, 14), c3(160, 72, 28), c3(214, 140, 70)],
+    }
+}
+
 impl Effect for Rust {
     fn meta(&self) -> &EffectMeta {
         &RUST_META
@@ -549,11 +565,7 @@ impl Effect for Rust {
                 }
             }
         }
-        let ramp: [[f32; 3]; 3] = match p.text("tone") {
-            "dark" => [c3(40, 22, 14), c3(92, 44, 22), c3(140, 80, 40)],
-            "patina" => [c3(40, 70, 60), c3(70, 135, 112), c3(130, 185, 160)],
-            _ => [c3(70, 30, 14), c3(160, 72, 28), c3(214, 140, 70)],
-        };
+        let ramp: [[f32; 3]; 3] = rust_tones(p.text("tone"));
         let pit = pct(p, "pitting");
         let speck = (side / 450.0).max(ctx.px(1.0));
         let src = Src::new(img);
@@ -734,7 +746,7 @@ static LENS_META: EffectMeta = EffectMeta {
     features: Features::NONE,
     controls: &[
         slider("amount", "Amount", 0.0, 100.0, 1.0, 60.0),
-        slider("smudges", "Smudges", 0.0, 100.0, 1.0, 60.0),
+        slider("smudges", "Smudges", 0.0, 100.0, 1.0, 60.0).within(0.0, 2000.0),
         slider("specks", "Specks", 0.0, 100.0, 1.0, 40.0),
         slider("glow", "Glow", 0.0, 100.0, 1.0, 50.0),
         slider("threshold", "Threshold", 0.0, 100.0, 1.0, 40.0),
@@ -842,7 +854,7 @@ static MOULD_META: EffectMeta = EffectMeta {
     description: "Spots of mold spread over the picture: dense colonies with growth rings and a fuzzy halo of spores.",
     features: Features::NONE,
     controls: &[
-        slider("amount", "Amount", 0.0, 100.0, 1.0, 45.0),
+        slider("amount", "Amount", 0.0, 100.0, 1.0, 45.0).within(0.0, 1000.0),
         slider("size", "Size", 0.0, 100.0, 1.0, 50.0),
         slider("fuzz", "Fuzz", 0.0, 100.0, 1.0, 50.0),
         dropdown(
@@ -854,6 +866,15 @@ static MOULD_META: EffectMeta = EffectMeta {
         slider("opacity", "Opacity", 0.0, 100.0, 1.0, 85.0),
     ],
 };
+
+pub(super) fn mould(name: &str) -> [f32; 3] {
+    match name {
+        "green" => c3(62, 96, 44),
+        "white" => c3(232, 232, 222),
+        "pink" => c3(214, 120, 140),
+        _ => c3(26, 28, 24),
+    }
+}
 
 impl Effect for Mould {
     fn meta(&self) -> &EffectMeta {
@@ -888,12 +909,7 @@ impl Effect for Mould {
             }
         }
         let fuzz = pct(p, "fuzz");
-        let col = match p.text("color") {
-            "green" => c3(62, 96, 44),
-            "white" => c3(232, 232, 222),
-            "pink" => c3(214, 120, 140),
-            _ => c3(26, 28, 24),
-        };
+        let col = mould(p.text("color"));
         let op = pct(p, "opacity");
         let speck = (side / 800.0).max(ctx.px(1.0));
         let seed = ctx.seed ^ 0x3002;

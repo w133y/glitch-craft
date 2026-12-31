@@ -22,7 +22,7 @@ pub use anim::{Animation, Ease, Key, Lfo, Motion, TIME_TARGET, Track, Wave};
 pub use curves::{Curve, CurvePreset, Curves};
 pub use doc::{
     CellEdges, DocError, Document, EffectInstance, FILTERED_PICTURE, ImageLayer, Layer, LayerId,
-    LayerKind, Mask, Place, expand_filters,
+    LayerKind, MAX_PIXEL, Mask, Place, expand_filters,
 };
 pub use falloff::{ColorRamp, Falloff, Shape};
 pub use fx::{Adjustments, BlendMode, Chromatic, EpsilonGlow, JpegGlitch, PostFx, Tint};

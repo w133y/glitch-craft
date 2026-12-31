@@ -1,5 +1,5 @@
 //! Special: threshold fields — waves, radial rings, spirals, moiré, noise.
-use crate::ordered::threshold;
+use crate::tune::{self, CENTER_X, CENTER_Y, INFLUENCE, SHIFT, STRENGTH, Turn};
 use crate::{Category, Effect, EffectCtx, EffectMeta, Features, util};
 use gc_core::params::{dial, slider, toggle};
 use gc_core::{ControlDef, Image, ParamMap};
@@ -59,13 +59,15 @@ static DOTTED_META: EffectMeta = meta(
         slider("lineDensity", "Line Density", 1.0, 30.0, 1.0, 10.0).per_px(),
         slider("dotting", "Dotting", 0.0, 100.0, 1.0, 40.0),
         dial("lineAngle", "Line Angle", 45.0),
+        STRENGTH,
+        SHIFT,
     ],
 );
 effect!(DottedLines, DOTTED_META, |img, ctx, p| {
     let ld = p.num("lineDensity") as f32;
     let dot = p.num("dotting") as f32 / 100.0;
     let (s, c) = (p.num("lineAngle") as f32).to_radians().sin_cos();
-    threshold(img, ctx, |x, y| {
+    tune::threshold(img, ctx, p, |x, y| {
         let (x, y) = (x as f32, y as f32);
         let f =
             (x * c + y * s) * ld / 256.0 + dot * 0.8 * (TAU * (-x * s + y * c) * ld / 512.0).sin();
@@ -82,15 +84,28 @@ static NOISE_META: EffectMeta = EffectMeta {
         "Random noise is added before each pixel snaps to the palette; Amount sets how much.",
         Features::ALL,
         // 50 — the strength this effect always had.
-        &[slider("amount", "Amount", 0.0, 100.0, 1.0, 50.0)],
+        &[
+            slider("amount", "Amount", 0.0, 100.0, 1.0, 50.0),
+            tune::SCALE,
+            toggle("colorNoise", "Color Noise", false),
+        ],
     )
 };
 effect!(Noise, NOISE_META, |img, ctx, p| {
     let seed = ctx.seed;
     let a = p.num("amount") as f32 / 100.0;
+    let color = p.flag("colorNoise");
+    let turn = Turn::of(ctx, p);
     util::map_palette(img, ctx.palette, |x, y, c| {
-        let n = (util::hash2(x, y, seed) - 0.5) * a;
-        [c[0] + n, c[1] + n, c[2] + n]
+        let (x, y) = turn.at(x, y);
+        let n = |s: u64| (util::hash2(x as u32, y as u32, seed ^ s) - 0.5) * a;
+        let r = n(0);
+        let (g, b) = if color {
+            (n(0xC0101), n(0xC0102))
+        } else {
+            (r, r)
+        };
+        [c[0] + r, c[1] + g, c[2] + b]
     })
 });
 
@@ -99,12 +114,18 @@ static RIPPLES_META: EffectMeta = meta(
     "Ripples",
     "Rings of waves spreading from the middle of the picture.",
     Features::ALL,
-    &[slider("divisor", "Divisor", 1.0, 20.0, 1.0, 5.0).px()],
+    &[
+        slider("divisor", "Divisor", 1.0, 20.0, 1.0, 5.0).px(),
+        CENTER_X,
+        CENTER_Y,
+        STRENGTH,
+        SHIFT,
+    ],
 );
 effect!(Ripples, RIPPLES_META, |img, ctx, p| {
     let period = 4.0 * p.num("divisor") as f32;
-    let (cx, cy) = (img.width() as f32 / 2.0, img.height() as f32 / 2.0);
-    threshold(img, ctx, |x, y| {
+    let (cx, cy) = tune::centre(p, img.width(), img.height());
+    tune::threshold(img, ctx, p, |x, y| {
         unit(fract(((x as f32 - cx).hypot(y as f32 - cy)) / period))
     })
 });
@@ -165,6 +186,8 @@ static HOTSPOT_META: EffectMeta = meta(
         slider("maxPeaks", "Max Peaks", 1.0, 50.0, 1.0, 20.0),
         slider("divisor", "Divisor", 1.0, 20.0, 1.0, 5.0).px(),
         toggle("interference", "Interference", false),
+        STRENGTH,
+        SHIFT,
     ],
 );
 effect!(HotspotRings, HOTSPOT_META, |img, ctx, p| {
@@ -172,11 +195,11 @@ effect!(HotspotRings, HOTSPOT_META, |img, ctx, p| {
         img,
         0.5 + p.num("peakThreshold") as f32 / 100.0,
         p.num("minPeakDistance") as f32,
-        p.num("maxPeaks") as usize,
+        p.num("maxPeaks").round() as usize,
     );
     let period = 4.0 * p.num("divisor") as f32;
     let interference = p.flag("interference");
-    threshold(img, ctx, |x, y| {
+    tune::threshold(img, ctx, p, |x, y| {
         let (x, y) = (x as f32, y as f32);
         if interference {
             let s: f32 = peaks
@@ -203,12 +226,14 @@ static MOIRE_META: EffectMeta = meta(
         slider("freqA", "Frequency A", 1.0, 30.0, 1.0, 8.0).per_px(),
         slider("freqB", "Frequency B", 1.0, 30.0, 1.0, 12.0).per_px(),
         dial("angle", "Angle", 45.0),
+        STRENGTH,
+        SHIFT,
     ],
 );
 effect!(Moire, MOIRE_META, |img, ctx, p| {
     let (fa, fb) = (p.num("freqA") as f32, p.num("freqB") as f32);
     let (s, c) = (p.num("angle") as f32).to_radians().sin_cos();
-    threshold(img, ctx, |x, y| {
+    tune::threshold(img, ctx, p, |x, y| {
         let (x, y) = (x as f32, y as f32);
         unit(
             0.5 + 0.25
@@ -225,15 +250,20 @@ static BENT_SINES_META: EffectMeta = meta(
     &[
         slider("waveFrequency", "Wave Frequency", 1.0, 20.0, 1.0, 5.0).per_px(),
         slider("waveThreshold", "Wave Threshold", 1.0, 30.0, 1.0, 10.0),
+        INFLUENCE,
+        STRENGTH,
+        SHIFT,
     ],
 );
 effect!(BentSines, BENT_SINES_META, |img, ctx, p| {
     let (wf, wt) = (p.num("waveFrequency") as f32, p.num("waveThreshold") as f32);
+    let by = (p.num(INFLUENCE.id) / 100.0) as f32;
     let l = util::luma_buf(img);
     let w = img.width();
-    threshold(img, ctx, |x, y| {
+    tune::threshold(img, ctx, p, |x, y| {
         let (xf, yf) = (x as f32, y as f32);
-        let ph = yf * wf * 0.1 + (xf * wf * 0.05).sin() * wt * 0.3 + l[(y * w + x) as usize] * PI;
+        let tone = l[(y * w + x) as usize] * PI * by;
+        let ph = yf * wf * 0.1 + (xf * wf * 0.05).sin() * wt * 0.3 + tone;
         unit(0.5 + 0.5 * ph.sin())
     })
 });
@@ -243,25 +273,31 @@ static SINE_FIELD_META: EffectMeta = meta(
     "Sine Field",
     "A threshold built from several sine waves and shifted by the picture.",
     Features::ALL,
-    &[slider(
-        "modulationFrequency",
-        "Modulation Frequency",
-        1.0,
-        20.0,
-        1.0,
-        1.0,
-    )
-    .per_px()],
+    &[
+        slider(
+            "modulationFrequency",
+            "Modulation Frequency",
+            1.0,
+            20.0,
+            1.0,
+            1.0,
+        )
+        .per_px(),
+        INFLUENCE,
+        STRENGTH,
+        SHIFT,
+    ],
 );
 effect!(SineField, SINE_FIELD_META, |img, ctx, p| {
     let m = p.num("modulationFrequency") as f32;
+    let by = (p.num(INFLUENCE.id) / 100.0) as f32;
     let l = util::luma_buf(img);
     let w = img.width();
-    threshold(img, ctx, |x, y| {
+    tune::threshold(img, ctx, p, |x, y| {
         let (xf, yf) = (x as f32, y as f32);
         let s = (xf * m * 0.11).sin()
             + (yf * m * 0.13).sin()
-            + ((xf + yf) * m * 0.07 + l[(y * w + x) as usize] * 4.0).sin();
+            + ((xf + yf) * m * 0.07 + l[(y * w + x) as usize] * 4.0 * by).sin();
         unit(0.5 + s / 6.0)
     })
 });
@@ -271,14 +307,23 @@ static VORTEX_META: EffectMeta = meta(
     "Spiral Waves",
     "Spiral pattern from polar sine waves around the centre.",
     Features::ALL,
-    &[slider("swirl", "Swirl", 1.0, 20.0, 1.0, 5.0).per_px()],
+    &[
+        slider("swirl", "Swirl", 1.0, 20.0, 1.0, 5.0).per_px(),
+        slider("arms", "Arms", 0.0, 24.0, 1.0, 6.0),
+        CENTER_X,
+        CENTER_Y,
+        STRENGTH,
+        SHIFT,
+    ],
 );
 effect!(Vortex, VORTEX_META, |img, ctx, p| {
     let sw = p.num("swirl") as f32;
-    let (cx, cy) = (img.width() as f32 / 2.0, img.height() as f32 / 2.0);
-    threshold(img, ctx, |x, y| {
+    // A whole number: a part of an arm would leave a seam.
+    let arms = p.num("arms").round() as f32;
+    let (cx, cy) = tune::centre(p, img.width(), img.height());
+    tune::threshold(img, ctx, p, |x, y| {
         let (dx, dy) = (x as f32 - cx, y as f32 - cy);
-        unit(0.5 + 0.5 * (dy.atan2(dx) * 6.0 + dx.hypot(dy) * sw * 0.08).sin())
+        unit(0.5 + 0.5 * (dy.atan2(dx) * arms + dx.hypot(dy) * sw * 0.08).sin())
     })
 });
 
@@ -287,14 +332,23 @@ static WAVE_META: EffectMeta = meta(
     "Sine Lines",
     "Horizontal sine-wave line pattern.",
     Features::ALL,
-    &[slider("frequency", "Frequency", 1.0, 20.0, 1.0, 5.0)],
+    &[
+        slider("frequency", "Frequency", 1.0, 20.0, 1.0, 5.0),
+        slider("amplitude", "Amplitude", 0.0, 60.0, 1.0, 6.0),
+        slider("wavelength", "Wavelength", 10.0, 400.0, 5.0, 80.0),
+        tune::ANGLE,
+        STRENGTH,
+        SHIFT,
+    ],
 );
 effect!(Wave, WAVE_META, |img, ctx, p| {
     let period = 64.0 / p.num("frequency") as f32 + 2.0;
     let k = ctx.scale;
-    threshold(img, ctx, |x, y| {
-        let (x, y) = (x as f32 / k, y as f32 / k);
-        let yy = y + 6.0 * (TAU * x / 80.0).sin();
+    let (amp, len) = (p.num("amplitude") as f32, p.num("wavelength") as f32);
+    let turn = Turn::of(ctx, p);
+    tune::threshold(img, ctx, p, |x, y| {
+        let (x, y) = turn.point(x as f32 / k, y as f32 / k);
+        let yy = y + amp * (TAU * x / len).sin();
         unit(0.5 + 0.5 * (TAU * yy / period).sin())
     })
 });

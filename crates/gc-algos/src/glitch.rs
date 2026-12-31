@@ -1,9 +1,9 @@
 //! Line dithering (1D diffusion, modulated kernels, tape bands, wave lines) and data corruption.
-use crate::diffusion::{ATKINSON, FS_TAPS, Fixed, KernelSource, STUCKI, Tap, diffuse};
+use crate::diffusion::{ATKINSON, FS_TAPS, Fixed, KernelSource, STUCKI, Spread, Tap, diffuse_with};
 use crate::line::{LineOpts, contrast_k, line_diffuse};
-use crate::ordered::threshold;
+use crate::tune::{self, ERROR, INFLUENCE, KERNEL_SPREAD, NOISE, SERPENTINE, SHIFT, STRENGTH};
 use crate::{Category, Effect, EffectCtx, EffectMeta, Features, util};
-use gc_core::params::{dropdown, slider, toggle};
+use gc_core::params::{dial, dropdown, slider, toggle};
 use gc_core::{ControlDef, Image, ParamMap};
 use std::f32::consts::TAU;
 
@@ -60,18 +60,28 @@ pub(crate) fn vertical(p: &ParamMap) -> bool {
     p.text("direction") == "vertical"
 }
 
+const BLEED: ControlDef = slider("bleedFraction", "Bleed", 0.0, 100.0, 1.0, 0.0).tuning();
+/// A share of the usual shift of the damaged rows; below zero they go the other way.
+const ROW_SHIFT: ControlDef = slider("shift", "Shift", -300.0, 300.0, 5.0, 100.0).tuning();
+
 fn no_bias(_: u32, _: u32) -> f32 {
     0.0
 }
 
-/// Simple 1D: contrast with lineScale, full error carry.
-fn plain_line(img: &Image, ctx: &EffectCtx, p: &ParamMap, vertical: bool) -> Image {
-    let o = LineOpts {
-        vertical,
-        contrast: contrast_k(p.num("lineScale")),
+/// A percent setting as a share.
+fn share(p: &ParamMap, id: &str) -> f32 {
+    (p.num(id) / 100.0) as f32
+}
+
+/// The line options every effect here reads the same way (a setting it lacks is off).
+fn line_opts(ctx: &EffectCtx, p: &ParamMap) -> LineOpts {
+    LineOpts {
+        vertical: vertical(p),
+        serpentine: p.flag(SERPENTINE.id),
+        noise: share(p, NOISE.id),
+        seed: ctx.seed,
         ..Default::default()
-    };
-    line_diffuse(img, ctx.palette, &o, |_, _, _| 1.0, no_bias)
+    }
 }
 
 // ---------- Stream Tear ----------
@@ -80,21 +90,30 @@ static STREAM_TEAR_META: EffectMeta = meta(
     "Stream Tear",
     "Diffusion along rows with sudden error surges on random rows, like a broken video stream.",
     Features::ALL,
-    &[LS10],
+    &[
+        DIRECTION,
+        LS10,
+        slider("tearAmount", "Tear Amount", 0.0, 100.0, 1.0, 15.0),
+        slider("tearStrength", "Tear Strength", -200.0, 300.0, 5.0, 140.0).tuning(),
+        BLEED,
+        NOISE,
+    ],
 );
 effect!(StreamTear, STREAM_TEAR_META, |img, ctx, p| {
     let o = LineOpts {
         contrast: contrast_k(p.num("lineScale")),
-        ..Default::default()
+        bleed: share(p, BLEED.id),
+        ..line_opts(ctx, p)
     };
     let (seed, k) = (ctx.seed, ctx.scale);
+    let (amount, strength) = (share(p, "tearAmount"), share(p, "tearStrength"));
     line_diffuse(
         img,
         ctx.palette,
         &o,
         |_, a, _| {
-            if util::hash2(0, (a as f32 / k) as u32, seed) < 0.15 {
-                1.4
+            if util::hash2(0, (a as f32 / k) as u32, seed) < amount {
+                strength
             } else {
                 1.0
             }
@@ -107,11 +126,12 @@ effect!(StreamTear, STREAM_TEAR_META, |img, ctx, p| {
 struct AtkModSource {
     ms: f32,
     hb: f32,
+    freq: f32,
     k: f32,
 }
 impl KernelSource for AtkModSource {
     fn taps(&self, _x: u32, y: u32, _lum: f32, out: &mut Vec<Tap>) {
-        let s = 1.0 + 0.08 * self.ms * (y as f32 * 0.35 / self.k).sin();
+        let s = 1.0 + 0.08 * self.ms * (y as f32 * self.freq / self.k).sin();
         for &(dx, dy, w) in ATKINSON.table {
             let w = w as f32 / ATKINSON.divisor * if dy == 0 { self.hb / 5.0 } else { 1.0 };
             out.push((dx, dy, w * s));
@@ -133,15 +153,21 @@ static SCANLINES_META: EffectMeta = meta(
             5.0,
         ),
         slider("horizontalBias", "Horizontal Bias", 1.0, 10.0, 1.0, 5.0),
+        slider("lineFrequency", "Line Frequency", 0.0, 300.0, 1.0, 35.0),
+        ERROR,
+        SERPENTINE,
+        NOISE,
     ],
 );
 effect!(AtkinsonScanlines, SCANLINES_META, |img, ctx, p| {
     let src = AtkModSource {
         ms: p.num("modulationStrength") as f32,
         hb: p.num("horizontalBias") as f32,
+        freq: share(p, "lineFrequency"),
         k: ctx.scale,
     };
-    diffuse(img, ctx.palette, false, 1.0, &src)
+    let o = Spread::of(ctx, p, share(p, ERROR.id));
+    diffuse_with(img, ctx.palette, &o, &src)
 });
 
 // ---------- Tape Tracking ----------
@@ -167,24 +193,30 @@ static TAPE_META: EffectMeta = meta(
     "Tape Tracking",
     "Atkinson diffusion with tape tracking bands: shifted rows and horizontal streaks.",
     Features::ALL,
-    &[slider("lineCount", "Line Count", 1.0, 20.0, 1.0, 1.0)],
+    &[
+        slider("lineCount", "Line Count", 1.0, 20.0, 1.0, 1.0),
+        slider("bandHeight", "Band Height", 10.0, 500.0, 5.0, 100.0).tuning(),
+        ROW_SHIFT,
+        NOISE,
+    ],
 );
 effect!(TapeTracking, TAPE_META, |img, ctx, p| {
     let (w, h) = img.dimensions();
     let mut shift = vec![0i64; h as usize];
     let mut rows = vec![false; h as usize];
-    for i in 0..(p.num("lineCount") as u32 * 3) {
+    let (tall, far) = (share(p, "bandHeight"), share(p, ROW_SHIFT.id));
+    for i in 0..(p.num("lineCount") * 3.0).round() as u32 {
         let y0 = (util::hash2(i, 1, ctx.seed) * h as f32) as u32;
         let hgt = ctx
-            .px(2.0 + (util::hash2(i, 2, ctx.seed) * 8.0).floor())
+            .px((2.0 + (util::hash2(i, 2, ctx.seed) * 8.0).floor()) * tall)
             .round() as u32;
-        let mag = ctx.px(4.0 + util::hash2(i, 3, ctx.seed) * 36.0);
+        let mag = ctx.px((4.0 + util::hash2(i, 3, ctx.seed) * 36.0) * far);
         let s = if util::hash2(i, 4, ctx.seed) < 0.5 {
             -mag
         } else {
             mag
         } as i64;
-        for y in y0..(y0 + hgt).min(h) {
+        for y in y0..y0.saturating_add(hgt).min(h) {
             shift[y as usize] = s;
             rows[y as usize] = true;
         }
@@ -195,11 +227,10 @@ effect!(TapeTracking, TAPE_META, |img, ctx, p| {
             y,
         )
     });
-    let mut out = diffuse(
+    let mut out = diffuse_with(
         &shifted,
         ctx.palette,
-        false,
-        1.0,
+        &Spread::of(ctx, p, 1.0),
         &VhsSource { glitch_rows: rows },
     );
     for (o, s) in out.pixels_mut().zip(img.pixels()) {
@@ -213,10 +244,11 @@ fn contrast_aware(img: &Image, ctx: &EffectCtx, p: &ParamMap, vertical: bool) ->
     let (w, h) = img.dimensions();
     let ls = p.num("lineScale") as f32;
     let k = ctx.scale;
+    let (wavy, edge) = (share(p, "waviness"), p.num("edgeSensitivity") as f32);
     // Light warp: lines are shifted by a sine across the diffusion direction.
     let warped = Image::from_fn(w, h, |x, y| {
         let (along, _) = if vertical { (y, x) } else { (x, y) };
-        let off = (0.3 * ls * k * (along as f32 * 0.05 / k).sin()).round() as i64;
+        let off = (wavy * ls * k * (along as f32 * 0.05 / k).sin()).round() as i64;
         let (sx, sy) = if vertical {
             ((x as i64 + off).clamp(0, w as i64 - 1) as u32, y)
         } else {
@@ -230,7 +262,7 @@ fn contrast_aware(img: &Image, ctx: &EffectCtx, p: &ParamMap, vertical: bool) ->
     let o = LineOpts {
         vertical,
         contrast: contrast_k(ls as f64),
-        ..Default::default()
+        ..line_opts(ctx, p)
     };
     line_diffuse(
         &warped,
@@ -242,7 +274,7 @@ fn contrast_aware(img: &Image, ctx: &EffectCtx, p: &ParamMap, vertical: bool) ->
             } else {
                 (along, across)
             };
-            1.0 - (g[(y * w + x) as usize] * 4.0 * k).min(1.0)
+            1.0 - (g[(y * w + x) as usize] * edge * k).min(1.0)
         },
         no_bias,
     )
@@ -252,7 +284,14 @@ static ESL_META: EffectMeta = meta(
     "Edge-Stop Lines",
     "Line-by-line diffusion whose error stops at strong edges, so outlines stay clean.",
     Features::ALL,
-    &[DIRECTION, LS20],
+    &[
+        DIRECTION,
+        LS20,
+        slider("edgeSensitivity", "Edge Sensitivity", 0.0, 20.0, 1.0, 4.0),
+        slider("waviness", "Waviness", 0.0, 200.0, 5.0, 30.0),
+        SERPENTINE,
+        NOISE,
+    ],
 );
 effect!(EdgeStopLines, ESL_META, |img, ctx, p| contrast_aware(
     img,
@@ -263,35 +302,40 @@ effect!(EdgeStopLines, ESL_META, |img, ctx, p| contrast_aware(
 
 // ---------- Data Corruption ----------
 /// Corrupts the image with `ops` deterministic operations: band shift, RGB split, block repeat.
-/// `k` — how many times larger the image is than at 1× (sizes of the damage grow with it).
-pub fn corrupt(img: &Image, ops: u32, seed: u64, k: f32) -> Image {
+/// `k` — how many times larger the image is than at 1× (sizes of the damage grow with it);
+/// `far` and `size` — shares of the usual shifts and of the usual size of the damaged parts.
+pub fn corrupt(img: &Image, ops: u32, seed: u64, k: f32, far: f32, size: f32) -> Image {
     let (w, h) = img.dimensions();
     let (wi, hi) = (w as i64, h as i64);
     let mut out = img.clone();
     let r = |i: u32, j: u32| util::hash2(i, j, seed);
-    let px = |v: f32| (v * k).round() as i64;
+    let px = |v: f32| (v * size * k).round().min(1e6) as i64;
+    let shift = |v: f32| (v * far * k).round().clamp(-1e6, 1e6) as i64;
+    let row_of = |img: &Image, y: i64| -> Vec<image::Rgba<u8>> {
+        (0..w).map(|x| *img.get_pixel(x, y as u32)).collect()
+    };
     for i in 0..ops {
         let y0 = (r(i, 1) * h as f32) as i64;
         match (r(i, 0) * 3.0) as u32 {
             0 => {
                 let hgt = px(2.0 + (r(i, 2) * 18.0).floor());
-                let s = px(((r(i, 3) - 0.5) * 120.0).trunc());
-                let src = out.clone();
+                let s = shift(((r(i, 3) - 0.5) * 120.0).trunc());
                 for y in y0..(y0 + hgt).min(hi) {
+                    let src = row_of(&out, y);
                     for x in 0..wi {
-                        let p = *src.get_pixel((x - s).rem_euclid(wi) as u32, y as u32);
+                        let p = src[(x - s).rem_euclid(wi) as usize];
                         out.put_pixel(x as u32, y as u32, p);
                     }
                 }
             }
             1 => {
                 let hgt = px(4.0 + (r(i, 2) * 26.0).floor());
-                let d = px(2.0 + (r(i, 3) * 10.0).floor());
-                let src = out.clone();
+                let d = shift(2.0 + (r(i, 3) * 10.0).floor());
                 for y in y0..(y0 + hgt).min(hi) {
+                    let src = row_of(&out, y);
                     for x in 0..wi {
-                        let rr = src.get_pixel((x + d).clamp(0, wi - 1) as u32, y as u32)[0];
-                        let bb = src.get_pixel((x - d).clamp(0, wi - 1) as u32, y as u32)[2];
+                        let rr = src[(x + d).clamp(0, wi - 1) as usize][0];
+                        let bb = src[(x - d).clamp(0, wi - 1) as usize][2];
                         let p = out.get_pixel_mut(x as u32, y as u32);
                         p[0] = rr;
                         p[2] = bb;
@@ -304,11 +348,12 @@ pub fn corrupt(img: &Image, ops: u32, seed: u64, k: f32) -> Image {
                     px(4.0 + (r(i, 3) * 12.0).floor()),
                 );
                 let bx = (r(i, 4) * w as f32) as i64;
-                let src = out.clone();
+                // The rows copied lie above the block: they are not touched here.
                 for y in y0..(y0 + bh).min(hi) {
                     for x in bx..(bx + bw).min(wi) {
                         let sy = (y - bh).max(0);
-                        out.put_pixel(x as u32, y as u32, *src.get_pixel(x as u32, sy as u32));
+                        let c = *out.get_pixel(x as u32, sy as u32);
+                        out.put_pixel(x as u32, y as u32, c);
                     }
                 }
             }
@@ -327,17 +372,27 @@ static CORRUPTION_META: EffectMeta = EffectMeta {
         "Data Corruption",
         "Damaged data: shifted bands, split colour channels and repeated blocks, then Floyd-Steinberg.",
         Features::ALL,
-        &[slider("glitchIntensity", "Damage", 1.0, 20.0, 1.0, 1.0)],
+        &[
+            slider("glitchIntensity", "Damage", 1.0, 20.0, 1.0, 1.0),
+            slider("damageSize", "Damage Size", 10.0, 500.0, 5.0, 100.0).tuning(),
+            ROW_SHIFT,
+            ERROR,
+            SERPENTINE,
+            NOISE,
+        ],
     )
 };
 effect!(DataCorruption, CORRUPTION_META, |img, ctx, p| {
     let broken = corrupt(
         img,
-        p.num("glitchIntensity") as u32 * 3,
+        (p.num("glitchIntensity") * 3.0).round() as u32,
         ctx.seed,
         ctx.scale,
+        share(p, ROW_SHIFT.id),
+        share(p, "damageSize"),
     );
-    diffuse(&broken, ctx.palette, false, 1.0, &Fixed(FS_TAPS.to_vec()))
+    let o = Spread::of(ctx, p, share(p, ERROR.id));
+    diffuse_with(&broken, ctx.palette, &o, &Fixed(FS_TAPS.to_vec()))
 });
 
 // ---------- Line Diffusion ----------
@@ -346,14 +401,28 @@ static LD_META: EffectMeta = meta(
     "Line Diffusion",
     "The error travels only along each line: long streaks of dots, sharper with more contrast.",
     Features::ALL,
-    &[DIRECTION, LS20],
+    &[
+        DIRECTION,
+        LS20,
+        ERROR,
+        slider("smoothness", "Smoothness", 0.0, 95.0, 1.0, 0.0)
+            .within(-98.0, 98.0)
+            .tuning(),
+        BLEED,
+        SERPENTINE,
+        NOISE,
+    ],
 );
-effect!(LineDiffusion, LD_META, |img, ctx, p| plain_line(
-    img,
-    ctx,
-    p,
-    vertical(p)
-));
+effect!(LineDiffusion, LD_META, |img, ctx, p| {
+    let o = LineOpts {
+        contrast: contrast_k(p.num("lineScale")),
+        ema: share(p, "smoothness"),
+        bleed: share(p, BLEED.id),
+        ..line_opts(ctx, p)
+    };
+    let carry = share(p, ERROR.id);
+    line_diffuse(img, ctx.palette, &o, |_, _, _| carry, no_bias)
+});
 
 // ---------- Bayer Lines ----------
 const B8: [f32; 8] = [0.0, 4.0, 2.0, 6.0, 1.0, 5.0, 3.0, 7.0];
@@ -362,14 +431,20 @@ static BAYER_LINES_META: EffectMeta = meta(
     "Bayer Lines",
     "Back-and-forth line diffusion over a wavy one-row Bayer threshold.",
     NO_LUM,
-    &[slider("lineScale", "Line Scale", 1.0, 20.0, 1.0, 5.0)],
+    &[
+        slider("lineScale", "Line Scale", 1.0, 20.0, 1.0, 5.0),
+        slider("waveFrequency", "Wave Frequency", 0.0, 200.0, 1.0, 15.0),
+        STRENGTH,
+        NOISE,
+    ],
 );
 effect!(BayerLines, BAYER_LINES_META, |img, ctx, p| {
     let ls = p.num("lineScale") as f32;
     let k = ctx.scale;
+    let (freq, strength) = (share(p, "waveFrequency"), share(p, STRENGTH.id));
     let o = LineOpts {
         serpentine: true,
-        ..Default::default()
+        ..line_opts(ctx, p)
     };
     line_diffuse(
         img,
@@ -377,9 +452,9 @@ effect!(BayerLines, BAYER_LINES_META, |img, ctx, p| {
         &o,
         |_, _, _| 1.0,
         |x, y| {
-            let i = (x as i64 + ((y as f32 * 0.15 / k).sin() * ls * k).round() as i64).rem_euclid(8)
+            let i = (x as i64 + ((y as f32 * freq / k).sin() * ls * k).round() as i64).rem_euclid(8)
                 as usize;
-            ((B8[i] + 0.5) / 8.0 - 0.5) * (0.3 + 0.03 * ls)
+            ((B8[i] + 0.5) / 8.0 - 0.5) * (0.3 + 0.03 * ls) * strength
         },
     )
 });
@@ -391,8 +466,11 @@ static SOFT_LINES_META: EffectMeta = meta(
     "Line diffusion with a smoothed, weakened error: soft streaks.",
     Features::ALL,
     &[
+        DIRECTION,
         LS10,
         slider("smoothness", "Smoothness", 1.0, 10.0, 1.0, 5.0),
+        SERPENTINE,
+        NOISE,
     ],
 );
 effect!(SoftLines, SOFT_LINES_META, |img, ctx, p| {
@@ -400,13 +478,18 @@ effect!(SoftLines, SOFT_LINES_META, |img, ctx, p| {
     let o = LineOpts {
         contrast: contrast_k(p.num("lineScale")),
         ema: sm / 11.0,
-        ..Default::default()
+        ..line_opts(ctx, p)
     };
     line_diffuse(img, ctx.palette, &o, |_, _, _| 1.0 - sm * 0.03, no_bias)
 });
 
 // ---------- Stucki Streaks ----------
 pub fn stucki_lines_kernel(emphasis: f32) -> Fixed {
+    let emphasis = if emphasis.abs() < 0.05 {
+        0.05
+    } else {
+        emphasis
+    };
     let raw: Vec<Tap> = STUCKI
         .table
         .iter()
@@ -420,6 +503,8 @@ pub fn stucki_lines_kernel(emphasis: f32) -> Fixed {
         })
         .collect();
     let sum: f32 = raw.iter().map(|t| t.2).sum();
+    // Below zero the weights of two signs can cancel out.
+    let sum = if sum.abs() < 0.05 { 0.05 } else { sum };
     Fixed(raw.into_iter().map(|(x, y, w)| (x, y, w / sum)).collect())
 }
 static STUCKI_STREAKS_META: EffectMeta = meta(
@@ -427,14 +512,19 @@ static STUCKI_STREAKS_META: EffectMeta = meta(
     "Stucki Streaks",
     "The Stucki kernel leaned towards horizontal diffusion: streaky lines.",
     Features::ALL,
-    &[slider("lineEmphasis", "Line Emphasis", 1.0, 10.0, 1.0, 5.0)],
+    &[
+        slider("lineEmphasis", "Line Emphasis", 1.0, 10.0, 1.0, 5.0),
+        ERROR,
+        SERPENTINE,
+        NOISE,
+        KERNEL_SPREAD,
+    ],
 );
 effect!(StuckiStreaks, STUCKI_STREAKS_META, |img, ctx, p| {
-    diffuse(
+    diffuse_with(
         img,
         ctx.palette,
-        false,
-        1.0,
+        &Spread::of(ctx, p, share(p, ERROR.id)),
         &stucki_lines_kernel(p.num("lineEmphasis") as f32),
     )
 });
@@ -444,7 +534,9 @@ const UM_CONTROLS: &[ControlDef] = &[
     DIRECTION,
     LS20,
     toggle("smoothingFactor", "Full Bleed", false),
-    slider("bleedFraction", "Bleed", 0.0, 100.0, 1.0, 0.0),
+    BLEED,
+    SERPENTINE,
+    NOISE,
 ];
 fn uniform_mod(img: &Image, ctx: &EffectCtx, p: &ParamMap, vertical: bool) -> Image {
     let bleed = if p.flag("smoothingFactor") {
@@ -457,7 +549,7 @@ fn uniform_mod(img: &Image, ctx: &EffectCtx, p: &ParamMap, vertical: bool) -> Im
         contrast: contrast_k(p.num("lineScale")),
         ema: 0.5,
         bleed: bleed.min(1.0) * 0.5,
-        ..Default::default()
+        ..line_opts(ctx, p)
     };
     line_diffuse(img, ctx.palette, &o, |_, _, _| 1.0, no_bias)
 }
@@ -480,19 +572,23 @@ const WM_CONTROLS: &[ControlDef] = &[
     DIRECTION,
     slider("frequency", "Frequency", 1.0, 30.0, 1.0, 5.0),
     slider("amplitude", "Amplitude", 0.0, 100.0, 1.0, 50.0),
+    dial("phase", "Phase", 0.0),
+    SERPENTINE,
+    NOISE,
 ];
 fn wave_mod(img: &Image, ctx: &EffectCtx, p: &ParamMap, vertical: bool) -> Image {
     let len = if vertical { img.height() } else { img.width() } as f32;
     let (f, a) = (p.num("frequency") as f32, p.num("amplitude") as f32 / 100.0);
+    let phase = (p.num("phase") as f32).to_radians();
     let o = LineOpts {
         vertical,
-        ..Default::default()
+        ..line_opts(ctx, p)
     };
     line_diffuse(
         img,
         ctx.palette,
         &o,
-        |along, _, _| 1.0 - a * (0.5 + 0.5 * (TAU * f * along as f32 / len).sin()),
+        |along, _, _| 1.0 - a * (0.5 + 0.5 * (TAU * f * along as f32 / len + phase).sin()),
         no_bias,
     )
 }
@@ -511,13 +607,13 @@ effect!(WaveBands, WB_META, |img, ctx, p| wave_mod(
 ));
 
 // ---------- FmLines / FmLines Alt ----------
-/// Phase with frequency modulated by luminance: accumulates down each column.
-fn fm_phase(l: &[f32], w: u32, h: u32, f: f32) -> Vec<f32> {
+/// Phase with frequency modulated by luminance (`by` — how much): accumulates down each column.
+fn fm_phase(l: &[f32], w: u32, h: u32, f: f32, by: f32) -> Vec<f32> {
     let mut ph = vec![0f32; l.len()];
     for x in 0..w as usize {
         let mut acc = 0.0;
         for y in 0..h as usize {
-            acc += f * (0.3 + l[y * w as usize + x]);
+            acc += f * (0.3 + l[y * w as usize + x] * by);
             ph[y * w as usize + x] = acc;
         }
     }
@@ -528,7 +624,12 @@ static FM_META: EffectMeta = meta(
     "FM Lines",
     "Wave lines whose frequency follows brightness: light areas pack the waves tighter.",
     Features::ALL,
-    &[slider("waveDensity", "Wave Density", 1.0, 20.0, 1.0, 1.0)],
+    &[
+        slider("waveDensity", "Wave Density", 1.0, 20.0, 1.0, 1.0),
+        INFLUENCE,
+        STRENGTH,
+        SHIFT,
+    ],
 );
 effect!(FmLines, FM_META, |img, ctx, p| {
     let (w, h) = img.dimensions();
@@ -537,8 +638,9 @@ effect!(FmLines, FM_META, |img, ctx, p| {
         w,
         h,
         (0.6 + 0.25 * p.num("waveDensity") as f32) / ctx.scale,
+        share(p, INFLUENCE.id),
     );
-    threshold(img, ctx, |x, y| {
+    tune::threshold(img, ctx, p, |x, y| {
         (0.5 + 0.5 * ph[(y * w + x) as usize].sin()).min(0.999)
     })
 });
@@ -547,14 +649,13 @@ static FM_AM_META: EffectMeta = meta(
     "FM/AM Lines",
     "A mix of frequency-modulated waves and waves whose height follows the edges.",
     Features::ALL,
-    &[slider(
-        "modulationBlend",
-        "Modulation Blend",
-        1.0,
-        20.0,
-        1.0,
-        1.0,
-    )],
+    &[
+        slider("modulationBlend", "Modulation Blend", 1.0, 20.0, 1.0, 1.0),
+        slider("waveFrequency", "Wave Frequency", 5.0, 300.0, 1.0, 85.0),
+        INFLUENCE,
+        STRENGTH,
+        SHIFT,
+    ],
 );
 effect!(FmAmLines, FM_AM_META, |img, ctx, p| {
     let (w, h) = img.dimensions();
@@ -562,10 +663,11 @@ effect!(FmAmLines, FM_AM_META, |img, ctx, p| {
     let l = util::luma_buf(img);
     let g = util::sobel(&l, w, h);
     let k = ctx.scale;
-    let ph = fm_phase(&l, w, h, 0.85 / k);
-    threshold(img, ctx, |x, y| {
+    let f = share(p, "waveFrequency");
+    let ph = fm_phase(&l, w, h, f / k, share(p, INFLUENCE.id));
+    tune::threshold(img, ctx, p, |x, y| {
         let i = (y * w + x) as usize;
-        let phase = ph[i] * (1.0 - b) + 0.85 * y as f32 / k * b;
+        let phase = ph[i] * (1.0 - b) + f * y as f32 / k * b;
         let amp = 1.0 - b + b * (0.4 + g[i] * 3.0 * k).min(1.0);
         (0.5 + 0.5 * amp * phase.sin()).clamp(0.0, 0.999)
     })
@@ -591,8 +693,11 @@ mod tests {
         let img = Image::from_fn(64, 64, |x, y| {
             Rgba([(x * 4) as u8, (y * 4) as u8, 128, 255])
         });
-        assert!(corrupt(&img, 9, 1, 1.0) == corrupt(&img, 9, 1, 1.0));
-        assert!(corrupt(&img, 9, 1, 1.0) != img);
-        assert!(corrupt(&img, 0, 1, 1.0) == img);
+        let run = |ops, far, size| corrupt(&img, ops, 1, 1.0, far, size);
+        assert!(run(9, 1.0, 1.0) == run(9, 1.0, 1.0));
+        assert!(run(9, 1.0, 1.0) != img);
+        assert!(run(0, 1.0, 1.0) == img);
+        assert!(run(9, -1.0, 1.0) != run(9, 1.0, 1.0));
+        assert!(run(9, 1.0, 0.0) == img, "no size, no damage");
     }
 }

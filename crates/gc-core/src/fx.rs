@@ -270,26 +270,50 @@ impl Default for PostFx {
     }
 }
 
-fn cl(v: &mut f32, lo: f32, hi: f32, def: f32) {
+fn cl(v: &mut f32, (lo, hi): (f32, f32), def: f32) {
     *v = if v.is_finite() { v.clamp(lo, hi) } else { def };
+}
+
+/// How far typed numbers go in the adjustments and post effects: well past the sliders, and
+/// below zero where that means something (a negative contrast or saturation turns the picture
+/// inside out, a negative glow darkens). The panels and loaded files keep to the same ends.
+pub mod reach {
+    type R = (f32, f32);
+    pub const PERCENT: R = (-1000.0, 1000.0);
+    /// Shares of a whole: rows, blocks.
+    pub const SHARE: R = (0.0, 100.0);
+    pub const ANGLE: R = (-36000.0, 36000.0);
+    pub const GAMMA: R = (1.0, 1000.0);
+    pub const BLUR: R = (0.0, 2000.0);
+    /// A soft border: zero is a hard one already.
+    pub const SOFT: R = (0.0, 1000.0);
+    /// Shifts in pixels.
+    pub const SHIFT: R = (-2000.0, 2000.0);
+    pub const QUALITY: R = (1.0, 100.0);
+    pub const GLOW_RADIUS: R = (1.0, 2000.0);
+    pub const GLOW_INTENSITY: R = (-10000.0, 10000.0);
+    pub const GLOW_ASPECT: R = (5.0, 2000.0);
+    pub const GLOW_FALLOFF: R = (1.0, 200.0);
+    pub const GLOW_EPSILON: R = (0.0, 10000.0);
+    pub const GLOW_DISTANCE: R = (1.0, 10000.0);
 }
 
 impl Adjustments {
     /// Clamp the values to the UI bounds (NaN → the default value).
     pub fn clamp(&mut self) {
-        cl(&mut self.brightness, 0.0, 200.0, 100.0);
-        cl(&mut self.contrast, 0.0, 200.0, 100.0);
-        cl(&mut self.saturation, 0.0, 200.0, 100.0);
-        cl(&mut self.hue, 0.0, 360.0, 0.0);
-        cl(&mut self.gamma, 10.0, 300.0, 100.0);
-        cl(&mut self.shadows, 0.0, 100.0, 50.0);
-        cl(&mut self.midtones, 0.0, 100.0, 50.0);
-        cl(&mut self.highlights, 0.0, 100.0, 50.0);
-        cl(&mut self.blur, 0.0, 200.0, 0.0);
-        cl(&mut self.sharpen, 0.0, 100.0, 0.0);
-        cl(&mut self.denoise, 0.0, 100.0, 0.0);
-        cl(&mut self.threshold_level, 0.0, 100.0, 50.0);
-        cl(&mut self.threshold_smoothing, 0.0, 100.0, 0.0);
+        cl(&mut self.brightness, reach::PERCENT, 100.0);
+        cl(&mut self.contrast, reach::PERCENT, 100.0);
+        cl(&mut self.saturation, reach::PERCENT, 100.0);
+        cl(&mut self.hue, reach::ANGLE, 0.0);
+        cl(&mut self.gamma, reach::GAMMA, 100.0);
+        cl(&mut self.shadows, reach::PERCENT, 50.0);
+        cl(&mut self.midtones, reach::PERCENT, 50.0);
+        cl(&mut self.highlights, reach::PERCENT, 50.0);
+        cl(&mut self.blur, reach::BLUR, 0.0);
+        cl(&mut self.sharpen, reach::PERCENT, 0.0);
+        cl(&mut self.denoise, reach::SHARE, 0.0);
+        cl(&mut self.threshold_level, reach::PERCENT, 50.0);
+        cl(&mut self.threshold_smoothing, reach::SOFT, 0.0);
         self.curves.clamp();
     }
 }
@@ -297,29 +321,29 @@ impl Adjustments {
 impl PostFx {
     pub fn clamp(&mut self) {
         self.adjust.clamp();
-        cl(&mut self.tint.opacity, 0.0, 100.0, 50.0);
+        cl(&mut self.tint.opacity, reach::PERCENT, 50.0);
         let c = &mut self.chromatic;
-        cl(&mut c.max_displace, 0.0, 20.0, 0.0);
+        cl(&mut c.max_displace, reach::SHIFT, 0.0);
         for v in [&mut c.red, &mut c.green, &mut c.blue] {
-            cl(v, 0.0, 100.0, 50.0);
+            cl(v, reach::PERCENT, 50.0);
         }
         let j = &mut self.jpeg;
-        cl(&mut j.block_shift, 0.0, 20.0, 0.0);
-        cl(&mut j.block_scramble, 0.0, 20.0, 0.0);
-        cl(&mut j.channel_swap, 0.0, 100.0, 0.0);
-        cl(&mut j.interlace, 0.0, 100.0, 0.0);
-        cl(&mut j.scanline_offset, 0.0, 100.0, 0.0);
-        cl(&mut j.quality, 1.0, 100.0, 100.0);
+        cl(&mut j.block_shift, reach::SHIFT, 0.0);
+        cl(&mut j.block_scramble, reach::SHARE, 0.0);
+        cl(&mut j.channel_swap, reach::SHARE, 0.0);
+        cl(&mut j.interlace, reach::SHARE, 0.0);
+        cl(&mut j.scanline_offset, reach::SHARE, 0.0);
+        cl(&mut j.quality, reach::QUALITY, 100.0);
         let g = &mut self.glow;
-        cl(&mut g.threshold, 0.0, 100.0, 25.0);
-        cl(&mut g.threshold_smoothing, 0.0, 100.0, 25.0);
-        cl(&mut g.radius, 1.0, 200.0, 25.0);
-        cl(&mut g.intensity, 0.0, 1000.0, 500.0);
-        cl(&mut g.aspect, 25.0, 400.0, 100.0);
-        cl(&mut g.direction, 0.0, 360.0, 0.0);
-        cl(&mut g.falloff, 10.0, 50.0, 10.0);
-        cl(&mut g.epsilon, 0.0, 100.0, 50.0);
-        cl(&mut g.distance_scale, 1.0, 500.0, 150.0);
+        cl(&mut g.threshold, reach::PERCENT, 25.0);
+        cl(&mut g.threshold_smoothing, reach::SOFT, 25.0);
+        cl(&mut g.radius, reach::GLOW_RADIUS, 25.0);
+        cl(&mut g.intensity, reach::GLOW_INTENSITY, 500.0);
+        cl(&mut g.aspect, reach::GLOW_ASPECT, 100.0);
+        cl(&mut g.direction, reach::ANGLE, 0.0);
+        cl(&mut g.falloff, reach::GLOW_FALLOFF, 10.0);
+        cl(&mut g.epsilon, reach::GLOW_EPSILON, 50.0);
+        cl(&mut g.distance_scale, reach::GLOW_DISTANCE, 150.0);
     }
 }
 
@@ -354,11 +378,14 @@ mod tests {
     #[test]
     fn clamp_limits_values() {
         let mut p = PostFx::default();
-        p.adjust.brightness = 900.0;
+        // Far past the sliders, and still as typed.
+        p.adjust.brightness = -900.0;
         p.adjust.gamma = f32::NAN;
         p.glow.aspect = 1.0;
         p.jpeg.quality = 0.0;
+        p.glow.radius = 1e9;
         p.clamp();
+        assert_eq!(p.glow.radius, 2000.0);
         assert_eq!(
             (
                 p.adjust.brightness,
@@ -366,7 +393,7 @@ mod tests {
                 p.glow.aspect,
                 p.jpeg.quality
             ),
-            (200.0, 100.0, 25.0, 1.0)
+            (-900.0, 100.0, 5.0, 1.0)
         );
         let mut d = PostFx::default();
         d.clamp();

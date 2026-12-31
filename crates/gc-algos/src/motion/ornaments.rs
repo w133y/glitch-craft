@@ -185,7 +185,7 @@ impl Guide {
         let gx = self.s(x + e, y) - self.s(x - e, y);
         let gy = self.s(x, y + e) - self.s(x, y - e);
         let l = (gx * gx + gy * gy).sqrt();
-        (l > 1e-4).then(|| (gx / l, gy / l))
+        (l > 1e-4).then_some((gx / l, gy / l))
     }
 }
 
@@ -2563,7 +2563,10 @@ impl Effect for Ornaments {
         } else {
             1.0
         };
-        let seed = ctx.seed ^ (p.num("variant") as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let seed = ctx.seed
+            ^ (p.num("variant").round() as i64 as u64)
+                .wrapping_add(1)
+                .wrapping_mul(0x9E37_79B9_7F4A_7C15);
         let mut gn = Gen {
             guide: &guide,
             rng: Rng(seed | 1),

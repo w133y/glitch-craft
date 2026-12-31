@@ -714,13 +714,14 @@ fn effect_sections(
             grid(ui, "props-place", |ui| {
                 // Shown in per cent of the canvas; stored (and keyed) as fractions.
                 for (target, label, range, limits, def) in [
-                    ("place.x", "place-x", -100.0..=100.0, (-1000.0, 1000.0), 0.0),
-                    ("place.y", "place-y", -100.0..=100.0, (-1000.0, 1000.0), 0.0),
+                    ("place.x", "place-x", -100.0..=100.0, (-1e4, 1e4), 0.0),
+                    ("place.y", "place-y", -100.0..=100.0, (-1e4, 1e4), 0.0),
                     (
                         "place.scale",
                         "place-scale",
                         10.0..=400.0,
-                        (5.0, 2000.0),
+                        // Below zero — turned over about the middle.
+                        (-1e4, 1e4),
                         100.0,
                     ),
                 ] {
@@ -857,7 +858,11 @@ fn effect_head(
         if f.dpi {
             ui.label(t.tr("props-dpi"))
                 .on_hover_text(t.tr("props-dpi-tip"));
-            ui.add(egui::Slider::new(&mut e.dpi_scale, 1..=16));
+            // Large pixels are typed in: past the slider end.
+            ui.add(
+                egui::Slider::new(&mut e.dpi_scale, 1..=16).clamping(egui::SliderClamping::Never),
+            );
+            e.dpi_scale = e.dpi_scale.clamp(1, gc_core::MAX_PIXEL);
             ui.end_row();
         }
         // Effects that draw in cells: what the cells at the edge of a picture or mask do.
@@ -929,10 +934,8 @@ fn palette_combo(
                         .small(),
                 );
                 for p in custom {
-                    if ui
-                        .selectable_label(p.name == e.palette.name, &p.name)
-                        .clicked()
-                    {
+                    let on = p.name == e.palette.name;
+                    if widgets::color_row(ui, on, &p.name, &p.colors, false).clicked() {
                         e.palette = p.clone();
                     }
                 }
@@ -943,10 +946,8 @@ fn palette_combo(
                     cat = &p.category;
                     ui.label(RichText::new(cat).color(theme::TEXT_DIM).small());
                 }
-                if ui
-                    .selectable_label(p.name == e.palette.name, &p.name)
-                    .clicked()
-                {
+                let on = p.name == e.palette.name;
+                if widgets::color_row(ui, on, &p.name, &p.colors, false).clicked() {
                     e.palette = p.clone();
                 }
             }
@@ -1254,8 +1255,13 @@ fn control(
                 e,
                 kc,
                 &label,
-                0.0..=360.0,
-                (0.0, 360.0),
+                // Turned the other way by the slider too, once the angle is below zero.
+                if e.params.num(c.id) < 0.0 {
+                    -360.0..=360.0
+                } else {
+                    0.0..=360.0
+                },
+                c.limits().unwrap_or((0.0, 360.0)),
                 1.0,
                 "°",
                 default,
@@ -1276,7 +1282,10 @@ fn control(
                 && options
                     .iter()
                     .all(|o| gc_algos::motion::shapes::SHAPES_OR_NONE.contains(o));
-            egui::ComboBox::from_id_salt(("dd", c.id))
+            // Named colours are shown next to their names.
+            let look = |o: &str| gc_algos::lab::swatch(&e.algo_id, c.id, o, &e.palette);
+            let colored = options.iter().any(|o| look(o).is_some());
+            let combo = egui::ComboBox::from_id_salt(("dd", c.id))
                 .selected_text(widgets::opt_label(t, &v))
                 .width(ui.available_width())
                 .show_ui(ui, |ui| {
@@ -1284,10 +1293,27 @@ fn control(
                         shape_grid(ui, t, options, &mut v);
                         return;
                     }
+                    if colored {
+                        for o in options {
+                            let s = look(o);
+                            let (cols, smooth) = s
+                                .as_ref()
+                                .map_or((&[][..], false), |s| (&s.colors[..], s.smooth));
+                            let name = widgets::opt_label(t, o);
+                            if widgets::color_row(ui, v == *o, &name, cols, smooth).clicked() {
+                                v = o.to_string();
+                                ui.close();
+                            }
+                        }
+                        return;
+                    }
                     for o in options {
                         ui.selectable_value(&mut v, o.to_string(), widgets::opt_label(t, o));
                     }
                 });
+            if let Some(s) = look(&v) {
+                widgets::combo_strip(ui, combo.response.rect, &s.colors, s.smooth);
+            }
             e.params.0.insert(c.id.into(), ParamValue::Text(v));
             ui.end_row();
         }

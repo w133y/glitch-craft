@@ -292,7 +292,8 @@ fn control_json(d: &gc_core::ControlDef) -> Value {
             json!({ "kind": "choice", "options": options, "default": default })
         }
         Control::Dial { default } => {
-            json!({ "kind": "angle", "min": 0, "max": 360, "default": default })
+            let (lo, hi) = d.limits().unwrap_or((0.0, 360.0));
+            json!({ "kind": "angle", "min": 0, "max": 360, "default": default, "accepts_min": lo, "accepts_max": hi })
         }
         Control::Text {
             default, max_len, ..
@@ -324,7 +325,7 @@ fn describe_effect(a: &Args) -> R<Reply> {
         "description": m.description,
         "uses_palette": m.features.palette,
         "controls": m.controls.iter().map(control_json).collect::<Vec<_>>(),
-        "note": "Effect layers also have color_depth (2-256), dpi_scale (1-16), cell_edges (\"cut\", \"soft\" or \"solid\": pixels and symbols at the edge of a picture or mask are cut off, or stay whole and see-through, or whole and opaque), lum_threshold (-1..1), seed, pre (adjustments) and post (post effects): change them with update_layer.patch, e.g. {\"kind\":{\"color_depth\":4}}.",
+        "note": "Effect layers also have color_depth (2-256), dpi_scale (1-256), cell_edges (\"cut\", \"soft\" or \"solid\": pixels and symbols at the edge of a picture or mask are cut off, or stay whole and see-through, or whole and opaque), lum_threshold (-1..1), seed, pre (adjustments) and post (post effects): change them with update_layer.patch, e.g. {\"kind\":{\"color_depth\":4}}.",
     })))
 }
 
@@ -1698,7 +1699,7 @@ mod tests {
         let LayerKind::Effect(e) = &h.tabs[0].doc.find(id).unwrap().kind else {
             panic!("effect")
         };
-        assert_eq!((e.place.x, e.place.y, e.place.scale), (0.25, 0.0, 20.0));
+        assert_eq!((e.place.x, e.place.y, e.place.scale), (0.25, 0.0, 99.0));
     }
 
     #[test]

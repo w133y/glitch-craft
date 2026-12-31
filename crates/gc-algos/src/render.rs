@@ -69,7 +69,7 @@ pub fn place_result(out: &Image, fill: &Image, place: &gc_core::Place) -> Image 
     let (w, h) = out.dimensions();
     let (wf, hf) = (w as f32, h as f32);
     let (cx, cy) = (wf / 2.0, hf / 2.0);
-    let s = place.scale.max(1e-3);
+    let s = place.scale.abs().max(1e-3).copysign(place.scale);
     let (ox, oy) = (place.x * wf, place.y * hf);
     let src = out.as_raw();
     let wu = w as usize;
@@ -220,9 +220,10 @@ pub fn particle_objects_at(e: &EffectInstance, img: &Image, k: f32) -> Vec<crate
         let (w, h) = (img.width() as f32, img.height() as f32);
         for o in &mut hits {
             [o.x, o.y] = e.place.apply([o.x, o.y], w, h);
-            o.r *= e.place.scale;
-            o.hw *= e.place.scale;
-            o.hh *= e.place.scale;
+            let s = e.place.scale.abs();
+            o.r *= s;
+            o.hw *= s;
+            o.hh *= s;
         }
     }
     hits

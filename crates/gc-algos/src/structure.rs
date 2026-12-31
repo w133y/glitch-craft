@@ -1,6 +1,7 @@
 //! Special: structural effects — honeycomb, Sobel contours, offset contour lines, topography.
-use crate::ordered::{PickPalette, bayer, threshold};
-use crate::polygon::hex_key;
+use crate::ordered::{PickPalette, bayer};
+use crate::polygon::{self, hex_key};
+use crate::tune;
 use crate::{Category, Effect, EffectCtx, EffectMeta, Features, util};
 use gc_core::params::slider;
 use gc_core::{ControlDef, Image, ParamMap};
@@ -42,40 +43,56 @@ static HONEYCOMB_META: EffectMeta = EffectMeta {
         "honeycomb",
         "Honeycomb Dither",
         "Hexagonal cells are averaged, then dithered with a Bayer pattern.",
-        &[slider("cellSize", "Cell Size", 2.0, 40.0, 1.0, 8.0)],
+        &[
+            slider("cellSize", "Cell Size", 2.0, 40.0, 1.0, 8.0).within(0.0, 10_000.0),
+            tune::ANGLE,
+            polygon::GAP,
+            polygon::VARIATION,
+            tune::STRENGTH,
+            tune::SHIFT,
+        ],
     )
 };
 effect!(Honeycomb, HONEYCOMB_META, |img, ctx, p| {
     let r = ctx.px(p.num("cellSize") as f32 * 0.6 + 1.0);
-    let means = util::mean_cells(img, |x, y| hex_key(x, y, r));
+    let turn = tune::Turn::of(ctx, p);
+    let key = |x: f32, y: f32| {
+        let (u, v) = turn.point(x, y);
+        hex_key(u, v, r)
+    };
+    let means = util::mean_cells(img, |x, y| key(x as f32 + 0.5, y as f32 + 0.5));
+    let means = polygon::varied(means, ctx, p, key);
     let m = bayer(4);
-    threshold(&means, ctx, |x, y| m[(y as usize % 4) * 4 + x as usize % 4])
+    let out = tune::threshold(&means, ctx, p, |x, y| {
+        m[(y as usize % 4) * 4 + x as usize % 4]
+    });
+    polygon::with_gaps(out, ctx, p, key)
 });
 
 static EDGE_HATCH_META: EffectMeta = meta(
     "edge-hatch",
     "Edge Hatch",
     "Edge outlines drawn over diagonal hatching.",
-    &[slider(
-        "edgeSensitivity",
-        "Edge Sensitivity",
-        1.0,
-        20.0,
-        1.0,
-        1.0,
-    )],
+    &[
+        slider("edgeSensitivity", "Edge Sensitivity", 1.0, 20.0, 1.0, 1.0),
+        slider("edgeThreshold", "Edge Threshold", 0.0, 100.0, 1.0, 25.0).tuning(),
+        slider("lineSpacing", "Line Spacing", 2.0, 30.0, 1.0, 4.0).within(1.0, 10_000.0),
+        slider("lineWidth", "Line Width", 0.0, 10.0, 1.0, 1.0).tuning(),
+    ],
 );
 effect!(EdgeHatch, EDGE_HATCH_META, |img, ctx, p| {
     let (w, h) = img.dimensions();
     let g = util::sobel(&util::luma_buf(img), w, h);
     let es = p.num("edgeSensitivity") as f32;
     let bg = util::darkest_lightest(ctx.palette).0;
+    let edge = (p.num("edgeThreshold") / 100.0) as f32;
+    let (spacing, width) = (p.num("lineSpacing") as f32, p.num("lineWidth") as f32);
     let k = ctx.scale;
     let pp = PickPalette::new(ctx.palette);
     util::map_pixels(img, |x, y, c| {
-        if g[(y * w + x) as usize] * es * 0.6 * k > 0.25 {
+        if g[(y * w + x) as usize] * es * 0.6 * k > edge {
             ctx.palette.nearest(c)
-        } else if (((x + y) as f32 / k) as u32).is_multiple_of(4) {
+        } else if ((x + y) as f32 / k).floor().rem_euclid(spacing) < width {
             pp.color(&pp.candidates(c), 0.5)
         } else {
             bg
@@ -125,19 +142,21 @@ static TOPO_META: EffectMeta = meta(
     "topography",
     "Topography",
     "Contour-map lines over posterized tones, with analog noise warping.",
-    &[slider(
-        "warpIntensity",
-        "Warp Intensity",
-        1.0,
-        20.0,
-        1.0,
-        1.0,
-    )],
+    &[
+        slider("warpIntensity", "Warp Intensity", 1.0, 20.0, 1.0, 1.0),
+        slider("scale", "Scale", 5.0, 200.0, 1.0, 40.0).within(1.0, 10_000.0),
+        slider("levels", "Levels", 2.0, 40.0, 1.0, 12.0),
+        slider("lineWidth", "Line Width", 0.0, 100.0, 1.0, 12.0).tuning(),
+        slider("smoothing", "Smoothing", 0.0, 10.0, 1.0, 2.0).within(0.0, 100.0),
+    ],
 );
 effect!(Topography, TOPO_META, |img, ctx, p| {
     let (w, h) = img.dimensions();
     let k = ctx.scale;
-    let l = util::box_blur(&util::luma_buf(img), w, h, (2.0 * k).round() as u32);
+    let blur = (p.num("smoothing") as f32 * k).round() as u32;
+    let l = util::box_blur(&util::luma_buf(img), w, h, blur);
+    let (size, levels) = (p.num("scale") as f32, p.num("levels") as f32);
+    let line = (p.num("lineWidth") / 100.0) as f32;
     let warp = p.num("warpIntensity") as f32 * 0.03;
     let (dark, light) = util::darkest_lightest(ctx.palette);
     let m = bayer(4);
@@ -145,8 +164,8 @@ effect!(Topography, TOPO_META, |img, ctx, p| {
     let pp = PickPalette::new(ctx.palette);
     util::map_pixels(img, |x, y, c| {
         let base = l[(y * w + x) as usize];
-        let lw = base + (util::fbm(x as f32 / 40.0 / k, y as f32 / 40.0 / k, seed, 3) - 0.5) * warp;
-        if (lw * 12.0).rem_euclid(1.0) < 0.12 {
+        let lw = base + (util::fbm(x as f32 / size / k, y as f32 / size / k, seed, 3) - 0.5) * warp;
+        if (lw * levels).rem_euclid(1.0) < line {
             if base < 0.35 { light } else { dark }
         } else {
             pp.color(&pp.candidates(c), m[(y as usize % 4) * 4 + x as usize % 4])

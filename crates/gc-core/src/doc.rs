@@ -143,12 +143,18 @@ impl Place {
         *self == Self::default()
     }
 
-    /// Finite values, the scale 0.05…20.
+    /// How far the shift goes, in widths and heights of the canvas.
+    pub const SHIFT: f32 = 100.0;
+    /// The scale's ends either way of zero; a negative one turns the result about the centre.
+    pub const SCALE: (f32, f32) = (0.01, 100.0);
+
+    /// Finite values within [`Self::SHIFT`] and [`Self::SCALE`].
     pub fn clamp(&mut self) {
         let fin = |v: f32, d: f32| if v.is_finite() { v } else { d };
-        self.x = fin(self.x, 0.0).clamp(-10.0, 10.0);
-        self.y = fin(self.y, 0.0).clamp(-10.0, 10.0);
-        self.scale = fin(self.scale, 1.0).clamp(0.05, 20.0);
+        self.x = fin(self.x, 0.0).clamp(-Self::SHIFT, Self::SHIFT);
+        self.y = fin(self.y, 0.0).clamp(-Self::SHIFT, Self::SHIFT);
+        let s = fin(self.scale, 1.0);
+        self.scale = s.abs().clamp(Self::SCALE.0, Self::SCALE.1).copysign(s);
     }
 
     /// Where document point `p` of the unmoved result lands on a `w`×`h` canvas.
@@ -160,6 +166,9 @@ impl Place {
         ]
     }
 }
+
+/// The largest pixel size of an effect ("Pixel size", `EffectInstance::dpi_scale`).
+pub const MAX_PIXEL: u32 = 256;
 
 impl Default for EffectInstance {
     fn default() -> Self {

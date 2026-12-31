@@ -7,7 +7,8 @@ use image::codecs::jpeg::JpegEncoder;
 use rayon::prelude::*;
 
 pub fn tint(img: &Image, t: &Tint) -> Image {
-    let k = (t.opacity / 100.0).clamp(0.0, 1.0);
+    // Past 100 % and below zero the colour is pushed further: towards the tint or away.
+    let k = t.opacity / 100.0;
     if !t.enabled || k == 0.0 {
         return img.clone();
     }
@@ -102,7 +103,7 @@ pub fn jpeg_glitch(img: &Image, j: &JpegGlitch, seed: u64) -> Image {
             row[x as usize * 4..x as usize * 4 + 4].copy_from_slice(&src[sx * 4..sx * 4 + 4]);
         }
     };
-    if j.block_shift > 0.0 {
+    if j.block_shift != 0.0 {
         let src = out.clone();
         for by in 0..bh {
             if hash2(by, 1, seed) < 0.3 {
@@ -182,12 +183,12 @@ pub struct GlowPlan {
 
 /// `None` if the glow is off or would change nothing.
 pub fn glow_plan(g: &EpsilonGlow, w: u32, h: u32) -> Option<GlowPlan> {
-    if !g.enabled || g.intensity <= 0.0 || w == 0 || h == 0 {
+    if !g.enabled || g.intensity == 0.0 || w == 0 || h == 0 {
         return None;
     }
     let (t, s) = (g.threshold / 100.0, g.threshold_smoothing / 100.0);
     let radius = g.radius.clamp(1.0, 200.0 * 16.0);
-    let aspect = (g.aspect / 100.0).clamp(0.25, 4.0);
+    let aspect = (g.aspect / 100.0).clamp(0.05, 20.0);
     // The longest semi-axis of the kernel ellipse; the downscale is chosen so it is ≤ 12 cells.
     let reach = radius * aspect.max(1.0);
     let f = (reach / 12.0).ceil().max(1.0) as u32;
@@ -195,7 +196,7 @@ pub fn glow_plan(g: &EpsilonGlow, w: u32, h: u32) -> Option<GlowPlan> {
     let ri = (r * aspect.max(1.0)).ceil() as i32;
     let (sn, cs) = g.direction.to_radians().sin_cos();
     let eps = 0.01 + g.epsilon / 100.0;
-    let p = g.falloff.clamp(10.0, 50.0) / 10.0;
+    let p = g.falloff.clamp(1.0, 200.0) / 10.0;
     let scale = g.distance_scale.max(1.0) / 150.0 * r;
     let mut taps = Vec::new();
     for dy in -ri..=ri {
@@ -227,7 +228,8 @@ pub fn glow_plan(g: &EpsilonGlow, w: u32, h: u32) -> Option<GlowPlan> {
     })
 }
 
-/// Glow of bright areas: an elliptical kernel `1/(ε + (d/s)^p)` on a reduced copy, screen on top.
+/// Glow of bright areas: an elliptical kernel `1/(ε + (d/s)^p)` on a reduced copy, screen on
+/// top; a negative intensity darkens around them instead.
 pub fn epsilon_glow(img: &Image, g: &EpsilonGlow) -> Image {
     let (w, h) = img.dimensions();
     let Some(GlowPlan {
@@ -299,8 +301,12 @@ pub fn epsilon_glow(img: &Image, g: &EpsilonGlow) -> Image {
                 let gv = ((a[k] * (1.0 - tx) + b[k] * tx) * (1.0 - ty)
                     + (c[k] * (1.0 - tx) + d[k] * tx) * ty)
                     * gain;
-                let gv = gv.clamp(0.0, 1.0);
-                base[k] + gv - base[k] * gv
+                let gv = gv.clamp(-1.0, 1.0);
+                if gv < 0.0 {
+                    base[k] * (1.0 + gv)
+                } else {
+                    base[k] + gv - base[k] * gv
+                }
             })
         })
         .collect();

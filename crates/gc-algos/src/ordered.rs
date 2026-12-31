@@ -1,3 +1,4 @@
+use crate::tune::{self, Turn, cell_of};
 use crate::{Category, Effect, EffectCtx, EffectMeta, Features, util};
 use gc_core::params::{dropdown, slider};
 use gc_core::{ControlDef, Image, ParamMap};
@@ -198,31 +199,45 @@ const fn meta(
     }
 }
 
+const MATRIX: ControlDef = dropdown(
+    "matrixSize",
+    "Matrix Size",
+    &["2x2", "4x4", "8x8", "16x16"],
+    "4x4",
+);
+
+/// The side of the Bayer matrix set by [`MATRIX`].
+fn matrix_side(p: &ParamMap) -> usize {
+    match p.text("matrixSize") {
+        "2x2" => 2,
+        "8x8" => 8,
+        "16x16" => 16,
+        _ => 4,
+    }
+}
+
 pub struct BayerMatrix;
 static BAYER_META: EffectMeta = meta(
     "bayer-matrix",
     "Bayer Matrix",
     "Ordered dithering with a recursive Bayer threshold matrix.",
-    &[dropdown(
-        "matrixSize",
-        "Matrix Size",
-        &["2x2", "4x4", "8x8", "16x16"],
-        "4x4",
-    )],
+    &[
+        MATRIX,
+        tune::SCALE,
+        tune::ANGLE,
+        tune::STRENGTH,
+        tune::SHIFT,
+    ],
 );
 impl Effect for BayerMatrix {
     fn meta(&self) -> &EffectMeta {
         &BAYER_META
     }
     fn apply(&self, img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image {
-        let n = match p.text("matrixSize") {
-            "2x2" => 2,
-            "8x8" => 8,
-            "16x16" => 16,
-            _ => 4,
-        };
+        let n = matrix_side(p);
         let m = bayer(n);
-        threshold(img, ctx, |x, y| m[(y as usize % n) * n + x as usize % n])
+        let turn = Turn::of(ctx, p);
+        tune::threshold(img, ctx, p, |x, y| cell_of(&m, n, turn.at(x, y)))
     }
 }
 
@@ -231,14 +246,13 @@ static CRT_NOISE_META: EffectMeta = meta(
     "crt-blue-noise",
     "CRT Blue Noise",
     "A blue-noise threshold map bent by a horizontal, tube-screen-like warp.",
-    &[slider(
-        "warpIntensity",
-        "Warp Intensity",
-        1.0,
-        200.0,
-        1.0,
-        10.0,
-    )],
+    &[
+        slider("warpIntensity", "Warp Intensity", 1.0, 200.0, 1.0, 10.0),
+        slider("warpFrequency", "Warp Frequency", 0.0, 100.0, 1.0, 10.0),
+        tune::SCALE,
+        tune::STRENGTH,
+        tune::SHIFT,
+    ],
 );
 impl Effect for CrtBlueNoise {
     fn meta(&self) -> &EffectMeta {
@@ -247,9 +261,12 @@ impl Effect for CrtBlueNoise {
     fn apply(&self, img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image {
         let m = blue_noise_32();
         let warp = p.num("warpIntensity") as f32 * 0.05;
-        threshold(img, ctx, |x, y| {
-            let wx = (x as f32 + warp * (y as f32 * 0.1).sin()).round() as i64;
-            m[(y as usize % 32) * 32 + wx.rem_euclid(32) as usize]
+        let freq = (p.num("warpFrequency") / 100.0) as f32;
+        let turn = Turn::of(ctx, p);
+        tune::threshold(img, ctx, p, |x, y| {
+            let (x, y) = turn.at(x, y);
+            let wx = (x as f32 + warp * (y as f32 * freq).sin()).round() as i64;
+            cell_of(m, 32, (wx, y))
         })
     }
 }
@@ -259,7 +276,12 @@ static ROUND_DOTS_META: EffectMeta = meta(
     "round-dots",
     "Round Dots",
     "Round clustered dots that grow with the tone.",
-    &[slider("dotSize", "Dot Size", 1.0, 20.0, 1.0, 1.0)],
+    &[
+        slider("dotSize", "Dot Size", 1.0, 20.0, 1.0, 1.0).within(0.0, 300.0),
+        tune::ANGLE,
+        tune::STRENGTH,
+        tune::SHIFT,
+    ],
 );
 impl Effect for RoundDots {
     fn meta(&self) -> &EffectMeta {
@@ -268,7 +290,10 @@ impl Effect for RoundDots {
     fn apply(&self, img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image {
         let cell = (ctx.px(2.0 * p.num("dotSize") as f32 + 2.0).round() as u32).max(1);
         let m = cell_matrix(cell, |dx, dy| dx * dx + dy * dy);
-        threshold(img, ctx, |x, y| m[((y % cell) * cell + x % cell) as usize])
+        let turn = Turn::of(ctx, p);
+        tune::threshold(img, ctx, p, |x, y| {
+            cell_of(&m, cell as usize, turn.at(x, y))
+        })
     }
 }
 
@@ -277,7 +302,12 @@ static MOSAIC_META: EffectMeta = meta(
     "mosaic",
     "Tile Mosaic",
     "Block-averaged tiles dithered with a Bayer pattern per tile.",
-    &[slider("blockSize", "Block Size", 1.0, 50.0, 1.0, 10.0).px()],
+    &[
+        slider("blockSize", "Block Size", 1.0, 50.0, 1.0, 10.0).px(),
+        MATRIX,
+        tune::STRENGTH,
+        tune::SHIFT,
+    ],
 );
 impl Effect for Mosaic {
     fn meta(&self) -> &EffectMeta {
@@ -296,9 +326,10 @@ impl Effect for Mosaic {
             px[3] = img.get_pixel(x, y)[3];
             px
         });
-        let m = bayer(4);
-        threshold(&blocks, ctx, |x, y| {
-            m[((y / bs) % 4 * 4 + (x / bs) % 4) as usize]
+        let n = matrix_side(p);
+        let m = bayer(n);
+        tune::threshold(&blocks, ctx, p, |x, y| {
+            cell_of(&m, n, ((x / bs) as i64, (y / bs) as i64))
         })
     }
 }
@@ -308,15 +339,19 @@ static WHITE_NOISE_META: EffectMeta = meta(
     "white-noise",
     "White Noise Threshold",
     "Every pixel is compared with its own random threshold.",
-    &[],
+    &[tune::SCALE, tune::STRENGTH, tune::SHIFT],
 );
 impl Effect for WhiteNoise {
     fn meta(&self) -> &EffectMeta {
         &WHITE_NOISE_META
     }
-    fn apply(&self, img: &Image, ctx: &EffectCtx, _p: &ParamMap) -> Image {
+    fn apply(&self, img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image {
         let seed = ctx.seed;
-        threshold(img, ctx, |x, y| util::hash2(x, y, seed))
+        let turn = Turn::of(ctx, p);
+        tune::threshold(img, ctx, p, |x, y| {
+            let (x, y) = turn.at(x, y);
+            util::hash2(x as u32, y as u32, seed)
+        })
     }
 }
 

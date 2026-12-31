@@ -418,7 +418,7 @@ static WOOD_META: EffectMeta = EffectMeta {
     ],
 };
 
-const PIGMENTS: [[f32; 3]; 8] = [
+pub(super) const PIGMENTS: [[f32; 3]; 8] = [
     c3(28, 26, 30),
     c3(32, 56, 96),
     c3(70, 110, 150),
@@ -510,6 +510,18 @@ static RISO_META: EffectMeta = EffectMeta {
     ],
 };
 
+pub(super) fn riso_inks(name: &str, pal: &gc_palette::Palette) -> ([f32; 3], [f32; 3]) {
+    match name {
+        "red-teal" => (c3(232, 52, 60), c3(0, 131, 138)),
+        "orange-purple" => (c3(255, 108, 47), c3(118, 91, 167)),
+        "palette" => {
+            let c = ramp_colors(pal);
+            (c[c.len() / 2], c[0])
+        }
+        _ => (c3(255, 72, 176), c3(0, 120, 191)),
+    }
+}
+
 impl Effect for Riso {
     fn meta(&self) -> &EffectMeta {
         &RISO_META
@@ -522,15 +534,7 @@ impl Effect for Riso {
         let (w, h) = img.dimensions();
         let (wu, hu) = (w as usize, h as usize);
         let side = w.min(h) as f32;
-        let (a, b) = match p.text("inks") {
-            "red-teal" => (c3(232, 52, 60), c3(0, 131, 138)),
-            "orange-purple" => (c3(255, 108, 47), c3(118, 91, 167)),
-            "palette" => {
-                let c = ramp_colors(ctx.palette);
-                (c[c.len() / 2], c[0])
-            }
-            _ => (c3(255, 72, 176), c3(0, 120, 191)),
-        };
+        let (a, b) = riso_inks(p.text("inks"), ctx.palette);
         let src = Src::new(img);
         let buf = src.rgb_buf();
         // The density of each ink: how much light it would have to absorb.
@@ -821,6 +825,14 @@ static CARBON_META: EffectMeta = EffectMeta {
     ],
 };
 
+pub(super) fn carbon_ink(name: &str) -> [f32; 3] {
+    match name {
+        "purple" => c3(92, 50, 140),
+        "black" => c3(30, 30, 34),
+        _ => c3(36, 60, 150),
+    }
+}
+
 impl Effect for CarbonCopy {
     fn meta(&self) -> &EffectMeta {
         &CARBON_META
@@ -842,11 +854,7 @@ impl Effect for CarbonCopy {
         );
         let pressure = pct(p, "pressure");
         let ghost = pct(p, "ghost");
-        let ink = match p.text("ink") {
-            "purple" => c3(92, 50, 140),
-            "black" => c3(30, 30, 34),
-            _ => c3(36, 60, 150),
-        };
+        let ink = carbon_ink(p.text("ink"));
         let seed = ctx.seed;
         let off = side / 90.0;
         let at = |x: f32, y: f32| {
@@ -937,8 +945,8 @@ static IMPRESS_META: EffectMeta = EffectMeta {
     description: "Paints the picture in short directional brush strokes with lively, broken colour.",
     features: Features::NONE,
     controls: &[
-        slider("brush", "Brush Size", 1.0, 100.0, 1.0, 35.0),
-        slider("length", "Stroke Length", 0.0, 100.0, 1.0, 50.0),
+        slider("brush", "Brush Size", 1.0, 100.0, 1.0, 35.0).within(0.0, 10000.0),
+        slider("length", "Stroke Length", 0.0, 100.0, 1.0, 50.0).within(-100.0, 800.0),
         slider("jitter", "Colour Jitter", 0.0, 100.0, 1.0, 40.0),
         slider("follow", "Follow Form", 0.0, 100.0, 1.0, 70.0),
     ],
@@ -1074,7 +1082,9 @@ static SMUDGE_META: EffectMeta = EffectMeta {
     features: Features::NONE,
     controls: &[
         slider("brush", "Brush Size", 1.0, 60.0, 1.0, 6.0).px(),
-        slider("length", "Stroke Length", 2.0, 200.0, 1.0, 40.0).px(),
+        slider("length", "Stroke Length", 2.0, 200.0, 1.0, 40.0)
+            .within(1.0, 800.0)
+            .px(),
         slider("sharpness", "Sharpness", 0.0, 100.0, 1.0, 40.0),
         slider("bristles", "Bristles", 0.0, 100.0, 1.0, 35.0),
         dropdown("direction", "Direction", &["flow", "angle"], "flow"),

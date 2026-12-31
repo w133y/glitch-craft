@@ -75,7 +75,7 @@ pub enum Control {
         options: &'static [&'static str],
         default: &'static str,
     },
-    /// An angle in degrees, 0..360, wraps around.
+    /// An angle in degrees; the slider shows one turn, 0..360.
     Dial {
         default: f64,
     },
@@ -123,6 +123,11 @@ pub struct ControlDef {
     pub label: &'static str,
     pub control: Control,
     pub unit: Unit,
+    /// How far a typed number may go, where the usual reach would not do (see
+    /// [`ControlDef::limits`]).
+    pub reach: Option<(f64, f64)>,
+    /// A fine setting around a default that suits most pictures: random looks stay near it.
+    pub tuning: bool,
 }
 
 impl ControlDef {
@@ -131,9 +136,20 @@ impl ControlDef {
         self.unit = Unit::Px;
         self
     }
+    /// Marks a fine setting: random looks keep it at or near its default.
+    pub const fn tuning(mut self) -> Self {
+        self.tuning = true;
+        self
+    }
     /// Marks the slider as a per-pixel quantity (a frequency).
     pub const fn per_px(mut self) -> Self {
         self.unit = Unit::PerPx;
+        self
+    }
+    /// Numbers past the slider are taken from `lo` to `hi` only: further ones mean nothing
+    /// to the effect or would take minutes or all the memory.
+    pub const fn within(mut self, lo: f64, hi: f64) -> Self {
+        self.reach = Some((lo, hi));
         self
     }
 }
@@ -150,6 +166,8 @@ pub const fn slider(
         id,
         label,
         unit: Unit::Plain,
+        reach: None,
+        tuning: false,
         control: Control::Slider {
             min,
             max,
@@ -163,6 +181,8 @@ pub const fn toggle(id: &'static str, label: &'static str, default: bool) -> Con
         id,
         label,
         unit: Unit::Plain,
+        reach: None,
+        tuning: false,
         control: Control::Toggle { default },
     }
 }
@@ -176,6 +196,8 @@ pub const fn dropdown(
         id,
         label,
         unit: Unit::Plain,
+        reach: None,
+        tuning: false,
         control: Control::Dropdown { options, default },
     }
 }
@@ -184,6 +206,8 @@ pub const fn dial(id: &'static str, label: &'static str, default: f64) -> Contro
         id,
         label,
         unit: Unit::Plain,
+        reach: None,
+        tuning: false,
         control: Control::Dial { default },
     }
 }
@@ -198,6 +222,8 @@ pub const fn text(
         id,
         label,
         unit: Unit::Plain,
+        reach: None,
+        tuning: false,
         control: Control::Text {
             default,
             max_len,
@@ -210,6 +236,8 @@ pub const fn bands(id: &'static str, label: &'static str, default: &'static str)
         id,
         label,
         unit: Unit::Plain,
+        reach: None,
+        tuning: false,
         control: Control::Bands { default },
     }
 }
@@ -218,28 +246,33 @@ pub const fn file(id: &'static str, label: &'static str, kind: FileKind) -> Cont
         id,
         label,
         unit: Unit::Plain,
+        reach: None,
+        tuning: false,
         control: Control::File { kind },
     }
 }
 
 impl ControlDef {
-    /// The range a typed or scrubbed number may take, wider than the slider (as in motion
-    /// graphics apps): speeds −100…100, angles ±3600°, pixel sizes up to 4× the slider end.
-    /// Other sliders keep their range (larger values could exhaust memory or time).
+    /// The range a typed or scrubbed number may take, far wider than the slider, which only
+    /// covers the usual values (as in motion graphics apps): a hundred times its end either
+    /// way, below zero too; angles go a hundred turns. Pixel sizes, whose cost grows with
+    /// their square, go ten times past the end, and not below a pixel where the slider
+    /// starts above zero. Controls that need tighter ends set them with
+    /// [`ControlDef::within`].
     pub fn limits(&self) -> Option<(f64, f64)> {
-        let Control::Slider { min, max, .. } = self.control else {
-            return None;
-        };
-        let angle = matches!(self.id, "angle" | "rotation" | "twist" | "direction") && max >= 180.0;
-        Some(if self.id == "speed" {
-            (min.min(-100.0), max.max(100.0))
-        } else if angle {
-            (min.min(-3600.0), max.max(3600.0))
-        } else if self.unit == Unit::Px {
-            (min, max * 4.0)
-        } else {
-            (min, max)
-        })
+        match self.control {
+            Control::Slider { min, max, .. } => Some(self.reach.unwrap_or_else(|| {
+                let end = min.abs().max(max.abs()).max(1.0);
+                if self.unit == Unit::Px {
+                    let lo = if min > 0.0 { min.min(1.0) } else { -end * 10.0 };
+                    (lo, end * 10.0)
+                } else {
+                    (-end * 100.0, end * 100.0)
+                }
+            })),
+            Control::Dial { .. } => Some((-36000.0, 36000.0)),
+            _ => None,
+        }
     }
 
     pub fn default_value(&self) -> ParamValue {
@@ -255,17 +288,13 @@ impl ControlDef {
 
     pub fn sanitize(&self, v: Option<&ParamValue>) -> ParamValue {
         match (self.control, v) {
-            (Control::Slider { min, step, .. }, Some(ParamValue::Num(x))) if x.is_finite() => {
-                let (lo, hi) = self.limits().expect("a slider");
-                let snapped = if step > 0.0 {
-                    min + ((x - min) / step).round() * step
-                } else {
-                    *x
-                };
-                ParamValue::Num(((snapped * 1e9).round() / 1e9).clamp(lo, hi))
-            }
-            (Control::Dial { .. }, Some(ParamValue::Num(x))) if x.is_finite() => {
-                ParamValue::Num(x.rem_euclid(360.0))
+            // Any number within the limits is kept as typed: the step is only how the
+            // slider moves.
+            (Control::Slider { .. } | Control::Dial { .. }, Some(ParamValue::Num(x)))
+                if x.is_finite() =>
+            {
+                let (lo, hi) = self.limits().expect("a number");
+                ParamValue::Num(((x * 1e9).round() / 1e9).clamp(lo, hi))
             }
             (Control::Toggle { .. }, Some(ParamValue::Bool(b))) => ParamValue::Bool(*b),
             (Control::Dropdown { options, .. }, Some(ParamValue::Text(t)))
@@ -353,32 +382,30 @@ mod tests {
     }
 
     #[test]
-    fn typed_values_may_go_past_the_slider_for_speeds_angles_and_sizes() {
-        let speed = slider("speed", "Speed", -5.0, 6.0, 1.0, 1.0);
-        assert_eq!(speed.limits(), Some((-100.0, 100.0)));
-        assert_eq!(
-            speed.sanitize(Some(&ParamValue::Num(40.0))),
-            ParamValue::Num(40.0)
-        );
-        assert_eq!(
-            speed.sanitize(Some(&ParamValue::Num(-1e6))),
-            ParamValue::Num(-100.0)
-        );
-        let angle = slider("angle", "Angle", 0.0, 180.0, 1.0, 45.0);
-        assert_eq!(
-            angle.sanitize(Some(&ParamValue::Num(720.0))),
-            ParamValue::Num(720.0)
-        );
-        let size = slider("cellSize", "Cell Size", 3.0, 40.0, 1.0, 8.0).px();
-        assert_eq!(size.limits(), Some((3.0, 160.0)));
-        // Plain sliders keep their range; a narrow "angle" is not an angle in degrees.
+    fn typed_values_go_far_past_the_slider_and_below_zero() {
+        let num = |c: &ControlDef, x: f64| match c.sanitize(Some(&ParamValue::Num(x))) {
+            ParamValue::Num(v) => v,
+            v => panic!("{v:?}"),
+        };
         let mix = slider("mix", "Mix", 0.0, 100.0, 1.0, 50.0);
-        assert_eq!(
-            mix.sanitize(Some(&ParamValue::Num(300.0))),
-            ParamValue::Num(100.0)
-        );
-        let div = slider("angle", "Divergence", 130.0, 145.0, 0.1, 137.5);
-        assert_eq!(div.limits(), Some((130.0, 145.0)));
+        assert_eq!(mix.limits(), Some((-10000.0, 10000.0)));
+        for x in [-50.0, 300.0, 12.75, -0.5] {
+            assert_eq!(num(&mix, x), x, "kept as typed");
+        }
+        assert_eq!(num(&mix, -1e6), -10000.0);
+        let speed = slider("speed", "Speed", -5.0, 6.0, 1.0, 1.0);
+        assert_eq!(speed.limits(), Some((-600.0, 600.0)));
+        let turn = dial("angle", "Angle", 45.0);
+        assert_eq!(num(&turn, -90.0), -90.0);
+        assert_eq!(num(&turn, 720.0), 720.0);
+        // Sizes in pixels: not below a pixel; a gap may be negative (an overlap).
+        let size = slider("cellSize", "Cell Size", 3.0, 40.0, 1.0, 8.0).px();
+        assert_eq!(size.limits(), Some((1.0, 400.0)));
+        let gap = slider("gap", "Gap", 0.0, 10.0, 0.25, 1.0).px();
+        assert_eq!(gap.limits(), Some((-100.0, 100.0)));
+        // Its own ends win.
+        let time = slider("time", "Time", 0.0, 100.0, 1.0, 60.0).within(0.0, 300.0);
+        assert_eq!((num(&time, -5.0), num(&time, 900.0)), (0.0, 300.0));
         assert_eq!(toggle("t", "T", true).limits(), None);
     }
 
@@ -430,25 +457,25 @@ mod tests {
     }
 
     #[test]
-    fn sanitize_clamps_snaps_and_drops_unknown() {
+    fn sanitize_clamps_and_drops_unknown() {
         let raw = ParamMap::new()
-            .with("strength", 9.0)
+            .with("strength", 9e9)
             .with("serpentine", false)
             .with("size", "8x8")
             .with("angle", -90.0)
             .with("bogus", 1.0);
         let p = sanitize(DEFS, &raw);
-        assert_eq!(p.num("strength"), 2.0);
+        assert_eq!(p.num("strength"), 200.0);
         assert!(!p.flag("serpentine"));
         assert_eq!(p.text("size"), "4x4");
-        assert_eq!(p.num("angle"), 270.0);
+        assert_eq!(p.num("angle"), -90.0);
         assert!(!p.0.contains_key("bogus"));
     }
 
     #[test]
-    fn sanitize_snaps_to_step() {
+    fn sanitize_keeps_numbers_between_steps() {
         let p = sanitize(DEFS, &ParamMap::new().with("strength", 1.234));
-        assert_eq!(p.num("strength"), 1.2);
+        assert_eq!(p.num("strength"), 1.234);
     }
 
     #[test]

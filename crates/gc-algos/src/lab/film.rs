@@ -96,7 +96,7 @@ fn leak_at(spots: &[(f32, f32, f32, f32)], x: f32, y: f32, w: f32, h: f32) -> f3
 }
 
 /// Light leak colours from the core to the edge.
-fn leak_color(t: f32, tone: &str) -> [f32; 3] {
+pub(super) fn leak_color(t: f32, tone: &str) -> [f32; 3] {
     let stops: [[f32; 3]; 3] = match tone {
         "red" => [c3(255, 236, 210), c3(255, 80, 40), c3(150, 10, 20)],
         "magenta" => [c3(255, 230, 245), c3(255, 70, 160), c3(120, 20, 120)],
@@ -108,6 +108,15 @@ fn leak_color(t: f32, tone: &str) -> [f32; 3] {
         mix3(stops[1], stops[0], (t - 0.5) * 2.0)
     } else {
         mix3(stops[2], stops[1], t * 2.0)
+    }
+}
+
+pub(super) fn shadow_tone(name: &str) -> [f32; 3] {
+    match name {
+        "green" => [-0.02, 0.05, 0.0],
+        "warm" => [0.06, 0.01, -0.05],
+        "neutral" => [0.0, 0.0, 0.0],
+        _ => [-0.05, 0.03, 0.06],
     }
 }
 
@@ -124,12 +133,7 @@ impl Effect for Film35 {
         let (wf, hf) = (w as f32, h as f32);
         let side = wf.min(hf);
         let src = Src::new(img);
-        let tint = match p.text("shadowTone") {
-            "green" => [-0.02, 0.05, 0.0],
-            "warm" => [0.06, 0.01, -0.05],
-            "neutral" => [0.0, 0.0, 0.0],
-            _ => [-0.05, 0.03, 0.06],
-        };
+        let tint = shadow_tone(p.text("shadowTone"));
         let (k, lift, grain, dust, leak) = (
             pct(p, "contrast"),
             pct(p, "lift"),
@@ -339,7 +343,7 @@ static BW_META: EffectMeta = EffectMeta {
 };
 
 /// Toning: shadows, midtones, highlights.
-fn toning(name: &str) -> [[f32; 3]; 3] {
+pub(super) fn toning(name: &str) -> [[f32; 3]; 3] {
     match name {
         "selenium" => [c3(38, 22, 34), c3(128, 112, 120), c3(240, 236, 228)],
         "gold" => [c3(16, 22, 40), c3(120, 118, 112), c3(250, 238, 210)],
@@ -495,6 +499,14 @@ static TONER_META: EffectMeta = EffectMeta {
     ],
 };
 
+pub(super) fn toner_paper(name: &str) -> [f32; 3] {
+    match name {
+        "white" => c3(250, 250, 248),
+        "grey" => c3(214, 212, 206),
+        _ => c3(242, 234, 214),
+    }
+}
+
 impl Effect for TonerTransfer {
     fn meta(&self) -> &EffectMeta {
         &TONER_META
@@ -515,11 +527,7 @@ impl Effect for TonerTransfer {
             pct(p, "speckle"),
             pct(p, "gaps"),
         );
-        let paper = match p.text("paper") {
-            "white" => c3(250, 250, 248),
-            "grey" => c3(214, 212, 206),
-            _ => c3(242, 234, 214),
-        };
+        let paper = toner_paper(p.text("paper"));
         let ink = c3(22, 20, 22);
         let seed = ctx.seed;
         let dot = (side / 600.0).max(ctx.px(1.0));
@@ -639,7 +647,7 @@ static THERMAL_META: EffectMeta = EffectMeta {
     ],
 };
 
-fn heat_ramp(name: &str, ctx: &EffectCtx) -> Vec<[f32; 3]> {
+pub(super) fn heat_ramp(name: &str, pal: &gc_palette::Palette) -> Vec<[f32; 3]> {
     match name {
         "rainbow" => vec![
             c3(10, 0, 40),
@@ -652,7 +660,7 @@ fn heat_ramp(name: &str, ctx: &EffectCtx) -> Vec<[f32; 3]> {
         ],
         "white-hot" => vec![c3(8, 8, 8), c3(255, 255, 255)],
         "black-hot" => vec![c3(255, 255, 255), c3(8, 8, 8)],
-        "palette" => ramp_colors(ctx.palette),
+        "palette" => ramp_colors(pal),
         _ => vec![
             c3(0, 0, 12),
             c3(40, 0, 100),
@@ -690,7 +698,7 @@ impl Effect for Thermal {
         sorted.sort_by(f32::total_cmp);
         let lo = sorted[sorted.len() / 50];
         let hi = sorted[sorted.len() * 49 / 50].max(lo + 1e-3);
-        let cols = heat_ramp(p.text("heat"), ctx);
+        let cols = heat_ramp(p.text("heat"), ctx.palette);
         let k = pct(p, "contrast");
         let noise = pct(p, "noise");
         let cross = p.flag("crosshair");

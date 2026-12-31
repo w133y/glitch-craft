@@ -132,8 +132,8 @@ static TREE_META: EffectMeta = EffectMeta {
         slider("tropism", "Pull", 0.0, 100.0, 1.0, 15.0),
         slider("length", "Length", 10.0, 100.0, 1.0, 50.0),
         slider("ratio", "Length Ratio", 40.0, 95.0, 1.0, 72.0),
-        slider("thickness", "Thickness", 1.0, 100.0, 1.0, 40.0),
-        slider("thickening", "Thickening", 0.0, 100.0, 1.0, 60.0),
+        slider("thickness", "Thickness", 1.0, 100.0, 1.0, 40.0).within(0.0, 2000.0),
+        slider("thickening", "Thickening", 0.0, 100.0, 1.0, 60.0).within(-100.0, 180.0),
         slider("wiggle", "Wiggle", 0.0, 100.0, 1.0, 35.0),
         dropdown(
             "leaves",
@@ -387,7 +387,10 @@ impl Effect for TreeBranches {
         let trunks = p.num("trunks").round().clamp(1.0, 12.0) as usize;
         let len0 = side * (0.08 + 0.4 * pct(p, "length"));
         let w0 = side * (0.002 + 0.03 * pct(p, "thickness"));
-        let seed = ctx.seed ^ (p.num("variant") as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let seed = ctx.seed
+            ^ (p.num("variant").round() as i64 as u64)
+                .wrapping_add(1)
+                .wrapping_mul(0x9E37_79B9_7F4A_7C15);
         let mut rng = Rng(seed | 1);
         let mut cv = Canvas::new(w as usize, h as usize);
         let origin = p.text("origin");

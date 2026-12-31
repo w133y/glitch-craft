@@ -199,8 +199,8 @@ static TURING_META: EffectMeta = EffectMeta {
             &["spots", "stripes", "maze", "holes", "worms"],
             "stripes",
         ),
-        slider("size", "Pattern Size", 0.0, 100.0, 1.0, 40.0),
-        slider("time", "Time", 0.0, 100.0, 1.0, 60.0),
+        slider("size", "Pattern Size", 0.0, 100.0, 1.0, 40.0).within(-40.0, 125.0),
+        slider("time", "Time", 0.0, 100.0, 1.0, 60.0).within(0.0, 300.0),
         slider("influence", "Photo Influence", 0.0, 100.0, 1.0, 50.0),
         slider("softness", "Softness", 0.0, 100.0, 1.0, 30.0),
         dropdown("colors", "Colours", &["photo", "ink", "palette"], "photo"),
@@ -272,8 +272,8 @@ static COAT_META: EffectMeta = EffectMeta {
             &["leopard", "cheetah", "tiger", "zebra", "giraffe"],
             "leopard",
         ),
-        slider("size", "Pattern Size", 0.0, 100.0, 1.0, 40.0),
-        slider("time", "Time", 0.0, 100.0, 1.0, 60.0),
+        slider("size", "Pattern Size", 0.0, 100.0, 1.0, 40.0).within(-40.0, 125.0),
+        slider("time", "Time", 0.0, 100.0, 1.0, 60.0).within(0.0, 300.0),
         slider("photo", "Photo", 0.0, 100.0, 1.0, 45.0),
         slider("fur", "Fur", 0.0, 100.0, 1.0, 40.0),
         slider("angle", "Angle", 0.0, 180.0, 1.0, 0.0),
@@ -340,7 +340,7 @@ impl Effect for AnimalCoat {
         };
         let photo = pct(p, "photo");
         let fur = pct(p, "fur");
-        let cell = side * (0.06 + 0.2 * size);
+        let cell = side * (0.06 + 0.2 * size).max(0.01);
         render(img, |x, y| {
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
             let mut c = if animal == "giraffe" {
@@ -521,7 +521,7 @@ static ANISO_META: EffectMeta = EffectMeta {
     description: "Heat flows inside regions but stops at edges: textures melt into flat, painterly areas while outlines stay sharp.",
     features: Features::NONE,
     controls: &[
-        slider("time", "Time", 0.0, 100.0, 1.0, 50.0),
+        slider("time", "Time", 0.0, 100.0, 1.0, 50.0).within(0.0, 400.0),
         slider("edge", "Edge Threshold", 0.0, 100.0, 1.0, 30.0),
         dropdown(
             "function",
@@ -690,11 +690,11 @@ static DIFF_META: EffectMeta = EffectMeta {
             &["circle", "rings", "square"],
             "circle",
         ),
-        slider("time", "Time", 0.0, 100.0, 1.0, 60.0),
-        slider("spacing", "Spacing", 0.0, 100.0, 1.0, 35.0),
+        slider("time", "Time", 0.0, 100.0, 1.0, 60.0).within(0.0, 250.0),
+        slider("spacing", "Spacing", 0.0, 100.0, 1.0, 35.0).within(0.0, 400.0),
         slider("growth", "Growth", 0.0, 100.0, 1.0, 50.0),
         slider("follow", "Follow Light", 0.0, 100.0, 1.0, 40.0),
-        slider("width", "Line Width", 0.0, 100.0, 1.0, 30.0),
+        slider("width", "Line Width", 0.0, 100.0, 1.0, 30.0).within(0.0, 1000.0),
         dropdown("style", "Style", &["ink", "photo", "neon", "filled"], "ink"),
     ],
 };
@@ -959,7 +959,7 @@ static PREY_META: EffectMeta = EffectMeta {
     features: PAL,
     controls: &[
         slider("species", "Species", 3.0, 10.0, 1.0, 3.0),
-        slider("time", "Time", 0.0, 100.0, 1.0, 60.0),
+        slider("time", "Time", 0.0, 100.0, 1.0, 60.0).within(0.0, 600.0),
         slider("size", "Cell Size", 0.0, 100.0, 1.0, 15.0),
         slider("threshold", "Threshold", 1.0, 4.0, 1.0, 3.0),
         slider("noise", "Noise", 0.0, 100.0, 1.0, 70.0),

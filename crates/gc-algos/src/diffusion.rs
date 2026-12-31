@@ -1,4 +1,4 @@
-use crate::{Category, Effect, EffectCtx, EffectMeta, Features, util};
+use crate::{Category, Effect, EffectCtx, EffectMeta, Features, tune, util};
 use gc_core::params::{slider, toggle};
 use gc_core::{ControlDef, Image, ParamMap};
 use gc_palette::Palette;
@@ -43,6 +43,47 @@ pub const FS_TAPS: [Tap; 4] = [
     (1, 1, 1.0 / 16.0),
 ];
 
+/// How [`diffuse_with`] spreads the error.
+#[derive(Clone, Copy, Debug)]
+pub struct Spread {
+    pub serpentine: bool,
+    /// The share of the error passed on (below zero — with the opposite sign).
+    pub strength: f32,
+    /// Random noise in the choice of a colour (0 — none, 1 — the whole tone range).
+    pub noise: f32,
+    pub seed: u64,
+    /// How many pixels a step of the kernel is.
+    pub step: i32,
+}
+
+impl Spread {
+    pub fn plain(serpentine: bool, strength: f32) -> Self {
+        Self {
+            serpentine,
+            strength,
+            noise: 0.0,
+            seed: 0,
+            step: 1,
+        }
+    }
+
+    /// From the settings every error diffusion has: [`tune::NOISE`], [`tune::KERNEL_SPREAD`].
+    pub(crate) fn of(ctx: &EffectCtx, p: &ParamMap, strength: f32) -> Self {
+        let n = p.num(tune::KERNEL_SPREAD.id) as f32;
+        Self {
+            serpentine: p.flag("serpentine"),
+            strength,
+            noise: (p.num(tune::NOISE.id) / 100.0) as f32,
+            seed: ctx.seed,
+            step: if n > 1.0 {
+                (n * ctx.scale).round() as i32
+            } else {
+                1
+            },
+        }
+    }
+}
+
 pub fn diffuse(
     img: &Image,
     pal: &Palette,
@@ -50,7 +91,12 @@ pub fn diffuse(
     strength: f32,
     k: &dyn KernelSource,
 ) -> Image {
+    diffuse_with(img, pal, &Spread::plain(serpentine, strength), k)
+}
+
+pub fn diffuse_with(img: &Image, pal: &Palette, o: &Spread, k: &dyn KernelSource) -> Image {
     use rayon::prelude::*;
+    let (serpentine, strength, step) = (o.serpentine, o.strength, o.step.max(1));
     let (w, h) = img.dimensions();
     let (wi, hi) = (w as i32, h as i32);
     let mut buf = util::to_f32_buf(img);
@@ -82,7 +128,13 @@ pub fn diffuse(
             let x = if rev { w - 1 - i } else { i };
             let idx = (y * w + x) as usize;
             let old = buf[idx].map(|v| v.clamp(-1.0, 2.0));
-            let ci = lk.index(old);
+            let ci = if o.noise == 0.0 {
+                lk.index(old)
+            } else {
+                // Only the choice is noisy; the error is the true one, so the tone holds.
+                let n = (util::hash2(x, y, o.seed ^ 0xD17E) - 0.5) * o.noise;
+                lk.index(old.map(|v| v + n))
+            };
             let (c, new) = (lk.color(ci), lk.color_f32(ci));
             out.put_pixel(x, y, Rgba([c.0, c.1, c.2, img.get_pixel(x, y)[3]]));
             let err = [
@@ -100,7 +152,7 @@ pub fn diffuse(
             };
             for &(dx, dy, wt) in taps {
                 let dx = if rev { -dx } else { dx };
-                let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                let (nx, ny) = (x as i32 + dx * step, y as i32 + dy * step);
                 if nx >= 0 && nx < wi && ny < hi {
                     let j = (ny * wi + nx) as usize;
                     for ch in 0..3 {
@@ -113,9 +165,11 @@ pub fn diffuse(
     out
 }
 
-const SERP_F: ControlDef = toggle("serpentine", "Serpentine Scan", false);
+const SERP_F: ControlDef = tune::SERPENTINE;
 const SERP_T: ControlDef = toggle("serpentine", "Serpentine Scan", true);
-const STRENGTH: ControlDef = slider("errorStrength", "Error Strength", 0.0, 200.0, 5.0, 100.0);
+const STRENGTH: ControlDef = tune::ERROR;
+const NOISE: ControlDef = tune::NOISE;
+const STEP: ControlDef = tune::KERNEL_SPREAD;
 
 /// Classic kernel with a fixed table.
 pub struct Classic {
@@ -137,11 +191,10 @@ impl Effect for Classic {
         } else {
             p.num(self.strength_key) as f32 * self.strength_scale
         };
-        diffuse(
+        diffuse_with(
             img,
             ctx.palette,
-            p.flag("serpentine"),
-            strength,
+            &Spread::of(ctx, p, strength),
             &Fixed::from_table(self.table, self.divisor),
         )
     }
@@ -168,12 +221,12 @@ pub static FLOYD_STEINBERG: Classic = Classic {
         "floyd-steinberg",
         "Floyd-Steinberg",
         "Classic 4-neighbour error diffusion (1976).",
-        &[SERP_F],
+        &[SERP_F, STRENGTH, NOISE, STEP],
     ),
     table: &[(1, 0, 7), (-1, 1, 3), (0, 1, 5), (1, 1, 1)],
     divisor: 16.0,
-    strength_key: "",
-    strength_scale: 1.0,
+    strength_key: "errorStrength",
+    strength_scale: 0.01,
 };
 pub static ATKINSON: Classic = Classic {
     meta: meta(
@@ -183,6 +236,8 @@ pub static ATKINSON: Classic = Classic {
         &[
             SERP_F,
             slider("errorReduction", "Error Reduction", 0.5, 2.0, 0.1, 1.0),
+            NOISE,
+            STEP,
         ],
     ),
     table: &[
@@ -202,7 +257,7 @@ pub static BLOCK_DIFFUSION: Classic = Classic {
         "block-diffusion",
         "Block Diffusion",
         "Spreads the error in equal shares, which builds up blocky, stepped patterns.",
-        &[SERP_F, STRENGTH],
+        &[SERP_F, STRENGTH, NOISE, STEP],
     ),
     table: &[
         (1, 0, 1),
@@ -223,7 +278,7 @@ pub static BURKES: Classic = Classic {
         "burkes",
         "Burkes",
         "Two-row simplification of Stucki.",
-        &[SERP_T, STRENGTH],
+        &[SERP_T, STRENGTH, NOISE, STEP],
     ),
     table: &[
         (1, 0, 8),
@@ -243,7 +298,7 @@ pub static JJN: Classic = Classic {
         "jarvis-judice-ninke",
         "Jarvis-Judice-Ninke",
         "Wide 12-neighbour kernel, smooth gradients.",
-        &[SERP_T, STRENGTH],
+        &[SERP_T, STRENGTH, NOISE, STEP],
     ),
     table: &[
         (1, 0, 7),
@@ -268,7 +323,7 @@ pub static SIERRA: Classic = Classic {
         "sierra",
         "Sierra",
         "Three-row Sierra kernel.",
-        &[SERP_T, STRENGTH],
+        &[SERP_T, STRENGTH, NOISE, STEP],
     ),
     table: &[
         (1, 0, 5),
@@ -291,7 +346,7 @@ pub static SIERRA_LITE: Classic = Classic {
         "sierra-lite",
         "Sierra Lite",
         "Minimal 3-tap Sierra kernel.",
-        &[SERP_T, STRENGTH],
+        &[SERP_T, STRENGTH, NOISE, STEP],
     ),
     table: &[(1, 0, 2), (-1, 1, 1), (0, 1, 1)],
     divisor: 4.0,
@@ -303,7 +358,7 @@ pub static TWO_ROW_SIERRA: Classic = Classic {
         "two-row-sierra",
         "Two-Row Sierra",
         "Two-row Sierra kernel.",
-        &[SERP_T, STRENGTH],
+        &[SERP_T, STRENGTH, NOISE, STEP],
     ),
     table: &[
         (1, 0, 4),
@@ -323,7 +378,7 @@ pub static STUCKI: Classic = Classic {
         "stucki",
         "Stucki",
         "12-neighbour kernel, sharper than JJN.",
-        &[SERP_T, STRENGTH],
+        &[SERP_T, STRENGTH, NOISE, STEP],
     ),
     table: &[
         (1, 0, 8),
@@ -348,7 +403,7 @@ pub static STEVENSON_ARCE: Classic = Classic {
         "stevenson-arce",
         "Stevenson-Arce",
         "Hexagonal-grid kernel mapped to a square grid.",
-        &[SERP_T, STRENGTH],
+        &[SERP_T, STRENGTH, NOISE, STEP],
     ),
     table: &[
         (2, 0, 32),
@@ -401,18 +456,17 @@ static OSTRO_META: EffectMeta = meta(
     "ostromoukhov",
     "Ostromoukhov",
     "The diffusion weights change with the tone (Ostromoukhov, 2001), so fewer worm-like artifacts appear.",
-    &[SERP_T, STRENGTH],
+    &[SERP_T, STRENGTH, NOISE, STEP],
 );
 impl Effect for Ostromoukhov {
     fn meta(&self) -> &EffectMeta {
         &OSTRO_META
     }
     fn apply(&self, img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image {
-        diffuse(
+        diffuse_with(
             img,
             ctx.palette,
-            p.flag("serpentine"),
-            p.num("errorStrength") as f32 * 0.01,
+            &Spread::of(ctx, p, p.num("errorStrength") as f32 * 0.01),
             &OSTRO_SOURCE,
         )
     }
@@ -451,6 +505,9 @@ static GAUSSIAN_META: EffectMeta = meta(
             1.0,
         ),
         STRENGTH,
+        SERP_F,
+        NOISE,
+        STEP,
     ],
 );
 impl Effect for Gaussian {
@@ -458,11 +515,10 @@ impl Effect for Gaussian {
         &GAUSSIAN_META
     }
     fn apply(&self, img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image {
-        diffuse(
+        diffuse_with(
             img,
             ctx.palette,
-            false,
-            p.num("errorStrength") as f32 * 0.01,
+            &Spread::of(ctx, p, p.num("errorStrength") as f32 * 0.01),
             &gaussian_kernel(p.num("distributionSpread")),
         )
     }
@@ -471,6 +527,8 @@ impl Effect for Gaussian {
 // ---------- Crackle: the error gets lost on noise isolines → "cracks" ----------
 struct CrackSource {
     amount: f32,
+    /// How far from the contour the crack reaches, in noise values.
+    width: f32,
     seed: u64,
     /// Noise scale, px (24 at 1×).
     scale: f32,
@@ -481,7 +539,7 @@ impl KernelSource for CrackSource {
     }
     fn taps(&self, x: u32, y: u32, _lum: f32, out: &mut Vec<Tap>) {
         let n = util::fbm(x as f32 / self.scale, y as f32 / self.scale, self.seed, 3);
-        let k = if (n - 0.5).abs() < 0.035 {
+        let k = if (n - 0.5).abs() < self.width {
             1.0 - self.amount
         } else {
             1.0
@@ -495,22 +553,29 @@ static CRACKLE_META: EffectMeta = meta(
     "crackle-diffusion",
     "Crackle Diffusion",
     "Floyd-Steinberg diffusion that breaks along noise contours into a web of cracks.",
-    &[slider("cracked", "Crackle", 0.0, 100.0, 1.0, 100.0)],
+    &[
+        slider("cracked", "Crackle", 0.0, 100.0, 1.0, 100.0),
+        slider("crackSize", "Crack Size", 4.0, 200.0, 1.0, 24.0).within(1.0, 20000.0),
+        slider("crackWidth", "Crack Width", 0.0, 200.0, 1.0, 35.0),
+        STRENGTH,
+        SERP_F,
+        NOISE,
+    ],
 );
 impl Effect for Crackle {
     fn meta(&self) -> &EffectMeta {
         &CRACKLE_META
     }
     fn apply(&self, img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image {
-        diffuse(
+        diffuse_with(
             img,
             ctx.palette,
-            false,
-            1.0,
+            &Spread::of(ctx, p, p.num("errorStrength") as f32 * 0.01),
             &CrackSource {
                 amount: p.num("cracked") as f32 / 100.0,
+                width: (p.num("crackWidth") / 1000.0) as f32,
                 seed: ctx.seed,
-                scale: ctx.px(24.0),
+                scale: ctx.px(p.num("crackSize") as f32),
             },
         )
     }
@@ -519,6 +584,7 @@ impl Effect for Crackle {
 // ---------- FractalDiffusion: FS weights modulated by fBm noise ----------
 struct FractalSource {
     strength: f32,
+    octaves: u32,
     seed: u64,
     /// Noise scale, px (16 at 1×).
     scale: f32,
@@ -538,7 +604,7 @@ impl KernelSource for FractalSource {
                 x as f32 / self.scale,
                 y as f32 / self.scale,
                 self.seed.wrapping_add(i as u64 * 7919),
-                4,
+                self.octaves,
             );
             out.push((dx, dy, w * (1.0 + self.strength * (n - 0.5) * 4.0).max(0.0)));
         }
@@ -556,22 +622,29 @@ static FRACTAL_META: EffectMeta = meta(
     "fractal-diffusion",
     "Fractal Diffusion",
     "Error diffusion whose weights follow fractal noise: cloudy, uneven grain.",
-    &[slider("strength", "Strength", 0.0, 100.0, 1.0, 75.0)],
+    &[
+        slider("strength", "Strength", 0.0, 100.0, 1.0, 75.0),
+        slider("scale", "Scale", 2.0, 100.0, 1.0, 16.0).within(1.0, 20000.0),
+        slider("detail", "Detail", 1.0, 6.0, 1.0, 4.0).within(1.0, 10.0),
+        STRENGTH,
+        SERP_F,
+        NOISE,
+    ],
 );
 impl Effect for FractalDiffusion {
     fn meta(&self) -> &EffectMeta {
         &FRACTAL_META
     }
     fn apply(&self, img: &Image, ctx: &EffectCtx, p: &ParamMap) -> Image {
-        diffuse(
+        diffuse_with(
             img,
             ctx.palette,
-            false,
-            1.0,
+            &Spread::of(ctx, p, p.num("errorStrength") as f32 * 0.01),
             &FractalSource {
                 strength: p.num("strength") as f32 / 100.0,
+                octaves: p.num("detail").round() as u32,
                 seed: ctx.seed,
-                scale: ctx.px(16.0),
+                scale: ctx.px(p.num("scale") as f32),
             },
         )
     }
@@ -583,6 +656,7 @@ const FORWARD: [(i32, i32); 7] = [(1, 0), (2, 0), (-2, 1), (-1, 1), (0, 1), (1, 
 struct VortexSource {
     w: f32,
     h: f32,
+    centre: (f32, f32),
     twist: f32,
     freq: f32,
 }
@@ -596,7 +670,7 @@ impl KernelSource for VortexSource {
             return;
         }
         let (cx, cy) = (self.w / 2.0, self.h / 2.0);
-        let (dx, dy) = (x as f32 - cx, y as f32 - cy);
+        let (dx, dy) = (x as f32 - self.centre.0, y as f32 - self.centre.1);
         let r = (dx * dx + dy * dy).sqrt() / (cx * cx + cy * cy).sqrt().max(1.0);
         let th = self.twist * std::f32::consts::PI * (r * self.freq * std::f32::consts::PI).sin();
         let (s, c) = th.sin_cos();
@@ -622,6 +696,11 @@ static SPIRAL_META: EffectMeta = meta(
     &[
         slider("twistStrength", "Twist Strength", -100.0, 100.0, 5.0, 0.0),
         slider("spiralFrequency", "Spiral Frequency", 1.0, 10.0, 1.0, 5.0),
+        tune::CENTER_X,
+        tune::CENTER_Y,
+        STRENGTH,
+        SERP_F,
+        NOISE,
     ],
 );
 impl Effect for SpiralDiffusion {
@@ -632,10 +711,12 @@ impl Effect for SpiralDiffusion {
         let src = VortexSource {
             w: img.width() as f32,
             h: img.height() as f32,
+            centre: tune::centre(p, img.width(), img.height()),
             twist: p.num("twistStrength") as f32 / 100.0,
             freq: p.num("spiralFrequency") as f32,
         };
-        diffuse(img, ctx.palette, false, 1.0, &src)
+        let o = Spread::of(ctx, p, p.num("errorStrength") as f32 * 0.01);
+        diffuse_with(img, ctx.palette, &o, &src)
     }
 }
 
@@ -764,6 +845,26 @@ mod tests {
             &ParamMap::new().with("twistStrength", 80.0),
         );
         assert!(twisted != f);
+    }
+
+    #[test]
+    fn noise_and_a_wider_kernel_keep_the_tone() {
+        let img = gray(96, 96, 96);
+        let plain = run_id(&FLOYD_STEINBERG, &img, &ParamMap::new());
+        for (k, v) in [("noise", 60.0), ("kernelSpread", 3.0)] {
+            let out = run_id(&FLOYD_STEINBERG, &img, &ParamMap::new().with(k, v));
+            assert!(out != plain, "{k} changes the dots");
+            assert!(
+                (white_ratio(&out) - white_ratio(&plain)).abs() < 0.04,
+                "{k}"
+            );
+        }
+        // The error passed on with the opposite sign still draws a picture.
+        run_id(
+            &FLOYD_STEINBERG,
+            &img,
+            &ParamMap::new().with("errorStrength", -100.0),
+        );
     }
 
     #[test]

@@ -55,7 +55,7 @@ static LCD_META: EffectMeta = EffectMeta {
         slider("damage", "Damage", 0.0, 100.0, 1.0, 45.0),
         slider("bleed", "Ink Bleed", 0.0, 100.0, 1.0, 60.0),
         slider("lines", "Dead Lines", 0.0, 100.0, 1.0, 40.0),
-        slider("cracks", "Cracks", 0.0, 100.0, 1.0, 50.0),
+        slider("cracks", "Cracks", 0.0, 100.0, 1.0, 50.0).within(0.0, 500.0),
         slider("subpixels", "Subpixels", 0.0, 100.0, 1.0, 35.0),
     ],
 };
@@ -219,7 +219,7 @@ static PHOSPHOR_META: EffectMeta = EffectMeta {
     ],
 };
 
-fn phosphor_tint(name: &str) -> Option<[f32; 3]> {
+pub(super) fn phosphor_tint(name: &str) -> Option<[f32; 3]> {
     match name {
         "green" => Some([0.3, 1.0, 0.45]),
         "amber" => Some([1.0, 0.68, 0.18]),
@@ -523,7 +523,7 @@ static SEM_META: EffectMeta = EffectMeta {
     ],
 };
 
-fn sem_tint(name: &str, v: f32) -> [f32; 3] {
+pub(super) fn sem_tint(name: &str, v: f32) -> [f32; 3] {
     let v = v.clamp(0.0, 1.0);
     match name {
         "gold" => [(v * 1.15).min(1.0), v * 0.9, (v * v * 0.75).min(1.0)],
@@ -635,7 +635,7 @@ static ICE_META: EffectMeta = EffectMeta {
         slider("reflection", "Reflection", 0.0, 100.0, 1.0, 35.0),
         slider("cracks", "Cracks", 0.0, 100.0, 1.0, 45.0),
         slider("bubbles", "Bubbles", 0.0, 100.0, 1.0, 35.0),
-        slider("scratches", "Scratches", 0.0, 100.0, 1.0, 40.0),
+        slider("scratches", "Scratches", 0.0, 100.0, 1.0, 40.0).within(0.0, 2000.0),
         slider("frost", "Frost", 0.0, 100.0, 1.0, 30.0),
         slider("tint", "Cold Tint", 0.0, 100.0, 1.0, 50.0),
     ],
@@ -879,6 +879,15 @@ static AURORA_META: EffectMeta = EffectMeta {
     ],
 };
 
+pub(super) fn aurora(name: &str) -> ([f32; 3], [f32; 3]) {
+    match name {
+        "green" => ([0.25, 1.0, 0.45], [0.15, 0.7, 0.4]),
+        "pink" => ([1.0, 0.35, 0.65], [0.6, 0.25, 0.9]),
+        "blue" => ([0.3, 0.75, 1.0], [0.4, 0.3, 1.0]),
+        _ => ([0.25, 1.0, 0.5], [0.75, 0.25, 0.85]),
+    }
+}
+
 impl Effect for AuroraShimmer {
     fn meta(&self) -> &EffectMeta {
         &AURORA_META
@@ -901,12 +910,7 @@ impl Effect for AuroraShimmer {
         const P: u32 = 6;
         let t = ctx.phase * speed_of(p) * P as f32;
         let seed = ctx.seed;
-        let (low, high) = match p.text("colors") {
-            "green" => ([0.25, 1.0, 0.45], [0.15, 0.7, 0.4]),
-            "pink" => ([1.0, 0.35, 0.65], [0.6, 0.25, 0.9]),
-            "blue" => ([0.3, 0.75, 1.0], [0.4, 0.3, 1.0]),
-            _ => ([0.25, 1.0, 0.5], [0.75, 0.25, 0.85]),
-        };
+        let (low, high) = aurora(p.text("colors"));
         // The lower edge of each curtain and the ray brightness — per column.
         let cols: Vec<Vec<(f32, f32)>> = (0..nb)
             .map(|b| {
@@ -975,6 +979,14 @@ static DECAY_META: EffectMeta = EffectMeta {
     ],
 };
 
+pub(super) fn decay_tint(name: &str) -> [f32; 3] {
+    match name {
+        "blue" => [0.3, 0.6, 1.0],
+        "amber" => [1.0, 0.65, 0.15],
+        _ => [0.45, 1.0, 0.25],
+    }
+}
+
 impl Effect for RadioactiveDecay {
     fn meta(&self) -> &EffectMeta {
         &DECAY_META
@@ -991,11 +1003,7 @@ impl Effect for RadioactiveDecay {
         let cell = (side * (0.004 + 0.05 * pct(p, "size"))).max(1.0);
         let glow_k = pct(p, "glow");
         let sparks = pct(p, "sparks");
-        let tint = match p.text("tint") {
-            "blue" => [0.3, 0.6, 1.0],
-            "amber" => [1.0, 0.65, 0.15],
-            _ => [0.45, 1.0, 0.25],
-        };
+        let tint = decay_tint(p.text("tint"));
         let cyc = ctx.phase * speed_of(p);
         let fseed = frame_seed(ctx.seed, ctx.phase.rem_euclid(1.0));
         let seed = ctx.seed;
@@ -1076,6 +1084,15 @@ fn studio(rx: f32, ry: f32) -> f32 {
     v
 }
 
+pub(super) fn metal(name: &str) -> [f32; 3] {
+    match name {
+        "gold" => [1.0, 0.8, 0.42],
+        "copper" => [0.98, 0.6, 0.45],
+        "black-chrome" => [0.45, 0.47, 0.52],
+        _ => [0.93, 0.95, 0.98],
+    }
+}
+
 impl Effect for LiquidMercury {
     fn meta(&self) -> &EffectMeta {
         &MERCURY_META
@@ -1106,12 +1123,7 @@ impl Effect for LiquidMercury {
         let g95 = *mags.select_nth_unstable_by(k95, f32::total_cmp).1;
         let depth = (0.2 + pct(p, "depth") * 2.0) / g95.max(1e-4);
         let (wf, hf) = (w as f32, h as f32);
-        let tint = match p.text("metal") {
-            "gold" => [1.0, 0.8, 0.42],
-            "copper" => [0.98, 0.6, 0.45],
-            "black-chrome" => [0.45, 0.47, 0.52],
-            _ => [0.93, 0.95, 0.98],
-        };
+        let tint = metal(p.text("metal"));
         let mix = pct(p, "mix");
         render(img, |x, y| {
             let i = y as usize * w + x as usize;
@@ -1704,6 +1716,15 @@ fn bolt(a: (f32, f32), b: (f32, f32), jit: f32, rng: &mut Rng, levels: u32) -> V
     pts
 }
 
+pub(super) fn plasma(name: &str) -> [f32; 3] {
+    match name {
+        "blue" => [0.3, 0.6, 1.0],
+        "white" => [0.85, 0.9, 1.0],
+        "green" => [0.35, 1.0, 0.5],
+        _ => [0.7, 0.35, 1.0],
+    }
+}
+
 impl Effect for PlasmaArc {
     fn meta(&self) -> &EffectMeta {
         &PLASMA_META
@@ -1778,12 +1799,7 @@ impl Effect for PlasmaArc {
         let gk = pct(p, "glow");
         let near = blur1(&core, w, h, side * 0.004);
         let far = blur1(&core, w, h, side * (0.008 + 0.03 * gk));
-        let col = match p.text("color") {
-            "blue" => [0.3, 0.6, 1.0],
-            "white" => [0.85, 0.9, 1.0],
-            "green" => [0.35, 1.0, 0.5],
-            _ => [0.7, 0.35, 1.0],
-        };
+        let col = plasma(p.text("color"));
         render(img, |x, y| {
             let i = y as usize * w + x as usize;
             let ph = rgb3(src.at(x as i32, y as i32));
@@ -1941,6 +1957,29 @@ fn cells(px: f32, py: f32, cell: f32, seed: u64, ph: f32) -> ((f32, f32), (u32, 
     (best.0, best.1, best.2, second)
 }
 
+pub(super) fn stain_colors(name: &str) -> ([f32; 3], [f32; 3], [f32; 3], [f32; 3]) {
+    match name {
+        "fluorescent" => (
+            [0.0, 0.0, 0.01],
+            [0.05, 0.35, 0.1],
+            [0.25, 0.45, 1.0],
+            [0.35, 1.0, 0.45],
+        ),
+        "phase" => (
+            [0.55, 0.55, 0.55],
+            [0.5, 0.5, 0.52],
+            [0.2, 0.2, 0.22],
+            [0.95, 0.95, 0.95],
+        ),
+        _ => (
+            [0.97, 0.88, 0.92],
+            [0.93, 0.62, 0.76],
+            [0.33, 0.18, 0.52],
+            [0.72, 0.36, 0.55],
+        ),
+    }
+}
+
 impl Effect for CellDivision {
     fn meta(&self) -> &EffectMeta {
         &CELL_META
@@ -1960,26 +1999,7 @@ impl Effect for CellDivision {
         let stain = p.text("stain");
         let ph = ctx.phase * speed_of(p);
         let seed = ctx.seed;
-        let (bg, cyto, nucl, memc) = match stain {
-            "fluorescent" => (
-                [0.0, 0.0, 0.01],
-                [0.05, 0.35, 0.1],
-                [0.25, 0.45, 1.0],
-                [0.35, 1.0, 0.45],
-            ),
-            "phase" => (
-                [0.55, 0.55, 0.55],
-                [0.5, 0.5, 0.52],
-                [0.2, 0.2, 0.22],
-                [0.95, 0.95, 0.95],
-            ),
-            _ => (
-                [0.97, 0.88, 0.92],
-                [0.93, 0.62, 0.76],
-                [0.33, 0.18, 0.52],
-                [0.72, 0.36, 0.55],
-            ),
-        };
+        let (bg, cyto, nucl, memc) = stain_colors(stain);
         render(img, |x, y| {
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
             let ((sx, sy), (hx, hy), d1, d2) = cells(px, py, cell, seed, ph);

@@ -35,7 +35,7 @@ fn sanitize_in(layers: &mut Vec<Layer>, warnings: &mut Vec<String>) {
                 };
                 e.params = sanitize(effect.meta().controls, &e.params);
                 e.color_depth = e.color_depth.clamp(2, 256);
-                e.dpi_scale = e.dpi_scale.clamp(1, 16);
+                e.dpi_scale = e.dpi_scale.clamp(1, gc_core::MAX_PIXEL);
                 e.lum_threshold = if e.lum_threshold.is_finite() {
                     e.lum_threshold.clamp(-1.0, 1.0)
                 } else {
@@ -89,7 +89,7 @@ mod tests {
     fn clamps_params_and_drops_unknown() {
         let json = r#"{"version":1,"kind":"stack","layers":[
             {"id":1,"name":"a","opacity":3,"kind":{"type":"effect","algo_id":"atkinson",
-              "params":{"errorReduction":99,"junk":1},"dpi_scale":400,
+              "params":{"errorReduction":9e9,"junk":1},"dpi_scale":400,
               "post":{"glow":{"radius":9999}}}},
             {"id":2,"name":"b","kind":{"type":"effect","algo_id":"warp-drive"}},
             {"id":3,"name":"g","kind":{"type":"group","children":[
@@ -104,10 +104,10 @@ mod tests {
         let LayerKind::Effect(e) = &l.kind else {
             panic!()
         };
-        assert_eq!(e.params.num("errorReduction"), 2.0);
+        assert_eq!(e.params.num("errorReduction"), 200.0);
         assert!(!e.params.0.contains_key("junk"));
-        assert_eq!(e.dpi_scale, 16);
-        assert_eq!(e.post.glow.radius, 200.0);
+        assert_eq!(e.dpi_scale, gc_core::MAX_PIXEL);
+        assert_eq!(e.post.glow.radius, 2000.0);
         assert!(p.layers[1].children().unwrap().is_empty());
     }
 }

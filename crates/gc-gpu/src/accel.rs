@@ -147,7 +147,7 @@ impl GpuAccel {
 
 impl Accel for GpuAccel {
     fn tint(&self, img: &Image, t: &Tint) -> Option<Image> {
-        let k = (t.opacity / 100.0).clamp(0.0, 1.0);
+        let k = t.opacity / 100.0;
         if !t.enabled || k == 0.0 {
             return Some(img.clone());
         }
@@ -243,7 +243,7 @@ impl Accel for GpuAccel {
         let g = &self.gpu;
         let px = w as u64 * h as u64;
         let src = g.image(img)?;
-        let spatial = a.denoise > 0.0 || a.blur > 0.0 || a.sharpen > 0.0;
+        let spatial = a.denoise > 0.0 || a.blur > 0.0 || a.sharpen != 0.0;
         // Intermediate f32 buffers are needed only for spatial operations.
         let size = if spatial { px * 16 } else { 16 };
         let bufs = [g.scratch(size)?, g.scratch(size)?, g.scratch(size)?];
@@ -276,7 +276,7 @@ impl Accel for GpuAccel {
         if a.blur > 0.0 {
             cur = r.blur(&mut job, cur, a.blur / 10.0);
         }
-        if a.sharpen > 0.0 {
+        if a.sharpen != 0.0 {
             let soft = r.blur(&mut job, cur, 1.0);
             r.pass(&mut job, 4, 0, a.sharpen / 50.0, cur, soft);
         }

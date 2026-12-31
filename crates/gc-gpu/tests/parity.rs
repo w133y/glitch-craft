@@ -204,7 +204,36 @@ fn adjustments_match_cpu() {
             2,
         ),
     ];
-    for (name, a, tol) in cases {
+    // Typed past the ends of the sliders and below zero.
+    let far: Vec<(&str, Adjustments, u8)> = vec![
+        ("negative bright", set(&|a| a.brightness = -80.0), 1),
+        ("negative contrast", set(&|a| a.contrast = -150.0), 1),
+        ("negative color", set(&|a| a.saturation = -120.0), 1),
+        ("strong color", set(&|a| a.saturation = 900.0), 1),
+        ("far hue", set(&|a| a.hue = -765.0), 1),
+        (
+            "far tone",
+            set(&|a| {
+                a.gamma = 600.0;
+                a.shadows = -90.0;
+                a.midtones = 260.0;
+                a.highlights = 300.0;
+            }),
+            1,
+        ),
+        ("softened", set(&|a| a.sharpen = -70.0), 2),
+        ("very sharp", set(&|a| a.sharpen = 600.0), 4),
+        (
+            "far threshold",
+            set(&|a| {
+                a.threshold = true;
+                a.threshold_level = -20.0;
+                a.threshold_smoothing = 400.0;
+            }),
+            1,
+        ),
+    ];
+    for (name, a, tol) in cases.into_iter().chain(far) {
         let cpu = gc_algos::adjust::apply_adjustments(&src, &a);
         let gpu = acc.adjust(&src, &a).expect("gpu adjust");
         let d = max_diff(&cpu, &gpu);
@@ -247,6 +276,21 @@ fn post_fx_match_cpu() {
         blue: 65.0,
     };
     assert_eq!(chromatic(&src, &c), acc.chromatic(&src, &c).unwrap());
+    let c = Chromatic {
+        max_displace: -60.0,
+        red: 250.0,
+        green: -100.0,
+        ..c
+    };
+    assert_eq!(chromatic(&src, &c), acc.chromatic(&src, &c).unwrap());
+    for opacity in [-60.0, 240.0] {
+        let t = Tint { opacity, ..probe };
+        // Past the ends the kernel may leave it to the CPU.
+        if let Some(gpu) = acc.tint(&src, &t) {
+            let d = max_diff(&tint(&src, &t), &gpu);
+            assert!(d <= 2, "tint at {opacity} %: {d}");
+        }
+    }
     let glows = [
         EpsilonGlow {
             enabled: true,
@@ -268,6 +312,24 @@ fn post_fx_match_cpu() {
             epsilon: 0.0,
             distance_scale: 20.0,
             intensity: 1000.0,
+            ..Default::default()
+        },
+        // A dark glow, wide and turned the other way.
+        EpsilonGlow {
+            enabled: true,
+            intensity: -700.0,
+            aspect: 900.0,
+            direction: -400.0,
+            threshold: -30.0,
+            ..Default::default()
+        },
+        EpsilonGlow {
+            enabled: true,
+            intensity: 6000.0,
+            aspect: 8.0,
+            falloff: 2.0,
+            epsilon: 3000.0,
+            distance_scale: 4000.0,
             ..Default::default()
         },
     ];

@@ -148,13 +148,17 @@ pub fn apply_adjustments_at(
     if a.is_identity() {
         return img.clone();
     }
-    if k != 1.0 {
+    // The accelerator sums up every pixel of a blur: a very wide one is quicker here.
+    if k != 1.0 || a.blur > ACCEL_BLUR {
         return adjustments_k(img, a, k);
     }
     accel
         .and_then(|x| x.adjust(img, a))
         .unwrap_or_else(|| apply_adjustments(img, a))
 }
+
+/// The widest blur the accelerator is given.
+const ACCEL_BLUR: f32 = 200.0;
 
 pub fn apply_adjustments(img: &Image, a: &Adjustments) -> Image {
     adjustments_k(img, a, 1.0)
@@ -172,7 +176,8 @@ fn adjustments_k(img: &Image, a: &Adjustments, k: f32) -> Image {
     if a.blur > 0.0 {
         buf = gaussian_rgb(&buf, w, h, a.blur / 10.0 * k);
     }
-    if a.sharpen > 0.0 {
+    // Below zero it softens: −50 is the blurred picture itself.
+    if a.sharpen != 0.0 {
         let soft = gaussian_rgb(&buf, w, h, k);
         let s = a.sharpen / 50.0;
         buf.par_iter_mut().zip(soft.par_iter()).for_each(|(c, b)| {
