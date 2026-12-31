@@ -39,6 +39,20 @@
     <display_length compare="ge">960</display_length>
   </requires>
   <releases>
+    <release version="1.4.0" date="2026-12-31">
+      <description>
+        <p>Effect settings take any number you type: below zero, with fractions
+          and far past the ends of the slider. Dozens of new settings in the
+          dithering, glitch, line, wave, shape, polygon and structure effects,
+          and lists that show the colours of palettes and tints.</p>
+        <p>New Dodge, Burn and Liquify tools. The pen takes back its points one
+          by one with Ctrl+Z, Shift draws straight lines with brushes, and Alt
+          with the right button resizes them. Any panel can be hidden with a
+          right click, pinned over the canvas or docked at an edge. Strokes on
+          large photos follow the pointer, and undo needs less memory. New
+          icon.</p>
+      </description>
+    </release>
     <release version="1.3.0" date="2026-12-20">
       <description>
         <p>Editing works the way it does in Photoshop: a Select menu, new, add,

@@ -51,10 +51,12 @@ It is free and open source. If it is useful to you, a donation keeps it going.
 - About 80 palettes and a palette editor: pick colours from an image, import and export `.gpl`, `.hex` and `.json`.
 - A library with live previews of every effect and preset on your own image.
 - A pencil and a brush that paint the big pixels of a dithered picture on its own grid, shapes, paint bucket and eyedropper.
+- Dodge and burn brushes, and Liquify: push, twirl, pucker, bloat, restore.
+- Any number in the effect settings: type values below zero, with fractions or far past the ends of the slider.
 - Photoshop (`.psd`) and OpenRaster (`.ora`) files open with their layers; layers export as OpenRaster.
 - Keyframes, plus video with a timeline and trim.
 - Export to PNG, JPEG, WebP, TIFF, GIF, MP4 or WebM, at any size.
-- Tools you can move and group, and settings for the interface, canvas, performance and file defaults.
+- Panels you can hide, pin over the canvas or dock at an edge, tools you can move and group, and settings for the interface, canvas, performance and file defaults.
 - English and Ukrainian interface.
 
 ### Works with AI assistants
